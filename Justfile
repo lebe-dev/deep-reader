@@ -8,6 +8,9 @@ imageName := 'tinyops/deep-reader'
 # installed app reports exactly which commit it is (MOBILE-ARCH.md §10.4).
 gitShortHash := `git rev-parse --short HEAD 2>/dev/null || echo "nogit"`
 mobileVersion := version + "+" + gitShortHash
+# Dev images are tagged VERSION-shorthash so every commit of an unreleased
+# version is distinguishable (and pullable) on the registry.
+devVersion := version + "-" + gitShortHash
 
 # --- Utility ---
 default:
@@ -100,18 +103,24 @@ reset-env: stop-env
     @echo "Dev environment data removed. Run 'just start-env' to restart."
 
 # --- Image ---
-build-image: test && lint
-    docker build --progress=plain --platform linux/amd64 -t {{ imageName }}:{{ version }} .
+build-image tag=version: test && lint
+    docker build --progress=plain --platform linux/amd64 -t {{ imageName }}:{{ tag }} .
 
-push-image:
-    docker push {{ imageName }}:{{ version }}
+push-image tag=version:
+    docker push {{ imageName }}:{{ tag }}
 
-release-image: build-image && push-image
+release-image tag=version: (build-image tag) && (push-image tag)
 
 release: release-image
 
-deploy:
-    ssh kaiman "cd /opt/deep-reader && sed -i 's|{{ imageName }}:[^\"]*|{{ imageName }}:{{ version }}|' docker-compose.yml && docker compose pull && docker compose down && docker compose up -d"
+# Same as release, but tagged {{ devVersion }}.
+release-dev: (release-image devVersion)
+
+deploy tag=version:
+    ssh kaiman "cd /opt/deep-reader && sed -i 's|{{ imageName }}:[^\"]*|{{ imageName }}:{{ tag }}|' docker-compose.yml && docker compose pull && docker compose down && docker compose up -d"
+
+# Same as deploy, but rolls out {{ devVersion }}.
+deploy-dev: (deploy devVersion)
 
 ssh:
     ssh kaiman
