@@ -62,7 +62,7 @@ test-backend name="":
     fi
 
 test-frontend:
-    cd frontend && npm run check && npm run test
+    cd frontend && yarn install && npm run check && npm run test
 
 test: test-backend && test-frontend
 
