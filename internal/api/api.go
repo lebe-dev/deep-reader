@@ -58,7 +58,6 @@ import (
 	"strconv"
 	"time"
 
-	"github.com/getsentry/sentry-go"
 	"github.com/gofiber/fiber/v3"
 	"github.com/gofiber/fiber/v3/middleware/limiter"
 
@@ -388,6 +387,11 @@ func (s *Server) passkeyRateLimiter() fiber.Handler {
 // raised by middleware (including recovered panics, surfaced as *fiber.Error
 // with status 500). It emits the standard JSON apiError envelope and never
 // leaks internals.
+//
+// 5xx errors are reported to Sentry only through the ERROR log line: the slog
+// Sentry handler (internal/obs) turns it into an event carrying method, path
+// and request_id as tags. Capturing here as well used to file every incident
+// twice, once of them as an untitled "Unknown error".
 func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 	status := fiber.StatusInternalServerError
 	msg := "internal server error"
@@ -399,26 +403,28 @@ func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 			msg = fe.Message
 		}
 	}
-	if status >= 500 {
-		requestID := requestIDOf(c)
-		s.log.Error("unhandled error",
-			slog.String("method", c.Method()),
-			slog.String("path", c.Path()),
-			slog.String("request_id", requestID),
-			slog.Any("error", err),
-		)
-		// Report to Sentry, tagging the request for triage. This is a no-op when
-		// Sentry is not configured (the global hub has no client). It captures
-		// both explicit 500s and handler panics, which the recover middleware
-		// surfaces here as a *fiber.Error with code 500.
-		sentry.WithScope(func(scope *sentry.Scope) {
-			scope.SetTag("path", c.Path())
-			scope.SetTag("method", c.Method())
-			if requestID != "" {
-				scope.SetTag("request_id", requestID)
-			}
-			sentry.CaptureException(err)
-		})
+	if status < 500 {
+		return sendError(c, status, msg)
 	}
+
+	level := slog.LevelError
+	logMsg := "unhandled error"
+	// No handler here answers 502 through the error handler (the vocab
+	// endpoint sends its own 502 directly), so a 502 can only come from
+	// Fiber's serverErrorHandler, which maps any non-timeout net.Error raised
+	// while fasthttp reads a request — typically a client or the reverse proxy
+	// resetting the connection — to ErrBadGateway. Nobody receives that
+	// response and it is not our failure; at ERROR it would page Sentry for
+	// every scanner probe that reaches the proxy.
+	if status == fiber.StatusBadGateway {
+		level = slog.LevelDebug
+		logMsg = "client connection dropped before the request was read"
+	}
+	s.log.Log(c.Context(), level, logMsg,
+		slog.String("method", c.Method()),
+		slog.String("path", c.Path()),
+		slog.String("request_id", requestIDOf(c)),
+		slog.Any("error", err),
+	)
 	return sendError(c, status, msg)
 }

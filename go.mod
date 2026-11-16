@@ -11,6 +11,7 @@ require (
 	github.com/gofiber/fiber/v3 v3.3.0
 	github.com/oklog/ulid/v2 v2.1.1
 	github.com/pressly/goose/v3 v3.27.1
+	github.com/valyala/fasthttp v1.71.0
 	golang.org/x/crypto v0.52.0
 	golang.org/x/net v0.54.0
 	modernc.org/sqlite v1.51.0
@@ -41,7 +42,6 @@ require (
 	github.com/sethvargo/go-retry v0.3.0 // indirect
 	github.com/tinylib/msgp v1.6.4 // indirect
 	github.com/valyala/bytebufferpool v1.0.0 // indirect
-	github.com/valyala/fasthttp v1.71.0 // indirect
 	github.com/x448/float16 v0.8.4 // indirect
 	go.uber.org/multierr v1.11.0 // indirect
 	golang.org/x/sync v0.20.0 // indirect

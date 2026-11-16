@@ -394,6 +394,11 @@ Sentry is optional and **off by default** — it reports errors and panics only
 (no performance tracing) and is enabled per side by setting a DSN. Backend and
 frontend are typically separate Sentry projects.
 
+On the backend, events come from ERROR- and WARN-level log lines; each
+unhandled 5xx is reported once, tagged with `method`, `path` and `request_id`.
+A client or reverse proxy resetting the connection before a request is read
+(Fiber reports it as a 502) is logged at DEBUG and not sent to Sentry.
+
 The frontend DSN is delivered to the browser at runtime via `GET /api/config`,
 not baked at build time: the static PWA is built once and embedded in the
 binary, so configuration must come from the deployment's environment. Browser
