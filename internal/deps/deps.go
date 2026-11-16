@@ -9,7 +9,7 @@
 package deps
 
 import (
-	_ "github.com/go-shiori/go-readability"
+	_ "codeberg.org/readeck/go-readability/v2"
 	_ "github.com/gofiber/fiber/v3"
 	_ "github.com/oklog/ulid/v2"
 	_ "github.com/pressly/goose/v3"

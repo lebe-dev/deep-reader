@@ -35,7 +35,7 @@ import (
 	"syscall"
 	"time"
 
-	readability "github.com/go-shiori/go-readability"
+	readability "codeberg.org/readeck/go-readability/v2"
 	"golang.org/x/net/html"
 
 	"deep-reader/internal/config"
@@ -251,7 +251,17 @@ func (e *Extractor) Extract(ctx context.Context, rawURL string) (*ports.ExtractR
 		return nil, fmt.Errorf("%w: %v", ErrUnparseable, err)
 	}
 
-	if article.Content == "" && article.TextContent == "" {
+	// v2 returns a node tree; render it to the HTML and plain text we store.
+	var htmlBuf, textBuf bytes.Buffer
+	if err := article.RenderHTML(&htmlBuf); err != nil {
+		return nil, fmt.Errorf("%w: render html: %v", ErrUnparseable, err)
+	}
+	if err := article.RenderText(&textBuf); err != nil {
+		return nil, fmt.Errorf("%w: render text: %v", ErrUnparseable, err)
+	}
+	content, textContent := htmlBuf.String(), textBuf.String()
+
+	if content == "" && textContent == "" {
 		slog.Warn("extract: readability returned empty content", "url", rawURL)
 		return nil, fmt.Errorf("%w: readability returned empty content", ErrUnparseable)
 	}
@@ -259,20 +269,20 @@ func (e *Extractor) Extract(ctx context.Context, rawURL string) (*ports.ExtractR
 	slog.Debug("extract: article parsed",
 		"url", rawURL,
 		"canonical_url", canonicalURL,
-		"title", article.Title,
+		"title", article.Title(),
 		"body_bytes", len(body),
-		"text_bytes", len(article.TextContent),
-		"lang", article.Language,
+		"text_bytes", len(textContent),
+		"lang", article.Language(),
 	)
 
 	result := &ports.ExtractResult{
 		CanonicalURL: canonicalURL,
-		Title:        article.Title,
-		Author:       article.Byline,
+		Title:        article.Title(),
+		Author:       article.Byline(),
 		Domain:       finalURL.Hostname(),
-		Lang:         article.Language,
-		HTML:         article.Content,
-		Text:         article.TextContent,
+		Lang:         article.Language(),
+		HTML:         content,
+		Text:         textContent,
 	}
 	return result, nil
 }
