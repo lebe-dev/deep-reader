@@ -110,7 +110,7 @@
 		<div class="space-y-3">
 			<div class="flex items-center justify-between gap-4">
 				<div class="min-w-0">
-					<p class="text-sm font-medium leading-none">Persistent Storage</p>
+					<p class="text-sm leading-none font-medium">Persistent Storage</p>
 					<p class="text-muted-foreground mt-1 text-xs">
 						Prevents the browser from clearing cached articles when storage is low.
 					</p>
@@ -149,7 +149,7 @@
 		<div class="border-t pt-4">
 			<div class="flex items-center justify-between gap-4">
 				<div class="min-w-0">
-					<p class="text-sm font-medium leading-none">Clear App Cache</p>
+					<p class="text-sm leading-none font-medium">Clear App Cache</p>
 					<p class="text-muted-foreground mt-1 text-xs">
 						Removes cached app files and reloads. Your library data and settings are preserved.
 					</p>

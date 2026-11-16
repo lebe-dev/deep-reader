@@ -146,7 +146,7 @@
 			<div class="space-y-5">
 				{#each buildSections(info) as section (section.title)}
 					<div>
-						<p class="text-muted-foreground mb-2 text-xs font-medium uppercase tracking-wider">
+						<p class="text-muted-foreground mb-2 text-xs font-medium tracking-wider uppercase">
 							{section.title}
 						</p>
 						<div class="divide-border divide-y rounded-md border">

@@ -788,7 +788,7 @@
 		<AlertCircleIcon class="text-destructive size-12" />
 		<h2 class="text-lg font-semibold">Failed to load</h2>
 		{#if errorMessage}
-			<p class="text-muted-foreground max-w-xs text-sm font-mono">{errorMessage}</p>
+			<p class="text-muted-foreground max-w-xs font-mono text-sm">{errorMessage}</p>
 		{/if}
 		<Button variant="outline" href="/">Back to library</Button>
 	</div>
@@ -799,7 +799,7 @@
 		<div class="relative mb-6 flex flex-col gap-3">
 			<div class="flex items-start justify-between gap-3">
 				<h1
-					class="text-2xl font-semibold leading-snug sm:text-3xl"
+					class="text-2xl leading-snug font-semibold sm:text-3xl"
 					style="font-family: {getReaderFontCss(readerFont.value)}"
 				>
 					{meta?.title ?? 'Article'}

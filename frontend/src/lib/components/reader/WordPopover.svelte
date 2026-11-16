@@ -149,7 +149,7 @@
 				>
 					{phraseTypeLabel[content.phraseType] ?? content.phraseType}
 				</span>
-				<p class="font-semibold leading-snug">{content.original}</p>
+				<p class="leading-snug font-semibold">{content.original}</p>
 				{#if content.translationOrDefinition}
 					<p class="text-muted-foreground leading-relaxed" {lang}>
 						{content.translationOrDefinition}
@@ -176,7 +176,7 @@
 		{:else}
 			<div class="flex flex-col gap-2">
 				<div class="flex items-center justify-between gap-2">
-					<p class="font-semibold leading-snug">{content.original}</p>
+					<p class="leading-snug font-semibold">{content.original}</p>
 					{#if content.cefrLevel}
 						<span
 							class="bg-secondary text-secondary-foreground rounded px-1.5 py-0.5 text-[10px] font-medium tabular-nums"

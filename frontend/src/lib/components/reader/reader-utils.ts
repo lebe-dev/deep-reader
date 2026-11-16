@@ -147,7 +147,7 @@ function utf8Len(cp: number): number {
 export function buildByteToStrMap(text: string): number[] {
 	const map: number[] = [];
 	let byte = 0;
-	for (let s = 0; s < text.length; ) {
+	for (let s = 0; s < text.length;) {
 		const cp = text.codePointAt(s) as number;
 		const utf16 = cp > 0xffff ? 2 : 1;
 		const bytes = utf8Len(cp);

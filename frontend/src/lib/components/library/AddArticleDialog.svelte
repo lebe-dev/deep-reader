@@ -139,7 +139,7 @@
 			{#snippet child({ props })}
 				<Button
 					{...props}
-					class="rounded-l-none border-l border-l-primary-foreground/20 px-2"
+					class="border-l-primary-foreground/20 rounded-l-none border-l px-2"
 					aria-label="More add options"
 				>
 					<ChevronDownIcon class="size-4" />
@@ -209,7 +209,7 @@
 									class="bg-muted text-muted-foreground flex items-start gap-2 rounded-md p-2.5 text-xs"
 									role="status"
 								>
-									<TriangleAlertIcon class="text-amber-500 mt-0.5 size-3.5 shrink-0" />
+									<TriangleAlertIcon class="mt-0.5 size-3.5 shrink-0 text-amber-500" />
 									<span>
 										markdown.new daily limit reached ({budget!.daily_limit} units). New articles will
 										use the built-in extractor until it resets (UTC midnight).

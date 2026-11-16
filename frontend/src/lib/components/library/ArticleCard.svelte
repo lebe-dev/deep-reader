@@ -170,13 +170,13 @@
 			{#if article.status === 'enriched'}
 				<a
 					href={articleHref}
-					class="line-clamp-2 text-base font-medium leading-snug transition-colors
+					class="line-clamp-2 text-base leading-snug font-medium transition-colors
 						{isRead ? 'text-muted-foreground hover:text-foreground' : 'hover:text-primary'}"
 				>
 					{article.title || 'Untitled'}
 				</a>
 			{:else}
-				<span class="text-muted-foreground line-clamp-2 text-base font-medium leading-snug">
+				<span class="text-muted-foreground line-clamp-2 text-base leading-snug font-medium">
 					{article.title || 'Untitled'}
 				</span>
 			{/if}

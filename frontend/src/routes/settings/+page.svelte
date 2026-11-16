@@ -56,7 +56,7 @@
 	<title>Settings — Deep Reader</title>
 </svelte:head>
 
-<div class="select-none space-y-4">
+<div class="space-y-4 select-none">
 	<div>
 		<h1 class="text-2xl font-semibold tracking-tight">Settings</h1>
 		<p class="text-muted-foreground text-sm">
@@ -145,7 +145,7 @@
 		<span class="bg-border h-3 w-px"></span>
 		<button
 			onclick={handleCheckForUpdate}
-			class="cursor-pointer underline hover:text-foreground transition-colors"
+			class="hover:text-foreground cursor-pointer underline transition-colors"
 		>
 			Check for updates
 		</button>

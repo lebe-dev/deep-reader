@@ -85,11 +85,11 @@
 		{:else if data}
 			{#if data.error}
 				<pre
-					class="bg-destructive/10 text-destructive max-h-48 shrink-0 overflow-auto rounded-md px-3 py-2 font-mono text-xs whitespace-pre-wrap break-words">{data.error}</pre>
+					class="bg-destructive/10 text-destructive max-h-48 shrink-0 overflow-auto rounded-md px-3 py-2 font-mono text-xs break-words whitespace-pre-wrap">{data.error}</pre>
 			{/if}
 			{#if hasRaw}
 				<pre
-					class="bg-muted min-h-0 flex-1 overflow-auto rounded-md p-3 font-mono text-xs whitespace-pre-wrap break-words">{data.raw}</pre>
+					class="bg-muted min-h-0 flex-1 overflow-auto rounded-md p-3 font-mono text-xs break-words whitespace-pre-wrap">{data.raw}</pre>
 			{:else}
 				<p class="text-muted-foreground py-8 text-sm">
 					No raw response was captured for this failure.

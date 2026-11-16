@@ -161,7 +161,7 @@
 	{#if initialLoading}
 		<div class="space-y-2">
 			{#each { length: 4 } as _, i (i)}
-				<div class="bg-card rounded-xl border px-4 py-3 space-y-2">
+				<div class="bg-card space-y-2 rounded-xl border px-4 py-3">
 					<div class="flex items-start justify-between gap-2">
 						<Skeleton class="h-4 w-3/4" />
 						<Skeleton class="h-5 w-16 rounded-full" />

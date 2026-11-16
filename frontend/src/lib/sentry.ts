@@ -23,16 +23,7 @@ import type { SentryConfig } from '$lib/types';
 
 /** Logical subsystem an event came from — becomes the `area` tag. */
 export type SentryArea =
-	| 'sync'
-	| 'idb'
-	| 'api'
-	| 'sw'
-	| 'reader'
-	| 'bootstrap'
-	| 'auth'
-	| 'ui'
-	| 'kv'
-	| 'vocab';
+	'sync' | 'idb' | 'api' | 'sw' | 'reader' | 'bootstrap' | 'auth' | 'ui' | 'kv' | 'vocab';
 
 /**
  * The event type `beforeSend` receives, derived straight from the installed

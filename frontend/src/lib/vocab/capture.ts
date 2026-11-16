@@ -163,9 +163,7 @@ export interface ManualSaveInput {
 
 /** What {@link saveManualTerm} did. */
 export type ManualSaveResult =
-	| { status: 'saved'; event: LookupEvent }
-	| { status: 'duplicate' }
-	| { status: 'rejected' };
+	{ status: 'saved'; event: LookupEvent } | { status: 'duplicate' } | { status: 'rejected' };
 
 /**
  * Build the event for a manually saved term. Pure, like buildLookupEvent.
