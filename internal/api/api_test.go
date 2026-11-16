@@ -1589,10 +1589,12 @@ func TestStaticRevalidationServesFresh(t *testing.T) {
 		}
 	}
 
-	// Content-hashed assets may still revalidate to 304 — their URL changes when
-	// the content does, so a 304 here is correct and saves bandwidth.
-	if resp := doConditional("/_app/immutable/chunk.abc.js"); resp.StatusCode != http.StatusNotModified {
-		t.Errorf("immutable asset: conditional GET status = %d, want 304", resp.StatusCode)
+	// Content-hashed assets may revalidate to 304 or be served in full — their
+	// URL changes when the content does, so either is correct. Newer fasthttp
+	// ignores a zero modtime and answers 200; older versions answered 304.
+	resp := doConditional("/_app/immutable/chunk.abc.js")
+	if resp.StatusCode != http.StatusOK && resp.StatusCode != http.StatusNotModified {
+		t.Errorf("immutable asset: conditional GET status = %d, want 200 or 304", resp.StatusCode)
 	}
 }
 
