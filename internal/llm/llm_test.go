@@ -1947,3 +1947,175 @@ func TestEnrich_ClientTimeoutIsRetryable(t *testing.T) {
 		t.Error("a client timeout must be retryable")
 	}
 }
+
+// ---------------------------------------------------------------------------
+// Temperature rejection — models that only accept their default temperature.
+// ---------------------------------------------------------------------------
+
+// temperatureRejectingServer returns a fake completion server that behaves like
+// OpenAI's reasoning models: any request carrying a temperature value is
+// rejected with a 400, and requests without the field succeed. It records how
+// many requests carried a temperature and how many were rejected, and the last
+// request's response_format type.
+func temperatureRejectingServer(t *testing.T, withTemperature *int, rejected *int, seenTypes *[]string) *httptest.Server {
+	t.Helper()
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Temperature    *float64 `json:"temperature"`
+			ResponseFormat struct {
+				Type string `json:"type"`
+			} `json:"response_format"`
+		}
+		data, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(data, &body)
+		*seenTypes = append(*seenTypes, body.ResponseFormat.Type)
+
+		if body.Temperature != nil {
+			*withTemperature++
+			*rejected++
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported value: 'temperature' does not support 0.2 with this model. Only the default (1) value is supported.","type":"invalid_request_error","param":"temperature","code":"unsupported_value"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(buildCannedResponse(t))
+	}))
+}
+
+// TestEnrich_TemperatureRejectedRetriesWithoutIt asserts the recovery path: a
+// provider that rejects the temperature value still enriches successfully, and
+// the retry is NOT mistaken for a json_schema rejection (which would cost a
+// third request).
+func TestEnrich_TemperatureRejectedRetriesWithoutIt(t *testing.T) {
+	var withTemperature, rejected int
+	var seenTypes []string
+	srv := temperatureRejectingServer(t, &withTemperature, &rejected, &seenTypes)
+	defer srv.Close()
+
+	client := llm.New(testConfig(srv.URL))
+	enrichment, _, err := client.Enrich(context.Background(), testArticle(), testSettings(), ports.EnrichOptions{EnrichmentVersion: 1})
+	if err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if len(enrichment.DifficultWords) == 0 {
+		t.Error("expected difficult words from the recovered completion")
+	}
+	if rejected != 1 {
+		t.Errorf("temperature rejections = %d, want 1", rejected)
+	}
+	if len(seenTypes) != 2 {
+		t.Fatalf("requests = %d, want 2 (rejected + retry without temperature); types = %v", len(seenTypes), seenTypes)
+	}
+	if seenTypes[1] != "json_schema" {
+		t.Errorf("retry response_format.type = %q, want json_schema (temperature is not a schema rejection)", seenTypes[1])
+	}
+}
+
+// TestEnrich_TemperatureRejectionIsRemembered asserts the decision sticks: after
+// the first recovered call, later calls on the same client omit temperature up
+// front, so a chunked enrichment does not pay a doomed round-trip per chunk.
+func TestEnrich_TemperatureRejectionIsRemembered(t *testing.T) {
+	var withTemperature, rejected int
+	var seenTypes []string
+	srv := temperatureRejectingServer(t, &withTemperature, &rejected, &seenTypes)
+	defer srv.Close()
+
+	client := llm.New(testConfig(srv.URL))
+	for i := 0; i < 3; i++ {
+		if _, _, err := client.Enrich(context.Background(), testArticle(), testSettings(), ports.EnrichOptions{EnrichmentVersion: 1}); err != nil {
+			t.Fatalf("Enrich %d: %v", i, err)
+		}
+	}
+	if rejected != 1 {
+		t.Errorf("temperature rejections = %d, want 1 (remembered after the first)", rejected)
+	}
+	if withTemperature != 1 {
+		t.Errorf("requests carrying temperature = %d, want 1", withTemperature)
+	}
+}
+
+// TestEnrich_TemperatureSentByDefault guards the other side: without a
+// rejection the client still sends the configured low temperature, so the
+// structured-extraction determinism is unchanged for providers that accept it.
+func TestEnrich_TemperatureSentByDefault(t *testing.T) {
+	var got *float64
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			Temperature *float64 `json:"temperature"`
+		}
+		data, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(data, &body)
+		got = body.Temperature
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(buildCannedResponse(t))
+	}))
+	defer srv.Close()
+
+	client := llm.New(testConfig(srv.URL))
+	if _, _, err := client.Enrich(context.Background(), testArticle(), testSettings(), ports.EnrichOptions{}); err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if got == nil {
+		t.Fatal("request must carry a temperature for providers that support it")
+	}
+	if *got != 0.2 {
+		t.Errorf("temperature = %v, want 0.2", *got)
+	}
+}
+
+// TestEnrich_UnrelatedBadRequestIsNotRetried asserts the recovery is narrow: a
+// 400 that is not about temperature (or response_format) fails immediately
+// instead of being re-sent without the field.
+func TestEnrich_UnrelatedBadRequestIsNotRetried(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		http.Error(w, `{"error":{"message":"messages: field required"}}`, http.StatusBadRequest)
+	}))
+	defer srv.Close()
+
+	client := llm.New(testConfig(srv.URL))
+	_, _, err := client.Enrich(context.Background(), testArticle(), testSettings(), ports.EnrichOptions{})
+	if err == nil {
+		t.Fatal("Enrich: want an error, got nil")
+	}
+	if calls != 1 {
+		t.Errorf("requests = %d, want 1 (no blind retry)", calls)
+	}
+}
+
+// TestNormalize_TemperatureRejectedRetriesWithoutIt covers the other call site
+// whose temperature is 0 (deterministic content normalization): the recovery
+// must work there too, without a schema fallback (Normalize sends no
+// response_format at all).
+func TestNormalize_TemperatureRejectedRetriesWithoutIt(t *testing.T) {
+	calls := 0
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		calls++
+		var raw map[string]json.RawMessage
+		data, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(data, &raw)
+		if _, ok := raw["temperature"]; ok {
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported value: 'temperature' does not support 0 with this model. Only the default (1) value is supported.","param":"temperature"}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write([]byte(chatResponseJSON("The quick brown fox jumps over the lazy dog repeatedly today")))
+	}))
+	defer srv.Close()
+
+	client := llm.New(testConfig(srv.URL))
+	const text = "The quick brown fox jumps over the lazy dog repeatedly today"
+	if _, _, err := client.Normalize(context.Background(), "T", text, testSettings()); err != nil {
+		t.Fatalf("Normalize: %v", err)
+	}
+	if calls != 2 {
+		t.Errorf("requests = %d, want 2 (rejected + retry without temperature)", calls)
+	}
+}

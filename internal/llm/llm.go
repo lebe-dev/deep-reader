@@ -1,6 +1,8 @@
 // Package llm provides a thin OpenAI-compatible Chat Completions client that
-// implements ports.LLMClient. It performs exactly one HTTP request per Enrich
-// call; retry / backoff is the caller's responsibility (enrich.Pool).
+// implements ports.LLMClient. It performs one HTTP request per call, plus at
+// most one recovery request when the provider rejects the structured-output
+// format or the temperature value; retry / backoff is the caller's
+// responsibility (enrich.Pool).
 package llm
 
 import (
@@ -15,6 +17,7 @@ import (
 	"slices"
 	"strconv"
 	"strings"
+	"sync"
 	"time"
 
 	"deep-reader/internal/config"
@@ -36,6 +39,11 @@ type Client struct {
 	apiKey     string
 	model      string
 	httpClient *http.Client
+	// noTemperature remembers which base URL + model pairs rejected a custom
+	// temperature (see isTemperatureUnsupported), so later calls omit the field
+	// up front instead of paying a doomed round-trip on every chunk. Keyed by
+	// temperatureKey; values are unused.
+	noTemperature sync.Map
 }
 
 // Option customises Client construction.
@@ -159,8 +167,16 @@ type chatRequest struct {
 	Model          string          `json:"model"`
 	Messages       []chatMessage   `json:"messages"`
 	ResponseFormat *responseFormat `json:"response_format,omitempty"`
-	Temperature    float64         `json:"temperature"`
+	// Temperature is a pointer so it can be omitted entirely: some models (e.g.
+	// OpenAI's reasoning families) only accept their fixed default and reject a
+	// non-default value with a 400. See postChat for the one-shot recovery and
+	// temperature() for how callers set a value.
+	Temperature *float64 `json:"temperature,omitempty"`
 }
+
+// temperature returns a pointer to v for chatRequest.Temperature, so the field
+// can be sent (v, including 0) or dropped (nil).
+func temperature(v float64) *float64 { return &v }
 
 type chatChoice struct {
 	Message chatMessage `json:"message"`
@@ -623,7 +639,7 @@ func (c *Client) Summarize(ctx context.Context, a *model.Article, settings model
 			{Role: "user", Content: userPrompt},
 		},
 		ResponseFormat: schemaResponseFormat("summary", summarySchema, cn.forceJSONObject),
-		Temperature:    0.2,
+		Temperature:    temperature(0.2),
 	}
 
 	content, usage, err := c.postChat(ctx, cn, reqBody)
@@ -730,7 +746,7 @@ func (c *Client) Translate(ctx context.Context, req model.TranslateRequest, sett
 			{Role: "user", Content: userPrompt},
 		},
 		ResponseFormat: schemaResponseFormat("translation", translateSchema, cn.forceJSONObject),
-		Temperature:    0.2,
+		Temperature:    temperature(0.2),
 	}
 
 	content, usage, err := c.postChat(ctx, cn, reqBody)
@@ -805,7 +821,7 @@ func (c *Client) Normalize(ctx context.Context, title, text string, settings mod
 			{Role: "system", Content: systemPrompt},
 			{Role: "user", Content: userPrompt},
 		},
-		Temperature: 0,
+		Temperature: temperature(0),
 	}
 
 	content, usage, err := c.postChat(ctx, cn, reqBody)
@@ -829,7 +845,7 @@ func (c *Client) complete(ctx context.Context, cn conn, articleID, modelID, syst
 			{Role: "user", Content: userPrompt},
 		},
 		ResponseFormat: schemaResponseFormat("enrichment", enrichmentSchema, cn.forceJSONObject),
-		Temperature:    0.2,
+		Temperature:    temperature(0.2),
 	}
 
 	slog.Debug("llm: enrich request",
@@ -886,10 +902,40 @@ func (c *Client) do(ctx context.Context, cn conn, req chatRequest) (*model.Enric
 	return &enrichment, usage, nil
 }
 
-// postChat sends the chat request, validates the HTTP status, and returns the
-// first choice's raw message content together with provider usage. Decoding the
-// content into a concrete shape is the caller's responsibility.
+// postChat sends the chat request, recovering once from a provider that rejects
+// the temperature value itself, and returns the first choice's raw message
+// content together with provider usage. Decoding the content into a concrete
+// shape is the caller's responsibility.
+//
+// Some models — OpenAI's reasoning families, for one — only accept their fixed
+// default temperature and answer any other value with a 400 ("Unsupported value:
+// 'temperature' does not support 0.2 with this model. Only the default (1) value
+// is supported."). The field is optional in the Chat Completions API, so the
+// request is re-sent without it and the model is remembered as temperature-less
+// for the rest of the process: a later call then omits it up front instead of
+// failing first, which matters because enrichment fans out into many chunk calls.
 func (c *Client) postChat(ctx context.Context, cn conn, req chatRequest) (string, ports.Usage, error) {
+	if req.Temperature != nil && c.temperatureUnsupported(cn, req.Model) {
+		req.Temperature = nil
+	}
+
+	content, usage, err := c.postChatOnce(ctx, cn, req)
+	if err == nil || req.Temperature == nil || !isTemperatureUnsupported(err) {
+		return content, usage, err
+	}
+
+	slog.Warn("llm: model rejected temperature, retrying without it",
+		"model", req.Model,
+		"temperature", *req.Temperature,
+		"err", err,
+	)
+	c.markTemperatureUnsupported(cn, req.Model)
+	req.Temperature = nil
+	return c.postChatOnce(ctx, cn, req)
+}
+
+// postChatOnce performs a single HTTP exchange for the chat request.
+func (c *Client) postChatOnce(ctx context.Context, cn conn, req chatRequest) (string, ports.Usage, error) {
 	body, err := json.Marshal(req)
 	if err != nil {
 		return "", ports.Usage{}, fmt.Errorf("llm: marshal request: %w", err)
@@ -1013,6 +1059,12 @@ func isSchemaUnsupported(err error) bool {
 	if err == nil {
 		return false
 	}
+	// A temperature rejection is not a statement about response_format, even
+	// when the provider phrases it as "unsupported value": it is recovered in
+	// postChat, so it must not trigger the json_schema → json_object fallback.
+	if isTemperatureUnsupported(err) {
+		return false
+	}
 	apiErr, ok := err.(*APIError)
 	if !ok {
 		return false
@@ -1028,4 +1080,50 @@ func isSchemaUnsupported(err error) bool {
 	default:
 		return false
 	}
+}
+
+// isTemperatureUnsupported heuristically detects a provider rejecting the
+// temperature value because the model accepts only its built-in default:
+//
+//	{"error":{"message":"Unsupported value: 'temperature' does not support 0.2
+//	 with this model. Only the default (1) value is supported.", ...}}
+//
+// The 4xx body must name the parameter together with a rejection, so a generic
+// bad request that merely mentions "temperature" inside the prompt cannot be
+// mistaken for it.
+func isTemperatureUnsupported(err error) bool {
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		return false
+	}
+	if apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	lower := strings.ToLower(apiErr.Body)
+	if !strings.Contains(lower, "temperature") {
+		return false
+	}
+	return strings.Contains(lower, "unsupported") ||
+		strings.Contains(lower, "not support") ||
+		strings.Contains(lower, "invalid")
+}
+
+// temperatureKey identifies the provider connection a temperature capability
+// belongs to. Keyed on base URL and model rather than the profile ID so an
+// edited profile (and a switched model) starts a fresh decision.
+func temperatureKey(cn conn, modelID string) string {
+	return cn.baseURL + "\x00" + modelID
+}
+
+// temperatureUnsupported reports whether a previous call to this base URL and
+// model was rejected for its temperature value.
+func (c *Client) temperatureUnsupported(cn conn, modelID string) bool {
+	_, ok := c.noTemperature.Load(temperatureKey(cn, modelID))
+	return ok
+}
+
+// markTemperatureUnsupported records that the connection's model only accepts
+// its default temperature, so subsequent requests omit the field.
+func (c *Client) markTemperatureUnsupported(cn conn, modelID string) {
+	c.noTemperature.Store(temperatureKey(cn, modelID), struct{}{})
 }
