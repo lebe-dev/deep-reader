@@ -404,6 +404,21 @@ func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 		}
 	}
 	if status < 500 {
+		// A 400 reaches this handler only for a request Fiber refused to read:
+		// every handler answers 400 itself through sendError and returns nil, so
+		// this one is Fiber's mapping of bytes fasthttp could not parse (a
+		// malformed header, chunk framing, or request line; a rejected method
+		// token is the 501 case below). Log the reason at DEBUG — the request
+		// line is logged by newRequestLogger, also below WARN — because no route
+		// ran and nobody receives the response.
+		if status == fiber.StatusBadRequest {
+			s.log.Log(c.Context(), slog.LevelDebug, "client sent a request that could not be parsed",
+				slog.String("method", c.Method()),
+				slog.String("path", c.Path()),
+				slog.String("request_id", requestIDOf(c)),
+				slog.Any("error", err),
+			)
+		}
 		return sendError(c, status, msg)
 	}
 

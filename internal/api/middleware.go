@@ -140,15 +140,26 @@ func (s *Server) requireAuth(c fiber.Ctx) error {
 // newRequestLogger returns middleware that logs one structured line per request
 // via slog. It records method, path, status, and latency, choosing the log
 // level by status class (5xx → error, 4xx → warn, else info).
+//
+// A request fasthttp refused to read never reaches a route: Fiber seeds the
+// refusal status on the response before replaying the middleware chain, so a
+// 4xx already present here was produced by the server, not by a handler. Those
+// lines go to DEBUG alongside the 501/502 ones (see errorHandler) — otherwise
+// every scanner sending a malformed header pages Sentry through the slog Sentry
+// handler. Handler-produced 4xx stay at WARN: they mean our own client sent
+// something we consider invalid.
 func newRequestLogger(log *slog.Logger) fiber.Handler {
 	return func(c fiber.Ctx) error {
 		start := time.Now()
+		refused := c.Response().StatusCode() >= fiber.StatusBadRequest
 		err := c.Next()
 		status := c.Response().StatusCode()
 		level := slog.LevelInfo
 		switch {
 		case status >= 500:
 			level = slog.LevelError
+		case refused && status < 500:
+			level = slog.LevelDebug
 		case status >= 400:
 			level = slog.LevelWarn
 		case c.Path() == "/healthz":

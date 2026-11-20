@@ -396,12 +396,20 @@ frontend are typically separate Sentry projects.
 
 On the backend, events come from ERROR- and WARN-level log lines; each
 unhandled 5xx is reported once, tagged with `method`, `path` and `request_id`.
-Two 5xx never come from our handlers and are logged at DEBUG instead, so they do
-not reach Sentry: a 502, which Fiber reports when a client or the reverse proxy
-resets the connection before the request is read, and a 501, which it reports
-when the request cannot be parsed at all (a rejected method token, the HTTP/2
-preface or a TLS handshake sent to the plain-text port, an unknown
-transfer-encoding).
+Requests that never reach a route are logged at DEBUG instead, so a scanner
+probing the public origin does not become an incident — the http_request line
+and the reason alike:
+
+- a 502, which Fiber reports when a client or the reverse proxy resets the
+  connection before the request is read;
+- a 501, which it reports when the request cannot be parsed at all: a rejected
+  method token, the HTTP/2 preface or a TLS handshake sent to the plain-text
+  port, an unknown transfer-encoding;
+- a 400, which it reports when a header, chunk frame or request line is
+  unreadable.
+
+A 4xx that a handler produced stays at WARN; of those only a 400 reaches
+Sentry, since a malformed body from our own client is a bug worth seeing.
 
 The frontend DSN is delivered to the browser at runtime via `GET /api/config`,
 not baked at build time: the static PWA is built once and embedded in the

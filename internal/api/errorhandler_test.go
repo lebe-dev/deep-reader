@@ -13,22 +13,22 @@ import (
 // TestErrorHandlerLogLevels pins which errors reach the ERROR log — and through
 // the slog Sentry handler, Sentry. A client dropping the connection before
 // sending a request surfaces from fasthttp as 502, and a request fasthttp cannot
-// parse at all surfaces as 501; both must stay below WARN, otherwise every
-// scanner probe and every client speaking the wrong protocol to the port becomes
-// an incident.
+// parse at all surfaces as 501 (a rejected method token) or 400 (an unreadable
+// header, chunk frame or request line); all must stay below WARN, otherwise
+// every scanner probe becomes an incident.
 func TestErrorHandlerLogLevels(t *testing.T) {
 	cases := []struct {
 		name       string
 		err        error
 		wantStatus int
-		wantLevel  string // empty: nothing logged at all
+		wantLevel  string
 	}{
 		{"client dropped connection", fiber.ErrBadGateway, fiber.StatusBadGateway, "level=DEBUG"},
 		{"unparseable request", fiber.ErrNotImplemented, fiber.StatusNotImplemented, "level=DEBUG"},
+		{"unreadable request", fiber.ErrBadRequest, fiber.StatusBadRequest, "level=DEBUG"},
 		{"plain error", errors.New("boom"), fiber.StatusInternalServerError, "level=ERROR"},
 		{"explicit 500", fiber.ErrInternalServerError, fiber.StatusInternalServerError, "level=ERROR"},
 		{"service unavailable", fiber.ErrServiceUnavailable, fiber.StatusServiceUnavailable, "level=ERROR"},
-		{"client error", fiber.ErrBadRequest, fiber.StatusBadRequest, ""},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -45,12 +45,6 @@ func TestErrorHandlerLogLevels(t *testing.T) {
 				t.Fatalf("status = %d, want %d", got, tc.wantStatus)
 			}
 			logged := buf.String()
-			if tc.wantLevel == "" {
-				if logged != "" {
-					t.Fatalf("expected no log, got %q", logged)
-				}
-				return
-			}
 			if strings.Count(logged, "\n") != 1 || !strings.Contains(logged, tc.wantLevel) {
 				t.Fatalf("expected one %s line, got %q", tc.wantLevel, logged)
 			}
