@@ -1,10 +1,12 @@
 import { describe, it, expect } from 'vitest';
 import {
 	buildMarkdownBlocks,
+	commentText,
 	groupComments,
 	nestBlocks,
 	type Block,
 	type BlockNode,
+	type CommentNode,
 	type RenderNode,
 	type InlineSegment
 } from './markdown-blocks';
@@ -306,5 +308,67 @@ describe('groupComments', () => {
 
 	it('leaves an article without author lines untouched', () => {
 		expect(shape(comments('Just prose.\n\nMore prose.'))).toEqual(['paragraph', 'paragraph']);
+	});
+});
+
+describe('commentText', () => {
+	function first(text: string): CommentNode {
+		const [node] = groupComments(nestBlocks(build(text))) as CommentNode[];
+		return node;
+	}
+
+	it('returns the body without the author line', () => {
+		expect(commentText(first('#### alice\n\nRoot comment.'))).toBe('Root comment.');
+	});
+
+	it('leaves out the replies so copying a comment copies only that comment', () => {
+		const text =
+			'#### alice\n\nRoot.\n\n> #### bob\n>\n> Reply.\n>\n> > #### carol\n> >\n> > Deeper.';
+		expect(commentText(first(text))).toBe('Root.');
+	});
+
+	it('separates paragraphs with a blank line and keeps list items on their own lines', () => {
+		expect(commentText(first('#### alice\n\nFirst para.\n\nSecond para.\n\n- milk\n- eggs'))).toBe(
+			'First para.\n\nSecond para.\n\nmilk\neggs'
+		);
+	});
+
+	it('keeps the text of a quotation inside the body', () => {
+		expect(commentText(first('#### bob\n\n> what alice said\n\nMy answer.'))).toBe(
+			'what alice said\n\nMy answer.'
+		);
+	});
+
+	it('keeps the text of a fenced code block', () => {
+		expect(commentText(first('#### bob\n\nTry this:\n\n```\nconst x = 1;\n```'))).toBe(
+			'Try this:\n\nconst x = 1;'
+		);
+	});
+
+	it('keeps the indentation of copied code', () => {
+		expect(commentText(first('#### bob\n\n```\n  indented();\n```'))).toBe('  indented();');
+	});
+
+	it('writes out the URL of a link the commenter labelled', () => {
+		expect(commentText(first('#### bob\n\nSee [the docs](https://example.com/docs) first.'))).toBe(
+			'See the docs (https://example.com/docs) first.'
+		);
+	});
+
+	it('prints a bare link once, as its URL', () => {
+		// A bare link reaches the reader labelled with its host; copying the label
+		// too would repeat what the URL already says.
+		expect(commentText(first('#### bob\n\n[example.com](https://example.com/a?b=1)'))).toBe(
+			'https://example.com/a?b=1'
+		);
+	});
+
+	it('writes a table row per line', () => {
+		const text = '#### bob\n\n| Name | Age |\n| --- | --- |\n| Ann | 30 |';
+		expect(commentText(first(text))).toBe('Name | Age\nAnn | 30');
+	});
+
+	it('returns an empty string for a comment with no body', () => {
+		expect(commentText(first('#### alice\n\n> #### bob\n>\n> Reply.'))).toBe('');
 	});
 });

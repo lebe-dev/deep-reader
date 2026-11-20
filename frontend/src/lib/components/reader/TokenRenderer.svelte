@@ -43,6 +43,7 @@
 	} from './reader-utils';
 	import {
 		buildMarkdownBlocks,
+		commentText,
 		groupComments,
 		nestBlocks,
 		type BlockNode,
@@ -53,6 +54,9 @@
 	} from './markdown-blocks';
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import ChevronRightIcon from '@lucide/svelte/icons/chevron-right';
+	import CheckIcon from '@lucide/svelte/icons/check';
+	import CopyIcon from '@lucide/svelte/icons/copy';
+	import { toast } from 'svelte-sonner';
 	import {
 		buildOverlayIndices,
 		emptyVocabIndex,
@@ -276,6 +280,52 @@
 	}
 
 	// ---------------------------------------------------------------------------
+	// Copying a comment, or a link out of one
+	// ---------------------------------------------------------------------------
+
+	// Copying is a control, not a gesture: word tokens are deliberately not
+	// selectable (a long-press opens the action menu instead), so on a phone there
+	// is no way to select a comment by hand.
+	const COPY_FEEDBACK_MS = 1500;
+
+	/** Key of the control used last, so it can confirm itself with a check mark. */
+	let copiedKey: string | null = $state(null);
+	let copiedTimer: ReturnType<typeof setTimeout> | undefined;
+
+	async function copyToClipboard(text: string, key: string, message: string) {
+		try {
+			await navigator.clipboard.writeText(text);
+		} catch {
+			toast.error('Could not copy to the clipboard.');
+			return;
+		}
+		toast(message);
+		copiedKey = key;
+		if (copiedTimer !== undefined) clearTimeout(copiedTimer);
+		copiedTimer = setTimeout(() => (copiedKey = null), COPY_FEEDBACK_MS);
+	}
+
+	/** Copy one comment's own text — its replies stay behind. */
+	function copyComment(node: CommentNode) {
+		const text = commentText(node);
+		if (!text) {
+			toast.error('This comment has no text to copy.');
+			return;
+		}
+		void copyToClipboard(text, `comment:${node.key}`, 'Comment copied to clipboard.');
+	}
+
+	/** The accessible name of a comment's copy control: whose comment it copies. */
+	function copyCommentLabel(node: CommentNode): string {
+		const author = inlineText(node.heading.inline);
+		return author ? `Copy the comment by ${author}` : 'Copy the comment';
+	}
+
+	function copyLink(url: string) {
+		void copyToClipboard(url, `link:${url}`, 'Link copied to clipboard.');
+	}
+
+	// ---------------------------------------------------------------------------
 	// Keyboard navigation (roving tabindex)
 	// ---------------------------------------------------------------------------
 
@@ -372,6 +422,7 @@
 
 	onDestroy(() => {
 		observer?.disconnect();
+		if (copiedTimer !== undefined) clearTimeout(copiedTimer);
 	});
 
 	// ---------------------------------------------------------------------------
@@ -648,6 +699,19 @@
 	</button>
 {/snippet}
 
+<!-- A copy control. Quiet by design (see .reader-copy): it appears when the
+	 pointer or keyboard reaches the comment it belongs to, and stays put on touch
+	 devices, where a finger cannot hover to look for it. -->
+{#snippet copyButton(key: string, label: string, onclick: () => void, extra: string)}
+	<button type="button" class="reader-copy {extra}" aria-label={label} title={label} {onclick}>
+		{#if copiedKey === key}
+			<CheckIcon class="size-3.5" />
+		{:else}
+			<CopyIcon class="size-3.5" />
+		{/if}
+	</button>
+{/snippet}
+
 <!-- A run of Markdown inline segments (words keep their token interactivity). -->
 {#snippet inline(segs: InlineSegment[])}
 	{#each segs as seg, i (i)}
@@ -662,6 +726,14 @@
 				target="_blank"
 				rel="noopener noreferrer">{seg.text}</a
 			>
+			{#if threaded}
+				{@render copyButton(
+					`link:${seg.url}`,
+					`Copy the link to ${seg.url}`,
+					() => copyLink(seg.url),
+					'reader-copy-link'
+				)}
+			{/if}
 		{:else if seg.marks.length > 0}
 			<span class={marksClass(seg.marks).trim()}>{seg.text}</span>
 		{:else}
@@ -709,6 +781,12 @@
 							{node.replies === 1 ? 'reply' : 'replies'}
 						</button>
 					{/if}
+					{@render copyButton(
+						`comment:${node.key}`,
+						copyCommentLabel(node),
+						() => copyComment(node),
+						'reader-copy-comment'
+					)}
 				</div>
 				{#if !folded}
 					{@render blockNodes(node.children)}
@@ -962,6 +1040,56 @@
 	}
 	.reader-fold-count:hover {
 		text-decoration: underline;
+	}
+
+	/* Copy controls — one on each comment's author line, one beside each link in
+	   a thread. They stay in the layout at all times (hidden by opacity, never by
+	   display) so revealing one never shifts the text under the reader's eyes. */
+	.reader-copy {
+		flex: none;
+		display: inline-flex;
+		align-items: center;
+		justify-content: center;
+		width: 1.5em;
+		height: 1.5em;
+		padding: 0;
+		border: 0;
+		border-radius: 0.35rem;
+		background: none;
+		color: var(--color-muted-foreground, #6b7280);
+		cursor: pointer;
+		vertical-align: middle;
+		align-self: center;
+		opacity: 0;
+		transition: opacity 120ms ease;
+	}
+	.reader-copy-comment {
+		margin-left: auto;
+	}
+	.reader-copy-link {
+		margin-left: 0.1em;
+	}
+	.reader-copy:hover,
+	.reader-copy:focus-visible {
+		opacity: 1;
+		background: var(--color-muted, #f4f4f5);
+	}
+	.reader-copy:focus-visible {
+		outline: 2px solid var(--reader-accent);
+		outline-offset: 2px;
+	}
+	/* Reveal on the comment the pointer or the keyboard is in, and on the link
+	   whose control the pointer is heading for. */
+	.reader-comment:hover .reader-copy,
+	.reader-comment:focus-within .reader-copy,
+	.reader-link:hover + .reader-copy-link {
+		opacity: 1;
+	}
+	/* No hover on a touch screen: the controls have to be visible to be found. */
+	@media (pointer: coarse) {
+		.reader-copy {
+			opacity: 1;
+		}
 	}
 
 	@media (max-width: 480px) {

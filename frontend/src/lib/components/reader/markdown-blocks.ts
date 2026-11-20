@@ -684,6 +684,91 @@ function headingKey(heading: HeadingBlock): number {
 	return -1;
 }
 
+/**
+ * The text of a comment as plain prose, ready for the clipboard: its body only,
+ * replies excluded — sharing one comment should not drag the sub-thread along.
+ *
+ * The text mirrors what the reader shows, except that a link is spelled out with
+ * its URL, since a copied comment without its links loses the very thing the
+ * commenter meant to point at.
+ */
+export function commentText(node: CommentNode): string {
+	return nodesText(node.children);
+}
+
+/** Plain text of a run of render nodes, one blank line between blocks. */
+function nodesText(nodes: RenderNode[]): string {
+	const parts: string[] = [];
+	const add = (text: string): void => {
+		const trimmed = text.trim();
+		if (trimmed) parts.push(trimmed);
+	};
+	// Code keeps its leading whitespace: it is the only block whose indentation
+	// carries meaning, so it is trimmed of blank lines only.
+	const addRaw = (text: string): void => {
+		if (text.trim()) parts.push(text.replace(/^\n+|\n+$/g, ''));
+	};
+
+	for (const node of nodes) {
+		switch (node.kind) {
+			case 'comment':
+				// A reply, not part of this comment.
+				break;
+			case 'quote':
+				add(nodesText(node.children));
+				break;
+			case 'heading':
+			case 'paragraph':
+				add(inlinePlainText(node.inline));
+				break;
+			case 'list':
+				add(node.items.map((item) => inlinePlainText(item).trim()).join('\n'));
+				break;
+			case 'code':
+				addRaw(node.text);
+				break;
+			case 'table':
+				add(
+					[node.header, ...node.rows]
+						.map((row) => row.map((cell) => inlinePlainText(cell).trim()).join(' | '))
+						.join('\n')
+				);
+				break;
+			case 'hr':
+				break;
+		}
+	}
+
+	return parts.join('\n\n');
+}
+
+/** Plain text of one inline run, with links spelled out and images reduced to
+ *  their alt text (a thread rarely has one, and a URL of an image says nothing). */
+function inlinePlainText(segments: InlineSegment[]): string {
+	return segments
+		.map((segment) => {
+			switch (segment.kind) {
+				case 'link':
+					return linkPlainText(segment.text, segment.url);
+				case 'image':
+					return segment.alt;
+				default:
+					return segment.text;
+			}
+		})
+		.join('');
+}
+
+/** A link as clipboard text: the label, plus the URL unless the label already
+ *  is the URL the reader derived from it (a bare link shows only its host). */
+function linkPlainText(label: string, url: string): string {
+	const text = label.trim();
+	if (!text) return url;
+	const bare = url.replace(/^https?:\/\//i, '').replace(/^www\./i, '');
+	if (text === url || bare.toLowerCase().startsWith(text.toLowerCase())) return url;
+	return `${text} (${url})`;
+}
+
 /** Number of comments nested in a subtree, at any depth. */
 function countComments(nodes: RenderNode[]): number {
 	let total = 0;

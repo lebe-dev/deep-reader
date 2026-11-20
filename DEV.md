@@ -225,6 +225,16 @@ Deleting an article removes its folds: through the FK cascade on the server, in
 deleted on another device. A published page always shows the whole thread —
 folding is a reading state, not part of the document.
 
+Copying is a control here, not a text selection: word tokens are deliberately
+non-selectable (a long-press belongs to the action menu), so no comment could be
+selected by hand on a phone. Each comment's author line carries a copy button
+that puts the comment's own text on the clipboard — its replies stay behind —
+and every link in the thread carries one that copies its URL. A copied comment
+spells its links out as URLs, so pasting a comment does not lose what the
+commenter was pointing at. The controls are quiet on desktop (they appear when
+the pointer or the keyboard reaches the comment) and always visible on touch
+screens.
+
 An ingested thread is stamped `source_type=comments` (articles and pasted text
 are `article`), which is what the library uses for the discussion icon and the
 articles/discussions filter. There are no environment variables: the thread
