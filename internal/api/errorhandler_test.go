@@ -12,8 +12,10 @@ import (
 
 // TestErrorHandlerLogLevels pins which errors reach the ERROR log — and through
 // the slog Sentry handler, Sentry. A client dropping the connection before
-// sending a request surfaces from fasthttp as 502 and must stay below WARN,
-// otherwise every scanner probe through the reverse proxy becomes an incident.
+// sending a request surfaces from fasthttp as 502, and a request fasthttp cannot
+// parse at all surfaces as 501; both must stay below WARN, otherwise every
+// scanner probe and every client speaking the wrong protocol to the port becomes
+// an incident.
 func TestErrorHandlerLogLevels(t *testing.T) {
 	cases := []struct {
 		name       string
@@ -22,6 +24,7 @@ func TestErrorHandlerLogLevels(t *testing.T) {
 		wantLevel  string // empty: nothing logged at all
 	}{
 		{"client dropped connection", fiber.ErrBadGateway, fiber.StatusBadGateway, "level=DEBUG"},
+		{"unparseable request", fiber.ErrNotImplemented, fiber.StatusNotImplemented, "level=DEBUG"},
 		{"plain error", errors.New("boom"), fiber.StatusInternalServerError, "level=ERROR"},
 		{"explicit 500", fiber.ErrInternalServerError, fiber.StatusInternalServerError, "level=ERROR"},
 		{"service unavailable", fiber.ErrServiceUnavailable, fiber.StatusServiceUnavailable, "level=ERROR"},

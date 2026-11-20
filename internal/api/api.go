@@ -409,16 +409,29 @@ func (s *Server) errorHandler(c fiber.Ctx, err error) error {
 
 	level := slog.LevelError
 	logMsg := "unhandled error"
-	// No handler here answers 502 through the error handler (the vocab
-	// endpoint sends its own 502 directly), so a 502 can only come from
-	// Fiber's serverErrorHandler, which maps any non-timeout net.Error raised
-	// while fasthttp reads a request — typically a client or the reverse proxy
-	// resetting the connection — to ErrBadGateway. Nobody receives that
-	// response and it is not our failure; at ERROR it would page Sentry for
-	// every scanner probe that reaches the proxy.
-	if status == fiber.StatusBadGateway {
+	// The two statuses below never originate in our handlers — they are
+	// produced by Fiber's serverErrorHandler — so they describe bytes fasthttp
+	// could not turn into a request. In both cases no route ran, nobody receives
+	// the response, and it is not our failure: at ERROR they would page Sentry
+	// for every scanner probe and every client that speaks the wrong protocol
+	// to the port.
+	switch status {
+	case fiber.StatusBadGateway:
+		// No handler here answers 502 through the error handler (the vocab
+		// endpoint sends its own 502 directly), so a 502 can only come from
+		// Fiber's serverErrorHandler, which maps any non-timeout net.Error
+		// raised while fasthttp reads a request — typically a client or the
+		// reverse proxy resetting the connection — to ErrBadGateway.
 		level = slog.LevelDebug
 		logMsg = "client connection dropped before the request was read"
+	case fiber.StatusNotImplemented:
+		// Likewise no route of ours answers 501 through here (the passkey
+		// routes write their own response), so a 501 is Fiber's mapping of an
+		// unparseable request line — a method token fasthttp rejects, such as
+		// the HTTP/2 preface or a TLS handshake sent to the plain-text port —
+		// or of an unknown transfer-encoding.
+		level = slog.LevelDebug
+		logMsg = "client sent a request that could not be parsed"
 	}
 	s.log.Log(c.Context(), level, logMsg,
 		slog.String("method", c.Method()),
