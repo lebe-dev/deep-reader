@@ -1,3 +1,21 @@
 <resources>
     <string name="app_name">Deep Reader</string>
+
+    <string name="share_sheet_title">Save to Deep Reader</string>
+    <string name="share_mode_url">Link</string>
+    <string name="share_mode_text">Text</string>
+    <string name="share_url_label">URL</string>
+    <string name="share_title_label">Title</string>
+    <string name="share_text_label">Text</string>
+    <string name="share_save">Save</string>
+    <string name="share_cancel">Cancel</string>
+    <string name="share_close">Close</string>
+    <string name="share_saved_online">Added - syncing in background</string>
+    <string name="share_saved_offline">Saved offline - will sync when online</string>
+    <string name="share_save_failed">Could not save the item</string>
+    <string name="share_sign_in_title">Sign in to save</string>
+    <string name="share_sign_in_body">Connect Deep Reader and sign in to keep shared links and text in your library.</string>
+    <string name="share_open_app">Open Deep Reader</string>
+    <string name="share_nothing_title">Nothing to share</string>
+    <string name="share_nothing_body">The sending app did not include any text.</string>
 </resources>
