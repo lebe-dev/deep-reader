@@ -1,0 +1,72 @@
+package ru.tinyops.deepreader.ui.settings
+
+import androidx.annotation.StringRes
+import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.core.model.CefrLevel
+import ru.tinyops.deepreader.core.model.FontSize
+import ru.tinyops.deepreader.core.model.LineHeight
+import ru.tinyops.deepreader.data.prefs.ReaderFont
+import ru.tinyops.deepreader.data.prefs.ReaderTheme
+import ru.tinyops.deepreader.data.prefs.ReaderWidth
+
+@get:StringRes
+internal val SettingsSection.labelRes: Int
+    get() = when (this) {
+        SettingsSection.READING -> R.string.settings_tab_reading
+        SettingsSection.APPEARANCE -> R.string.settings_tab_appearance
+        SettingsSection.LLM -> R.string.settings_tab_llm
+        SettingsSection.PUBLIC_PAGES -> R.string.settings_tab_public
+        SettingsSection.SECURITY -> R.string.settings_tab_security
+        SettingsSection.DEVICE -> R.string.settings_tab_device
+        SettingsSection.STORAGE -> R.string.settings_tab_storage
+        SettingsSection.SERVER -> R.string.settings_tab_server
+    }
+
+@get:StringRes
+internal val ReaderFont.labelRes: Int
+    get() = when (this) {
+        ReaderFont.PT_SERIF -> R.string.settings_font_pt_serif
+        ReaderFont.LIBRE_BASKERVILLE -> R.string.settings_font_libre_baskerville
+        ReaderFont.MERRIWEATHER -> R.string.settings_font_merriweather
+        ReaderFont.ATKINSON_HYPERLEGIBLE -> R.string.settings_font_atkinson
+    }
+
+@get:StringRes
+internal val ReaderTheme.labelRes: Int
+    get() = when (this) {
+        ReaderTheme.LIGHT -> R.string.theme_light
+        ReaderTheme.SEPIA -> R.string.theme_sepia
+        ReaderTheme.DARK -> R.string.theme_dark
+    }
+
+@get:StringRes
+internal val ReaderWidth.labelRes: Int
+    get() = when (this) {
+        ReaderWidth.NARROW -> R.string.settings_width_narrow
+        ReaderWidth.MEDIUM -> R.string.settings_width_medium
+        ReaderWidth.WIDE -> R.string.settings_width_wide
+    }
+
+@StringRes
+internal fun fontSizeLabelRes(value: String): Int = when (value) {
+    FontSize.S -> R.string.settings_font_size_s
+    FontSize.L -> R.string.settings_font_size_l
+    FontSize.XL -> R.string.settings_font_size_xl
+    else -> R.string.settings_font_size_m
+}
+
+@StringRes
+internal fun lineHeightLabelRes(value: String): Int = when (value) {
+    LineHeight.COMPACT -> R.string.settings_line_height_compact
+    LineHeight.RELAXED -> R.string.settings_line_height_relaxed
+    else -> R.string.settings_line_height_normal
+}
+
+@StringRes
+internal fun cefrLabelRes(level: String): Int = when (level) {
+    CefrLevel.A2 -> R.string.settings_cefr_a2
+    CefrLevel.B1 -> R.string.settings_cefr_b1
+    CefrLevel.B2 -> R.string.settings_cefr_b2
+    CefrLevel.C1 -> R.string.settings_cefr_c1
+    else -> R.string.settings_cefr_c2
+}

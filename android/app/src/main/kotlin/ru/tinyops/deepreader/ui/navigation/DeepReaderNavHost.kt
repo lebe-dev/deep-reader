@@ -38,7 +38,7 @@ import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.connect.ConnectScreen
 import ru.tinyops.deepreader.ui.library.LibraryPlaceholder
 import ru.tinyops.deepreader.ui.reader.ReaderPlaceholder
-import ru.tinyops.deepreader.ui.settings.SettingsPlaceholder
+import ru.tinyops.deepreader.ui.settings.SettingsScreen
 import ru.tinyops.deepreader.ui.words.WordsPlaceholder
 
 /**
@@ -117,7 +117,7 @@ private fun RootGraph(
                 theme = theme,
                 onThemeSelected = onThemeSelected
             ) { padding ->
-                SettingsPlaceholder(modifier = Modifier.padding(padding))
+                SettingsScreen(modifier = Modifier.padding(padding))
             }
         }
         composable<ReaderRoute> { entry ->
