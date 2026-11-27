@@ -1,0 +1,69 @@
+# Backend Architecture
+
+The backend is a Go service (`cmd/server/main.go`) organized around explicit interfaces in `internal/ports` and shared domain types in `internal/model`.
+
+## Package Layout
+
+| Package | Responsibility |
+|---|---|
+| `cmd/server` | Startup, config loading, logging, Sentry setup, dependency wiring, graceful shutdown |
+| `internal/config` | Environment-driven configuration (`config.Load`) and `.env` loading |
+| `internal/ports` | Interfaces (`Store`, `Extractor`, `LLMClient`, `Ingestor`, `EnrichmentWorker`, `Lemmatizer`, `LLMProviderResolver`) and sentinel errors (`ErrNotFound`, `ErrDuplicate`, `ErrAlreadyInitialized`) |
+| `internal/model` | Domain models, pipeline status constants, validation bounds, API wire types |
+| `internal/store` | SQLite persistence, embedded `goose` migrations (`internal/store/migrations/`), connection management |
+| `internal/api` | Fiber v3 HTTP server, middleware, route handlers, embedded PWA static serving (`web.FS()`) |
+| `internal/auth` | Password hashing (bcrypt), bearer session tokens (SHA-256 hashed in DB), per-IP login lockout |
+| `internal/passkey` | WebAuthn relying party for discoverable passkey login and device registration |
+| `internal/ingest` | URL normalization, deduplication by URL hash, article queueing, worker wakeup |
+| `internal/comments` | Extractor router (`comments.NewRouter`) and Hacker News thread fetcher/renderer |
+| `internal/markdown` | `markdown.new` extraction client with daily budget tracking and fallback chain |
+| `internal/extract` | HTTP fetcher with SSRF/private-IP guard and `go-readability` HTML extraction |
+| `internal/tokenize` | Deterministic sentence/word tokenizer preserving exact byte offsets and contractions |
+| `internal/lemma` | Pure-Go English lemmatizer (`golem` v4 + embedded dictionary) and background backfill |
+| `internal/normalize` | Text normalization helpers |
+| `internal/enrich` | Fixed-size worker pool driving fetch, chunked enrichment, top-up, and retries |
+| `internal/llm` | OpenAI-compatible Chat Completions client with dynamic provider resolution and format/temperature fallback |
+| `internal/vocab` | Canonical vocabulary entry keys |
+| `internal/publish` | Standalone HTML + Open Graph page renderer, file store, and TTL sweeper |
+| `internal/obs` | Structured `slog` handler forwarding `ERROR`+ events to Sentry |
+| `internal/version` | Build-time version string injected via `-ldflags` |
+
+## HTTP API and Middleware
+
+`internal/api` configures Fiber v3 with panic recovery, structured request logging, optional dev CORS, rate limiters (ingestion, translation, passkey login), and bearer token authentication.
+
+- **Unauthenticated routes**:
+  - `GET /healthz` - Liveness probe.
+  - `GET /api/config` - Bootstrap and delta sync (`?since=<RFC3339>`). Reports setup/auth status and passkey availability; includes library, settings, and vocabulary data only when authenticated.
+  - `POST /api/setup` - One-time creation of the single built-in account.
+  - `POST /api/login` - Username/password login returning a bearer token (guarded by per-IP lockout).
+  - `POST /api/passkeys/login/begin`, `POST /api/passkeys/login/finish` - Discoverable WebAuthn login.
+  - `GET /.well-known/apple-app-site-association`, `GET /.well-known/assetlinks.json` - Native passkey domain association.
+  - `GET /p/:token` - Published standalone article page (returns `404` when expired or missing).
+  - `GET /*` - Embedded SvelteKit SPA with fallback to `index.html`.
+- **Authenticated routes** (`/api/*` with `Authorization: Bearer <token>`):
+  - Session & passkeys: `POST /api/logout`, `GET /api/passkeys`, `POST /api/passkeys/register/begin`, `POST /api/passkeys/register/finish`, `PATCH /api/passkeys/:id`, `DELETE /api/passkeys/:id`.
+  - Articles: `GET /api/articles/:id`, `GET /api/articles/:id/raw`, `POST /api/articles`, `DELETE /api/articles/:id`, `POST /api/articles/:id/retry`, `POST /api/articles/:id/reenrich`, `PUT /api/articles/:id/progress`, `PUT /api/articles/:id/collapse`, `PUT /api/articles/:id/pin`.
+  - Publishing: `GET /api/articles/:id/publish`, `POST /api/articles/:id/publish`, `DELETE /api/articles/:id/publish`.
+  - Vocabulary & translation: `POST /api/lookups`, `POST /api/vocab/delete`, `POST /api/translate`.
+  - Settings & providers: `PATCH /api/settings`, `GET /api/llm-providers`, `POST /api/llm-providers`, `PATCH /api/llm-providers/:id`, `DELETE /api/llm-providers/:id`, `POST /api/llm-providers/:id/activate`.
+  - Stats: `GET /api/stats`.
+
+## Persistence (SQLite)
+
+`internal/store.NewSQLite` opens the SQLite database, applies embedded `goose` migrations, and seeds the singleton `settings` row.
+
+Main tables:
+- `app_user`, `sessions`, `webauthn_credentials` - Single-user account, active bearer token hashes, and registered passkeys.
+- `settings` - User preferences (CEFR level, target language, prompts, chunk token size, reader appearance, bot-wall signatures, markdown warn threshold).
+- `llm_providers` - Connection profiles (base URL, encrypted/stored API key, model, `force_json_object` flag, active indicator).
+- `articles`, `enrichments` - Article metadata, pipeline status, progress stage, raw error/response diagnostics, tokenized content, and enrichment payloads.
+- `progress`, `thread_collapse` - Per-article reading progress and folded comment branch state (LWW by client timestamp).
+- `lookup_events`, `vocab_entries` - Append-only lookup history and materialized vocabulary entries with soft-delete tombstones.
+- `publications` - Publicly shared article links with token, metadata, and expiration timestamp.
+- `markdown_usage` - Daily conversion counter for `markdown.new` budget enforcement.
+
+## Extraction and Model Client
+
+- **Extractor chain**: `comments.NewRouter` intercepts supported discussion URLs (Hacker News) and renders nested comment trees as Markdown. All other URLs pass to `markdown.NewChain` (when enabled, uses `markdown.new` within the daily limit and falls back to `extract.Extractor`) or directly to `extract.Extractor` (`go-readability` with SSRF protection).
+- **Model client (`internal/llm`)**: Resolves connection credentials per call from the active `llm_providers` profile via `ports.LLMProviderResolver` (falling back to environment config only when no resolver is configured). Uses `json_schema` structured output with a one-shot fallback to `json_object`, and tracks `(base_url, model)` pairs that reject custom `temperature` values so subsequent requests omit it.
