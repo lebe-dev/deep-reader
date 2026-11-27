@@ -19,6 +19,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.paneTitle
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.unit.dp
 import ru.tinyops.deepreader.R
@@ -28,10 +30,14 @@ import ru.tinyops.deepreader.R
 @Composable
 internal fun SentenceSheet(sheet: ReaderSentenceSheet?, languageTag: String, onDismiss: () -> Unit) {
     if (sheet == null) return
-    ModalBottomSheet(onDismissRequest = onDismiss) {
+    val title = stringResource(R.string.reader_sentence_sheet_title)
+    ModalBottomSheet(
+        onDismissRequest = onDismiss,
+        modifier = Modifier.semantics { paneTitle = title }
+    ) {
         Column(modifier = Modifier.fillMaxWidth().padding(horizontal = 24.dp).padding(bottom = 32.dp)) {
             Text(
-                text = stringResource(R.string.reader_sentence_sheet_title),
+                text = title,
                 style = MaterialTheme.typography.titleMedium
             )
             Spacer(Modifier.height(16.dp))

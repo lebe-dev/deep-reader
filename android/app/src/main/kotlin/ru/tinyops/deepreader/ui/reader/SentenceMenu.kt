@@ -8,15 +8,18 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
+import androidx.compose.material3.minimumInteractiveComponentSize
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.res.stringResource
@@ -46,6 +49,8 @@ internal fun SentenceMenu(
         anchor = anchor,
         origin = origin,
         maxWidth = MENU_MAX_WIDTH,
+        paneTitle = label,
+        requestFocus = true,
         modifier = modifier.semantics { contentDescription = label }
     ) {
         Column(
@@ -72,6 +77,7 @@ private fun MenuRow(label: String, onClick: () -> Unit) {
     Row(
         modifier = Modifier
             .fillMaxWidth()
+            .heightIn(min = 48.dp)
             .clickable(onClick = onClick)
             .semantics { role = Role.Button }
             .padding(horizontal = 16.dp, vertical = 12.dp),
@@ -111,9 +117,11 @@ internal fun PhraseSelectionBanner(onCancel: () -> Unit, modifier: Modifier = Mo
                 style = MaterialTheme.typography.labelLarge,
                 fontWeight = FontWeight.SemiBold,
                 modifier = Modifier
+                    .minimumInteractiveComponentSize()
+                    .clip(RoundedCornerShape(8.dp))
                     .clickable(onClick = onCancel)
                     .semantics { role = Role.Button }
-                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                    .padding(horizontal = 12.dp, vertical = 8.dp)
             )
         }
     }

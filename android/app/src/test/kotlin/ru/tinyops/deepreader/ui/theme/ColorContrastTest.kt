@@ -8,58 +8,102 @@ import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 
 private const val MIN_BODY_CONTRAST = 4.5
+private const val MIN_UI_CONTRAST = 3.0
 
+/**
+ * Every pair a user reads or taps, checked against WCAG AA.
+ *
+ * Text needs 4.5:1. Borders that identify a control need 3:1. Decorative
+ * dividers (outlineVariant) are exempt, because they carry no information a
+ * user needs to operate the app.
+ */
 class ColorContrastTest {
     @Test
-    fun lightBodyTextMeetsWcagAa() {
-        assertBodyContrast(DeepReaderPalette.LIGHT_ON_BACKGROUND, DeepReaderPalette.LIGHT_BACKGROUND)
-        assertBodyContrast(DeepReaderPalette.LIGHT_ON_SURFACE, DeepReaderPalette.LIGHT_SURFACE)
-        assertBodyContrast(DeepReaderPalette.LIGHT_ON_SURFACE_VARIANT, DeepReaderPalette.LIGHT_SURFACE_VARIANT)
-        assertBodyContrast(DeepReaderPalette.LIGHT_ON_PRIMARY, DeepReaderPalette.LIGHT_PRIMARY)
+    fun everyPaletteMeetsWcagAa() {
+        for (theme in PALETTES) {
+            assertBody(theme, "onBackground/background", theme.onBackground, theme.background)
+            assertBody(theme, "onSurface/surface", theme.onSurface, theme.surface)
+            assertBody(theme, "onSurfaceVariant/surfaceVariant", theme.onSurfaceVariant, theme.surfaceVariant)
+            assertBody(theme, "onSurfaceVariant/background", theme.onSurfaceVariant, theme.background)
+            assertBody(
+                theme,
+                "onSurfaceVariant/surfaceContainerLow",
+                theme.onSurfaceVariant,
+                theme.surfaceContainerLow
+            )
+            assertBody(
+                theme,
+                "onSurfaceVariant/surfaceContainerHigh",
+                theme.onSurfaceVariant,
+                theme.surfaceContainerHigh
+            )
+            assertBody(
+                theme,
+                "onSurfaceVariant/surfaceContainerHighest",
+                theme.onSurfaceVariant,
+                theme.surfaceContainerHighest
+            )
+
+            assertBody(theme, "readerAccent/background", theme.readerAccent, theme.background)
+            assertBody(theme, "readerAccent/surface", theme.readerAccent, theme.surface)
+            assertBody(theme, "readerAccent/surfaceContainerLow", theme.readerAccent, theme.surfaceContainerLow)
+            assertBody(theme, "readerAccent/surfaceContainerHigh", theme.readerAccent, theme.surfaceContainerHigh)
+            assertBody(theme, "readerAccent/tokenActiveBg", theme.readerAccent, theme.tokenActiveBg)
+
+            assertBody(theme, "onPrimary/primary", theme.onPrimary, theme.primary)
+            assertBody(theme, "onSecondary/secondary", theme.onSecondary, theme.secondary)
+            assertBody(
+                theme,
+                "onPrimaryContainer/primaryContainer",
+                theme.onPrimaryContainer,
+                theme.primaryContainer
+            )
+            assertBody(
+                theme,
+                "onSecondaryContainer/secondaryContainer",
+                theme.onSecondaryContainer,
+                theme.secondaryContainer
+            )
+            assertBody(
+                theme,
+                "onTertiaryContainer/tertiaryContainer",
+                theme.onTertiaryContainer,
+                theme.tertiaryContainer
+            )
+
+            assertBody(theme, "onError/error", theme.onError, theme.error)
+            assertBody(theme, "error/background", theme.error, theme.background)
+            assertBody(theme, "error/surface", theme.error, theme.surface)
+            assertBody(theme, "error/surfaceContainerLow", theme.error, theme.surfaceContainerLow)
+            assertBody(theme, "onErrorContainer/errorContainer", theme.onErrorContainer, theme.errorContainer)
+
+            assertBody(theme, "inverseOnSurface/inverseSurface", theme.inverseOnSurface, theme.inverseSurface)
+
+            assertUi(theme, "outline/background", theme.outline, theme.background)
+            assertUi(theme, "outline/surface", theme.outline, theme.surface)
+        }
     }
 
     @Test
-    fun sepiaBodyTextMeetsWcagAa() {
-        assertBodyContrast(DeepReaderPalette.SEPIA_ON_BACKGROUND, DeepReaderPalette.SEPIA_BACKGROUND)
-        assertBodyContrast(DeepReaderPalette.SEPIA_ON_SURFACE, DeepReaderPalette.SEPIA_SURFACE)
-        assertBodyContrast(DeepReaderPalette.SEPIA_ON_SURFACE_VARIANT, DeepReaderPalette.SEPIA_SURFACE_VARIANT)
-        assertBodyContrast(DeepReaderPalette.SEPIA_ON_PRIMARY, DeepReaderPalette.SEPIA_PRIMARY)
-        assertBodyContrast(DeepReaderPalette.SEPIA_ON_SECONDARY, DeepReaderPalette.SEPIA_SECONDARY)
+    fun darkPrimaryIsOnlyAFillNotText() {
+        val dark = DarkCase
+        assertTrue(
+            ContrastRatio.of(dark.primary, dark.background) < MIN_BODY_CONTRAST,
+            "dark primary is expected to be a fill; text uses readerAccent"
+        )
+        assertBody(dark, "readerAccent/background", dark.readerAccent, dark.background)
     }
 
     @Test
-    fun darkBodyTextMeetsWcagAa() {
-        assertBodyContrast(DeepReaderPalette.DARK_ON_BACKGROUND, DeepReaderPalette.DARK_BACKGROUND)
-        assertBodyContrast(DeepReaderPalette.DARK_ON_SURFACE, DeepReaderPalette.DARK_SURFACE)
-        assertBodyContrast(DeepReaderPalette.DARK_ON_SURFACE_VARIANT, DeepReaderPalette.DARK_SURFACE_VARIANT)
-        assertBodyContrast(DeepReaderPalette.DARK_ON_PRIMARY, DeepReaderPalette.DARK_PRIMARY)
-        assertBodyContrast(DeepReaderPalette.DARK_ON_SECONDARY, DeepReaderPalette.DARK_SECONDARY)
-    }
-
-    @Test
-    fun readerAccentMeetsWcagAaInEveryTheme() {
-        assertBodyContrast(DeepReaderPalette.LIGHT_READER_ACCENT, DeepReaderPalette.LIGHT_BACKGROUND)
-        assertBodyContrast(DeepReaderPalette.LIGHT_READER_ACCENT, DeepReaderPalette.LIGHT_SURFACE)
-        assertBodyContrast(DeepReaderPalette.SEPIA_READER_ACCENT, DeepReaderPalette.SEPIA_BACKGROUND)
-        assertBodyContrast(DeepReaderPalette.SEPIA_READER_ACCENT, DeepReaderPalette.SEPIA_SURFACE)
-        assertBodyContrast(DeepReaderPalette.DARK_READER_ACCENT, DeepReaderPalette.DARK_BACKGROUND)
-        assertBodyContrast(DeepReaderPalette.DARK_READER_ACCENT, DeepReaderPalette.DARK_SURFACE)
-    }
-
-    @Test
-    fun darkReaderAccentMeetsAaOnPlainDarkSurfaces() {
-        assertBodyContrast(DeepReaderPalette.DARK_READER_ACCENT, 0xFF121212)
-        assertBodyContrast(DeepReaderPalette.DARK_READER_ACCENT, 0xFF1E1E1E)
-    }
-
-    @Test
-    fun errorRolesMeetWcagAa() {
-        assertBodyContrast(DeepReaderPalette.LIGHT_ON_ERROR, DeepReaderPalette.LIGHT_ERROR)
-        assertBodyContrast(DeepReaderPalette.LIGHT_ON_ERROR_CONTAINER, DeepReaderPalette.LIGHT_ERROR_CONTAINER)
-        assertBodyContrast(DeepReaderPalette.SEPIA_ON_ERROR, DeepReaderPalette.SEPIA_ERROR)
-        assertBodyContrast(DeepReaderPalette.SEPIA_ON_ERROR_CONTAINER, DeepReaderPalette.SEPIA_ERROR_CONTAINER)
-        assertBodyContrast(DeepReaderPalette.DARK_ON_ERROR, DeepReaderPalette.DARK_ERROR)
-        assertBodyContrast(DeepReaderPalette.DARK_ON_ERROR_CONTAINER, DeepReaderPalette.DARK_ERROR_CONTAINER)
+    fun mutedForegroundAtFullOpacityPasses() {
+        for (theme in PALETTES) {
+            assertBody(
+                theme,
+                "onSurfaceVariant/surfaceContainerLow",
+                theme.onSurfaceVariant,
+                theme.surfaceContainerLow
+            )
+        }
     }
 
     @Test
@@ -80,6 +124,13 @@ class ColorContrastTest {
         assertEquals(0xFF1E1E1E, DeepReaderPalette.DARK_SURFACE)
         assertEquals(0xFF0067A5, DeepReaderPalette.DARK_PRIMARY)
         assertEquals(0xFF52A5E0, DeepReaderPalette.DARK_READER_ACCENT)
+    }
+
+    @Test
+    fun adjustedSepiaTokensArePinned() {
+        assertEquals(0xFFC92422, DeepReaderPalette.SEPIA_ERROR)
+        assertEquals(0xFF8F8170, DeepReaderPalette.SEPIA_OUTLINE)
+        assertEquals(0xFFDCE3DE, DeepReaderPalette.SEPIA_TOKEN_ACTIVE_BG)
     }
 
     @Test
@@ -118,14 +169,155 @@ class ColorContrastTest {
         assertTrue(ThemeVariant.DARK.isDark)
     }
 
-    private fun assertBodyContrast(foreground: Long, background: Long) {
+    private fun assertBody(theme: ThemeCase, pair: String, foreground: Long, background: Long) {
+        assertContrast(theme, pair, foreground, background, MIN_BODY_CONTRAST)
+    }
+
+    private fun assertUi(theme: ThemeCase, pair: String, foreground: Long, background: Long) {
+        assertContrast(theme, pair, foreground, background, MIN_UI_CONTRAST)
+    }
+
+    private fun assertContrast(theme: ThemeCase, pair: String, foreground: Long, background: Long, minimum: Double) {
         val ratio = ContrastRatio.of(foreground, background)
         val formatted = String.format(Locale.US, "%.2f", ratio)
         val foregroundHex = foreground.toString(16).uppercase(Locale.US)
         val backgroundHex = background.toString(16).uppercase(Locale.US)
         assertTrue(
-            ratio >= MIN_BODY_CONTRAST,
-            "contrast $formatted:1 is below $MIN_BODY_CONTRAST:1 for #$foregroundHex on #$backgroundHex"
+            ratio >= minimum,
+            "${theme.name} $pair: $formatted:1 is below $minimum:1 for #$foregroundHex on #$backgroundHex"
         )
+    }
+
+    @Suppress("LongParameterList")
+    private class ThemeCase(
+        val name: String,
+        val background: Long,
+        val onBackground: Long,
+        val surface: Long,
+        val onSurface: Long,
+        val surfaceVariant: Long,
+        val onSurfaceVariant: Long,
+        val surfaceContainerLow: Long,
+        val surfaceContainerHigh: Long,
+        val surfaceContainerHighest: Long,
+        val primary: Long,
+        val onPrimary: Long,
+        val primaryContainer: Long,
+        val onPrimaryContainer: Long,
+        val secondary: Long,
+        val onSecondary: Long,
+        val secondaryContainer: Long,
+        val onSecondaryContainer: Long,
+        val tertiaryContainer: Long,
+        val onTertiaryContainer: Long,
+        val error: Long,
+        val onError: Long,
+        val errorContainer: Long,
+        val onErrorContainer: Long,
+        val outline: Long,
+        val inverseSurface: Long,
+        val inverseOnSurface: Long,
+        val readerAccent: Long,
+        val tokenActiveBg: Long
+    )
+
+    private companion object {
+        val LightCase = ThemeCase(
+            name = "Light",
+            background = DeepReaderPalette.LIGHT_BACKGROUND,
+            onBackground = DeepReaderPalette.LIGHT_ON_BACKGROUND,
+            surface = DeepReaderPalette.LIGHT_SURFACE,
+            onSurface = DeepReaderPalette.LIGHT_ON_SURFACE,
+            surfaceVariant = DeepReaderPalette.LIGHT_SURFACE_VARIANT,
+            onSurfaceVariant = DeepReaderPalette.LIGHT_ON_SURFACE_VARIANT,
+            surfaceContainerLow = DeepReaderPalette.LIGHT_SURFACE_CONTAINER_LOW,
+            surfaceContainerHigh = DeepReaderPalette.LIGHT_SURFACE_CONTAINER_HIGH,
+            surfaceContainerHighest = DeepReaderPalette.LIGHT_SURFACE_CONTAINER_HIGHEST,
+            primary = DeepReaderPalette.LIGHT_PRIMARY,
+            onPrimary = DeepReaderPalette.LIGHT_ON_PRIMARY,
+            primaryContainer = DeepReaderPalette.LIGHT_PRIMARY_CONTAINER,
+            onPrimaryContainer = DeepReaderPalette.LIGHT_ON_PRIMARY_CONTAINER,
+            secondary = DeepReaderPalette.LIGHT_SECONDARY,
+            onSecondary = DeepReaderPalette.LIGHT_ON_SECONDARY,
+            secondaryContainer = DeepReaderPalette.LIGHT_SECONDARY_CONTAINER,
+            onSecondaryContainer = DeepReaderPalette.LIGHT_ON_SECONDARY_CONTAINER,
+            tertiaryContainer = DeepReaderPalette.LIGHT_TERTIARY_CONTAINER,
+            onTertiaryContainer = DeepReaderPalette.LIGHT_ON_TERTIARY_CONTAINER,
+            error = DeepReaderPalette.LIGHT_ERROR,
+            onError = DeepReaderPalette.LIGHT_ON_ERROR,
+            errorContainer = DeepReaderPalette.LIGHT_ERROR_CONTAINER,
+            onErrorContainer = DeepReaderPalette.LIGHT_ON_ERROR_CONTAINER,
+            outline = DeepReaderPalette.LIGHT_OUTLINE,
+            inverseSurface = DeepReaderPalette.LIGHT_INVERSE_SURFACE,
+            inverseOnSurface = DeepReaderPalette.LIGHT_INVERSE_ON_SURFACE,
+            readerAccent = DeepReaderPalette.LIGHT_READER_ACCENT,
+            tokenActiveBg = DeepReaderPalette.LIGHT_TOKEN_ACTIVE_BG
+        )
+
+        val SepiaCase = ThemeCase(
+            name = "Sepia",
+            background = DeepReaderPalette.SEPIA_BACKGROUND,
+            onBackground = DeepReaderPalette.SEPIA_ON_BACKGROUND,
+            surface = DeepReaderPalette.SEPIA_SURFACE,
+            onSurface = DeepReaderPalette.SEPIA_ON_SURFACE,
+            surfaceVariant = DeepReaderPalette.SEPIA_SURFACE_VARIANT,
+            onSurfaceVariant = DeepReaderPalette.SEPIA_ON_SURFACE_VARIANT,
+            surfaceContainerLow = DeepReaderPalette.SEPIA_SURFACE_CONTAINER_LOW,
+            surfaceContainerHigh = DeepReaderPalette.SEPIA_SURFACE_CONTAINER_HIGH,
+            surfaceContainerHighest = DeepReaderPalette.SEPIA_SURFACE_CONTAINER_HIGHEST,
+            primary = DeepReaderPalette.SEPIA_PRIMARY,
+            onPrimary = DeepReaderPalette.SEPIA_ON_PRIMARY,
+            primaryContainer = DeepReaderPalette.SEPIA_PRIMARY_CONTAINER,
+            onPrimaryContainer = DeepReaderPalette.SEPIA_ON_PRIMARY_CONTAINER,
+            secondary = DeepReaderPalette.SEPIA_SECONDARY,
+            onSecondary = DeepReaderPalette.SEPIA_ON_SECONDARY,
+            secondaryContainer = DeepReaderPalette.SEPIA_SECONDARY_CONTAINER,
+            onSecondaryContainer = DeepReaderPalette.SEPIA_ON_SECONDARY_CONTAINER,
+            tertiaryContainer = DeepReaderPalette.SEPIA_TERTIARY_CONTAINER,
+            onTertiaryContainer = DeepReaderPalette.SEPIA_ON_TERTIARY_CONTAINER,
+            error = DeepReaderPalette.SEPIA_ERROR,
+            onError = DeepReaderPalette.SEPIA_ON_ERROR,
+            errorContainer = DeepReaderPalette.SEPIA_ERROR_CONTAINER,
+            onErrorContainer = DeepReaderPalette.SEPIA_ON_ERROR_CONTAINER,
+            outline = DeepReaderPalette.SEPIA_OUTLINE,
+            inverseSurface = DeepReaderPalette.SEPIA_INVERSE_SURFACE,
+            inverseOnSurface = DeepReaderPalette.SEPIA_INVERSE_ON_SURFACE,
+            readerAccent = DeepReaderPalette.SEPIA_READER_ACCENT,
+            tokenActiveBg = DeepReaderPalette.SEPIA_TOKEN_ACTIVE_BG
+        )
+
+        val DarkCase = ThemeCase(
+            name = "Dark",
+            background = DeepReaderPalette.DARK_BACKGROUND,
+            onBackground = DeepReaderPalette.DARK_ON_BACKGROUND,
+            surface = DeepReaderPalette.DARK_SURFACE,
+            onSurface = DeepReaderPalette.DARK_ON_SURFACE,
+            surfaceVariant = DeepReaderPalette.DARK_SURFACE_VARIANT,
+            onSurfaceVariant = DeepReaderPalette.DARK_ON_SURFACE_VARIANT,
+            surfaceContainerLow = DeepReaderPalette.DARK_SURFACE_CONTAINER_LOW,
+            surfaceContainerHigh = DeepReaderPalette.DARK_SURFACE_CONTAINER_HIGH,
+            surfaceContainerHighest = DeepReaderPalette.DARK_SURFACE_CONTAINER_HIGHEST,
+            primary = DeepReaderPalette.DARK_PRIMARY,
+            onPrimary = DeepReaderPalette.DARK_ON_PRIMARY,
+            primaryContainer = DeepReaderPalette.DARK_PRIMARY_CONTAINER,
+            onPrimaryContainer = DeepReaderPalette.DARK_ON_PRIMARY_CONTAINER,
+            secondary = DeepReaderPalette.DARK_SECONDARY,
+            onSecondary = DeepReaderPalette.DARK_ON_SECONDARY,
+            secondaryContainer = DeepReaderPalette.DARK_SECONDARY_CONTAINER,
+            onSecondaryContainer = DeepReaderPalette.DARK_ON_SECONDARY_CONTAINER,
+            tertiaryContainer = DeepReaderPalette.DARK_TERTIARY_CONTAINER,
+            onTertiaryContainer = DeepReaderPalette.DARK_ON_TERTIARY_CONTAINER,
+            error = DeepReaderPalette.DARK_ERROR,
+            onError = DeepReaderPalette.DARK_ON_ERROR,
+            errorContainer = DeepReaderPalette.DARK_ERROR_CONTAINER,
+            onErrorContainer = DeepReaderPalette.DARK_ON_ERROR_CONTAINER,
+            outline = DeepReaderPalette.DARK_OUTLINE,
+            inverseSurface = DeepReaderPalette.DARK_INVERSE_SURFACE,
+            inverseOnSurface = DeepReaderPalette.DARK_INVERSE_ON_SURFACE,
+            readerAccent = DeepReaderPalette.DARK_READER_ACCENT,
+            tokenActiveBg = DeepReaderPalette.DARK_TOKEN_ACTIVE_BG
+        )
+
+        val PALETTES = listOf(LightCase, SepiaCase, DarkCase)
     }
 }

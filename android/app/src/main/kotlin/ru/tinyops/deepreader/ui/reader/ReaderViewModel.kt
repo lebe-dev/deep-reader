@@ -31,8 +31,6 @@ import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.core.reader.PopoverContent
-import ru.tinyops.deepreader.core.reader.buildDifficultWordMap
-import ru.tinyops.deepreader.core.reader.buildPhraseMap
 import ru.tinyops.deepreader.core.reader.resolveClickContent
 import ru.tinyops.deepreader.core.vocab.CaptureInput
 import ru.tinyops.deepreader.core.vocab.CaptureSession
@@ -127,6 +125,13 @@ class ReaderViewModel @Inject constructor(
     private val palette = MutableStateFlow(ReaderPalette.LIGHT)
     private val interaction = MutableStateFlow(InteractionState())
     private val captureSession = CaptureSession()
+
+    /** Click-resolution structures of the current payload, built off the main thread. */
+    private val tapMaps = ReaderTapMapsCache()
+    private val marksCache = ReaderMarksCache()
+
+    /** One instance for the assist-off case, so caches keyed by identity keep hitting. */
+    private val noVocabIndex = emptyVocabIndex()
 
     /** The vocabulary matcher, rebuilt off the main thread whenever the cache changes. */
     private val vocabIndex: StateFlow<VocabIndex> = vocabRepository.entries
@@ -295,7 +300,8 @@ class ReaderViewModel @Inject constructor(
     fun onTokenLongPress(tokenIndex: Int) {
         if (interaction.value.phraseAnchor != null) return
         val payload = content.value.payload ?: return
-        val menu = buildReaderSentenceMenu(payload, activeVocabIndex(), tokenIndex) ?: return
+        val maps = tapMaps.of(payload)
+        val menu = buildReaderSentenceMenu(payload, activeVocabIndex(), tokenIndex, maps.byteToCharIndex) ?: return
         interaction.value = interaction.value.copy(selection = null, menu = menu, sheet = null)
     }
 
@@ -453,17 +459,18 @@ class ReaderViewModel @Inject constructor(
         ReaderLoad.Processing(stage = progressStage, coverage = enrichmentCoverage, status = status)
 
     private fun activeVocabIndex(): VocabIndex =
-        if (appearance.value.settings?.vocabAssist == false) emptyVocabIndex() else vocabIndex.value
+        if (appearance.value.settings?.vocabAssist == false) noVocabIndex else vocabIndex.value
 
     private fun resolveSelection(payload: ArticlePayload, index: VocabIndex, tokenIndex: Int): PopoverContent? {
-        val enrichment = payload.enrichment ?: Enrichment()
+        val maps = tapMaps.of(payload)
         return resolveClickContent(
             tokenIndex = tokenIndex,
             tokens = payload.tokens,
             originalText = payload.originalText,
-            difficultWordMap = buildDifficultWordMap(enrichment),
-            phraseMap = buildPhraseMap(enrichment),
-            vocab = vocabLookupOf(index)
+            difficultWordMap = maps.difficultWords,
+            phraseMap = maps.phrases,
+            vocab = vocabLookupOf(index),
+            byteToCharIndex = maps.byteToCharIndex
         )
     }
 
@@ -621,8 +628,10 @@ class ReaderViewModel @Inject constructor(
             showEndActions = true
         )
 
-        val vocabIndex = if (loaded.vocabAssist) draft.content.vocabIndex else emptyVocabIndex()
-        val marks = buildReaderMarks(payload, vocabIndex)
+        val vocabIndex = if (loaded.vocabAssist) draft.content.vocabIndex else noVocabIndex
+        // Prebuild the tap structures once per payload while already off the main thread.
+        tapMaps.of(payload)
+        val marks = marksCache.of(payload, vocabIndex)
         val items = flattenReader(input)
         val styles = TokenTextStyles.of(draft.palette)
         val models = buildTokenTextModels(items, marks, styles, copyLinks)
@@ -632,9 +641,10 @@ class ReaderViewModel @Inject constructor(
     private fun buildOverlays(draft: OverlayDraft): ReaderOverlays {
         val payload = draft.content.payload ?: return ReaderOverlays()
         val assist = draft.appearance.settings?.vocabAssist ?: true
-        val index = if (assist) draft.content.vocabIndex else emptyVocabIndex()
+        val index = if (assist) draft.content.vocabIndex else noVocabIndex
         val selection = draft.interaction.selection
-        val popover = selection?.let { resolvePopover(payload, index, it.startIndex, it.endIndex) }
+        val maps = tapMaps.of(payload)
+        val popover = selection?.let { resolvePopover(payload, index, it.startIndex, it.endIndex, maps) }
         val highlight = popover?.highlight()
             ?: draft.interaction.phraseAnchor?.let { TokenHighlight.Word(it) }
         return ReaderOverlays(

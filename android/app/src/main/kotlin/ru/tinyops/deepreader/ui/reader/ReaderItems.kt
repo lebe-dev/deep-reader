@@ -58,6 +58,30 @@ sealed interface ReaderListItem {
     fun textRuns(): List<ReaderTextRun> = emptyList()
 }
 
+/**
+ * The reuse bucket of a row.
+ *
+ * Rows of the same type share a content type so the lazy list reuses their
+ * composition slots, while differing keys still move state with the row.
+ */
+val ReaderListItem.contentType: String
+    get() = when (this) {
+        is ArticleHeaderItem -> "article_header"
+        is LegendHintItem -> "legend"
+        is SummaryCardItem -> "summary"
+        is HeadingItem -> "heading"
+        is ParagraphItem -> "paragraph"
+        is ListItemBlock -> "list_item"
+        is CodeBlockItem -> "code"
+        is TableBlockItem -> "table"
+        is ImageBlockItem -> "image"
+        is HorizontalRuleItem -> "rule"
+        is CommentHeaderItem -> "comment"
+        is GlossaryHeaderItem -> "glossary_header"
+        is GlossaryRowItem -> "glossary_row"
+        is EndOfArticleActionsItem -> "end_actions"
+    }
+
 /** Title, byline, coverage, and the producing model. */
 data class ArticleHeaderItem(
     override val key: String,

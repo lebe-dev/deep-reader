@@ -209,6 +209,43 @@ class TokenTextTest {
     }
 
     @Test
+    fun listsOneAssistiveStopPerMarkedWordAndPhraseStart() {
+        val model = build(
+            InlineSegment.Word("obscure", 0),
+            InlineSegment.Gap(" "),
+            InlineSegment.Word("give", 1),
+            InlineSegment.Gap(" "),
+            InlineSegment.Word("up", 2),
+            InlineSegment.Gap(" "),
+            InlineSegment.Word("known", 3),
+            marks = ReaderMarks(
+                difficult = setOf(0),
+                phraseOf = mapOf(1 to 1..2, 2 to 1..2),
+                vocab = setOf(2, 3)
+            )
+        )
+
+        assertEquals(listOf(0, 1, 3), model.annotatedTokens)
+    }
+
+    @Test
+    fun keepsADifficultWordInsideAPhraseAsItsOwnStop() {
+        val model = build(
+            InlineSegment.Word("give", 0),
+            InlineSegment.Gap(" "),
+            InlineSegment.Word("it", 1),
+            InlineSegment.Gap(" "),
+            InlineSegment.Word("up", 2),
+            marks = ReaderMarks(
+                difficult = setOf(1),
+                phraseOf = mapOf(0 to 0..2, 1 to 0..2, 2 to 0..2)
+            )
+        )
+
+        assertEquals(listOf(0, 1), model.annotatedTokens)
+    }
+
+    @Test
     fun buildsOneModelPerTextRunOfTheList() {
         val items = listOf(
             ParagraphItem(

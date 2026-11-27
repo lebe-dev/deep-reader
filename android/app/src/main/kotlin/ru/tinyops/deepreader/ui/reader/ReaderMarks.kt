@@ -44,3 +44,27 @@ fun buildReaderMarks(payload: ArticlePayload?, vocabIndex: VocabIndex): ReaderMa
 
 /** Whether the index holds no entries at all. */
 fun VocabIndex.isEmpty(): Boolean = words.isEmpty() && wordSurfaces.isEmpty() && phrases.isEmpty()
+
+/**
+ * Keeps the marks of the current payload and vocabulary, keyed by identity.
+ *
+ * Folding a comment branch re-flattens the rows but leaves the payload and the
+ * vocabulary untouched, so the marks are reused instead of scanning every
+ * token again.
+ */
+internal class ReaderMarksCache {
+    private data class Entry(val payload: ArticlePayload, val vocabIndex: VocabIndex, val marks: ReaderMarks)
+
+    private var cached: Entry? = null
+
+    @Synchronized
+    fun of(payload: ArticlePayload, vocabIndex: VocabIndex): ReaderMarks {
+        val current = cached
+        if (current != null && current.payload === payload && current.vocabIndex === vocabIndex) {
+            return current.marks
+        }
+        return buildReaderMarks(payload, vocabIndex).also { marks ->
+            cached = Entry(payload, vocabIndex, marks)
+        }
+    }
+}

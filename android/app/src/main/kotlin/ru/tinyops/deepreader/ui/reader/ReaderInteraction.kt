@@ -8,8 +8,6 @@ import ru.tinyops.deepreader.core.reader.PopoverContent
 import ru.tinyops.deepreader.core.reader.Utf8OffsetMapper
 import ru.tinyops.deepreader.core.reader.VocabLookup
 import ru.tinyops.deepreader.core.reader.VocabPhraseMatch
-import ru.tinyops.deepreader.core.reader.buildDifficultWordMap
-import ru.tinyops.deepreader.core.reader.buildPhraseMap
 import ru.tinyops.deepreader.core.reader.findCoveringSentence
 import ru.tinyops.deepreader.core.reader.resolveClickContent
 import ru.tinyops.deepreader.core.vocab.VocabIndex
@@ -81,7 +79,13 @@ fun vocabLookupOf(index: VocabIndex): VocabLookup = object : VocabLookup {
  * A range selection is a saved phrase, so the vocabulary phrase covering that
  * exact range wins; a tapped word falls through the usual resolution chain.
  */
-fun resolvePopover(payload: ArticlePayload, index: VocabIndex, startIndex: Int, endIndex: Int): ReaderPopover? {
+internal fun resolvePopover(
+    payload: ArticlePayload,
+    index: VocabIndex,
+    startIndex: Int,
+    endIndex: Int,
+    maps: ReaderTapMaps
+): ReaderPopover? {
     if (endIndex > startIndex) {
         val match = matchPhraseAt(index, payload.tokens, startIndex)?.takeIf { it.endIndex == endIndex }
         if (match != null) {
@@ -89,7 +93,8 @@ fun resolvePopover(payload: ArticlePayload, index: VocabIndex, startIndex: Int, 
                 payload.tokens,
                 match.startIndex,
                 match.endIndex,
-                payload.originalText
+                payload.originalText,
+                maps.byteToCharIndex
             )
             val content = PopoverContent.Phrase(
                 original = original,
@@ -104,21 +109,26 @@ fun resolvePopover(payload: ArticlePayload, index: VocabIndex, startIndex: Int, 
         }
     }
 
-    val enrichment = payload.enrichment ?: Enrichment()
     val content = resolveClickContent(
         tokenIndex = startIndex,
         tokens = payload.tokens,
         originalText = payload.originalText,
-        difficultWordMap = buildDifficultWordMap(enrichment),
-        phraseMap = buildPhraseMap(enrichment),
-        vocab = vocabLookupOf(index)
+        difficultWordMap = maps.difficultWords,
+        phraseMap = maps.phrases,
+        vocab = vocabLookupOf(index),
+        byteToCharIndex = maps.byteToCharIndex
     ) ?: return null
     val range = content.tokenRange()
     return ReaderPopover(content, range.first, range.last)
 }
 
 /** Builds the long-press menu of one token, or null when the token does not exist. */
-fun buildReaderSentenceMenu(payload: ArticlePayload, index: VocabIndex, tokenIndex: Int): ReaderSentenceMenu? {
+fun buildReaderSentenceMenu(
+    payload: ArticlePayload,
+    index: VocabIndex,
+    tokenIndex: Int,
+    byteToCharIndex: IntArray = Utf8OffsetMapper.buildByteToCharIndexMap(payload.originalText)
+): ReaderSentenceMenu? {
     val token = payload.tokens.getOrNull(tokenIndex) ?: return null
     val enrichment = payload.enrichment ?: Enrichment()
     val sentence = findCoveringSentence(tokenIndex, enrichment.sentences)
@@ -129,7 +139,8 @@ fun buildReaderSentenceMenu(payload: ArticlePayload, index: VocabIndex, tokenInd
             payload.tokens,
             sentence.startIndex,
             sentence.endIndex,
-            payload.originalText
+            payload.originalText,
+            byteToCharIndex
         ).trim()
     }
     return ReaderSentenceMenu(

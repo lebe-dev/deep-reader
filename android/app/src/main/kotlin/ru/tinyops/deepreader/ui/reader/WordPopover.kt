@@ -2,6 +2,7 @@
 
 package ru.tinyops.deepreader.ui.reader
 
+import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
@@ -16,12 +17,15 @@ import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.layout.onSizeChanged
@@ -29,13 +33,12 @@ import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.LiveRegionMode
+import androidx.compose.ui.semantics.isTraversalGroup
 import androidx.compose.ui.semantics.liveRegion
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
-import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.IntOffset
 import androidx.compose.ui.unit.IntSize
@@ -59,6 +62,8 @@ internal fun WordPopover(
         anchor = anchor,
         origin = origin,
         maxWidth = POPOVER_MAX_WIDTH,
+        paneTitle = stringResource(R.string.reader_popover_label),
+        requestFocus = true,
         modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }
     ) {
         when (val content = popover.content) {
@@ -190,10 +195,29 @@ internal fun ReaderAnchoredCard(
     origin: Offset,
     maxWidth: Dp,
     modifier: Modifier = Modifier,
+    paneTitle: String? = null,
+    requestFocus: Boolean = false,
     content: @Composable () -> Unit
 ) {
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(requestFocus) {
+        if (requestFocus) runCatching { focusRequester.requestFocus() }
+    }
+    val focusModifier = if (requestFocus) {
+        Modifier.focusRequester(focusRequester).focusable()
+    } else {
+        Modifier
+    }
+    val semanticsModifier = if (paneTitle != null) {
+        Modifier.semantics {
+            this.paneTitle = paneTitle
+            isTraversalGroup = true
+        }
+    } else {
+        Modifier
+    }
     BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
         val margin = with(density) { CARD_MARGIN.roundToPx() }
         val viewportWidth = constraints.maxWidth
@@ -209,6 +233,8 @@ internal fun ReaderAnchoredCard(
 
         Surface(
             modifier = modifier
+                .then(focusModifier)
+                .then(semanticsModifier)
                 .offset { IntOffset(x, y) }
                 .width(maxWidth)
                 .onSizeChanged { cardSize = it },
@@ -219,14 +245,6 @@ internal fun ReaderAnchoredCard(
             content = content
         )
     }
-}
-
-/** Attaches the target language to a translated run so a screen reader uses the right voice. */
-internal fun localizedText(text: String, languageTag: String): AnnotatedString {
-    if (languageTag.isBlank()) return AnnotatedString(text)
-    return AnnotatedString.Builder(text).apply {
-        addStyle(SpanStyle(localeList = LocaleList(languageTag)), 0, text.length)
-    }.toAnnotatedString()
 }
 
 /** The short label of a phrase type. */

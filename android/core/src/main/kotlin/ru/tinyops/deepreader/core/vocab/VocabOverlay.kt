@@ -22,7 +22,9 @@ data class VocabIndex(
      */
     val wordSurfaces: Map<String, VocabEntry> = emptyMap(),
     /** First lemma of a phrase to candidate entries, longest sequence first. */
-    val phrases: Map<String, List<PhraseCandidate>> = emptyMap()
+    val phrases: Map<String, List<PhraseCandidate>> = emptyMap(),
+    /** Length of the longest phrase sequence, so callers do not rescan every bucket. */
+    val longestPhrase: Int = 0
 )
 
 /** A phrase entry pre-split into the lemma sequence the matcher compares. */
@@ -64,10 +66,12 @@ fun buildVocabIndex(entries: List<VocabEntry>): VocabIndex {
 
     // Longest first, so a longer phrase wins over a shorter prefix.
     val sortedPhrases = LinkedHashMap<String, List<PhraseCandidate>>()
+    var longest = 0
     for ((head, bucket) in phrases) {
         sortedPhrases[head] = bucket.sortedByDescending { it.lemmas.size }
+        longest = maxOf(longest, bucket.maxOf { it.lemmas.size })
     }
-    return VocabIndex(words = words, wordSurfaces = surfaces, phrases = sortedPhrases)
+    return VocabIndex(words = words, wordSurfaces = surfaces, phrases = sortedPhrases, longestPhrase = longest)
 }
 
 private fun addEntry(
@@ -119,7 +123,8 @@ fun matchWord(index: VocabIndex, token: Token): VocabEntry? =
 fun matchPhraseAt(index: VocabIndex, tokens: List<Token>, tokenIndex: Int): PhraseMatch? {
     if (index.phrases.isEmpty() || tokenIndex !in tokens.indices) return null
 
-    val longest = index.phrases.values.maxOf { bucket -> bucket.first().lemmas.size }
+    val longest = index.longestPhrase
+    if (longest <= 0) return null
 
     // A phrase covering tokenIndex can start at most longest - 1 tokens before it.
     for (start in tokenIndex downTo maxOf(0, tokenIndex - longest + 1)) {

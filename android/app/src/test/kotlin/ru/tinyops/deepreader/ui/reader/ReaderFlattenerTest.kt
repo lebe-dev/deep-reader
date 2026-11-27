@@ -137,6 +137,18 @@ class ReaderFlattenerTest {
         assertEquals(4, runs.count { it.key.startsWith(table.key) })
     }
 
+    @Test
+    fun givesEveryRowAUniqueKeyAndAReusableContentType() {
+        val items = flattenMarkdown("# Title\n\nOne.\n\nTwo.\n\n- item\n\n| a | b |\n| - | - |\n| c | d |")
+
+        assertEquals(items.size, items.map { it.key }.distinct().size)
+        assertEquals("heading", items.filterIsInstance<HeadingItem>().single().contentType)
+        assertEquals(setOf("paragraph"), items.filterIsInstance<ParagraphItem>().map { it.contentType }.toSet())
+        assertEquals("list_item", items.filterIsInstance<ListItemBlock>().single().contentType)
+        assertEquals("table", items.filterIsInstance<TableBlockItem>().single().contentType)
+        assertEquals("end_actions", items.last().contentType)
+    }
+
     private fun flattenPlain(text: String, showLegend: Boolean = true): List<ReaderListItem> = flattenReader(
         ReaderFlattenInput(
             header = testHeader(),

@@ -40,6 +40,7 @@ import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.SettingsLimits
 import ru.tinyops.deepreader.ui.components.PromptEditor
+import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 
 /** LLM provider profiles, chunking, and the stage prompt editors. */
 @Composable
@@ -164,7 +165,7 @@ private fun ProviderRow(
                     Text(
                         text = stringResource(R.string.settings_llm_provider_active),
                         style = MaterialTheme.typography.labelSmall,
-                        color = MaterialTheme.colorScheme.primary
+                        color = LocalDeepReaderColors.current.readerAccent
                     )
                 }
             }

@@ -48,6 +48,7 @@ import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.PublishStatus
 import ru.tinyops.deepreader.core.publish.PublishUtils
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
+import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 
 /**
  * Publishes the article and manages its public link.
@@ -361,7 +362,11 @@ private fun NoticeLine(notice: PublishNotice?, modifier: Modifier = Modifier) {
     Text(
         text = text,
         style = MaterialTheme.typography.bodySmall,
-        color = if (failure) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.primary,
+        color = if (failure) {
+            MaterialTheme.colorScheme.error
+        } else {
+            LocalDeepReaderColors.current.readerAccent
+        },
         modifier = modifier
     )
 }
