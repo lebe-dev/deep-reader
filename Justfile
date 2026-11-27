@@ -1,4 +1,4 @@
-# Load .env (IOS_DEV_TEAM_ID, IOS_DEVICE_ID for the iOS sideload deploy).
+# Load .env (iOS sideload IDs, Android release signing and Sentry fields).
 set dotenv-load := true
 
 # --- Variables ---
@@ -51,6 +51,7 @@ lint-frontend:
 lint: format
     just lint-backend
     just lint-frontend
+    just lint-android
 
 # --- Tests ---
 test-backend name="":
@@ -64,7 +65,7 @@ test-backend name="":
 test-frontend:
     cd frontend && yarn install && npm run check && npm run test
 
-test: test-backend && test-frontend
+test: test-backend test-frontend test-android
 
 # --- Coverage ---
 coverage:
@@ -124,6 +125,78 @@ deploy-dev: (deploy devVersion)
 
 ssh:
     ssh kaiman
+
+# ============================================================
+# Android (native Kotlin/Compose client)
+# ============================================================
+
+# Run the Gradle wrapper in android/. An exported JAVA_HOME that points at a
+# removed JDK is ignored so the wrapper can fall back to the JDK on PATH.
+[private]
+_android-gradle *tasks:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    if [ -n "${JAVA_HOME:-}" ] && [ ! -x "$JAVA_HOME/bin/java" ]; then
+        unset JAVA_HOME
+    fi
+    cd android
+    ./gradlew {{ tasks }}
+
+build-android: (_android-gradle ":app:assembleDebug")
+
+build-android-release: (_android-gradle ":app:assembleRelease")
+
+# An installed Android SDK (or a local.properties) unlocks the :app tasks; the
+# pure-JVM :core module is always testable.
+test-android:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+    if { [ -n "$SDK" ] && [ -d "$SDK" ]; } || [ -f android/local.properties ]; then
+        just _android-gradle :core:test :app:testDebugUnitTest
+    else
+        echo "Android SDK not found: running pure-JVM :core:test only"
+        just _android-gradle :core:test
+    fi
+
+lint-android:
+    #!/usr/bin/env bash
+    set -euo pipefail
+    SDK="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}"
+    if { [ -n "$SDK" ] && [ -d "$SDK" ]; } || [ -f android/local.properties ]; then
+        just _android-gradle ktlintCheck detekt :app:lintDebug
+    else
+        echo "Android SDK not found: running ktlint and detekt only"
+        just _android-gradle ktlintCheck detekt
+    fi
+
+deploy-android: build-android
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ADB="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}/platform-tools/adb"
+    if [ ! -x "$ADB" ]; then
+        ADB="$(command -v adb || true)"
+    fi
+    if [ -z "$ADB" ]; then
+        echo "adb not found: install the Android SDK platform-tools" >&2
+        exit 1
+    fi
+    "$ADB" install -r android/app/build/outputs/apk/debug/app-debug.apk
+    "$ADB" shell am start -n ru.tinyops.deepreader/.MainActivity
+
+deploy-android-release: build-android-release
+    #!/usr/bin/env bash
+    set -euo pipefail
+    ADB="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-}}/platform-tools/adb"
+    if [ ! -x "$ADB" ]; then
+        ADB="$(command -v adb || true)"
+    fi
+    if [ -z "$ADB" ]; then
+        echo "adb not found: install the Android SDK platform-tools" >&2
+        exit 1
+    fi
+    "$ADB" install -r android/app/build/outputs/apk/release/app-release.apk
+    "$ADB" shell am start -n ru.tinyops.deepreader/.MainActivity
 
 # ============================================================
 # Mobile (Capacitor iOS) - personal sideload builds, no store (MOBILE-ARCH.md §10)
