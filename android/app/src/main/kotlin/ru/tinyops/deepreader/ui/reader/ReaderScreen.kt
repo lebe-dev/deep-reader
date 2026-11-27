@@ -1,4 +1,4 @@
-@file:Suppress("TooManyFunctions", "LongParameterList")
+@file:Suppress("TooManyFunctions", "LongParameterList", "LongMethod")
 
 package ru.tinyops.deepreader.ui.reader
 
@@ -133,6 +133,7 @@ private fun ReaderScreenContent(
     var menuOpen by remember { mutableStateOf(false) }
     var summaryExpanded by rememberSaveable(articleId) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
+    var showPublish by remember { mutableStateOf(false) }
     var copiedUrl by remember { mutableStateOf<String?>(null) }
 
     LaunchedEffect(copiedUrl) {
@@ -168,7 +169,7 @@ private fun ReaderScreenContent(
         },
         onResetProgress = viewModel::resetProgress,
         onShowLegend = viewModel::showLegend,
-        onPublish = actions.onPublish,
+        onPublish = { showPublish = true },
         onDelete = { confirmDelete = true }
     )
     val bodyUi = rememberReaderBodyUi(
@@ -196,6 +197,7 @@ private fun ReaderScreenContent(
         modifier = modifier
     )
 
+    if (showPublish) PublishDialog(onDismiss = { showPublish = false })
     if (confirmDelete) {
         ReaderDeleteDialog(
             onDismiss = { confirmDelete = false },
