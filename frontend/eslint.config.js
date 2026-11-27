@@ -49,10 +49,9 @@ export default [
 			'build/**',
 			'.svelte-kit/**',
 			'node_modules/**',
-			// Capacitor native projects: generated Xcode/Gradle sources plus a copy
-			// of the built web bundle (ios|android/.../public). Never our source.
-			'ios/**',
-			'android/**'
+			// Capacitor native project: generated Xcode sources plus a copy of the
+			// built web bundle (ios/.../public). Never our source.
+			'ios/**'
 		]
 	},
 	js.configs.recommended,
