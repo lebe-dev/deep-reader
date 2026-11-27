@@ -39,7 +39,7 @@ import ru.tinyops.deepreader.ui.connect.ConnectScreen
 import ru.tinyops.deepreader.ui.library.LibraryPlaceholder
 import ru.tinyops.deepreader.ui.reader.ReaderPlaceholder
 import ru.tinyops.deepreader.ui.settings.SettingsPlaceholder
-import ru.tinyops.deepreader.ui.words.WordsPlaceholder
+import ru.tinyops.deepreader.ui.words.WordsScreen
 
 /**
  * Root navigation host.
@@ -107,7 +107,10 @@ private fun RootGraph(
                 theme = theme,
                 onThemeSelected = onThemeSelected
             ) { padding ->
-                WordsPlaceholder(modifier = Modifier.padding(padding))
+                WordsScreen(
+                    onOpenArticle = { articleId -> navController.navigate(ReaderRoute(articleId)) },
+                    modifier = Modifier.padding(padding)
+                )
             }
         }
         composable<SettingsRoute> {

@@ -1,0 +1,54 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="words_title">My Words</string>
+    <string name="words_search_hint">Search my words</string>
+    <string name="words_search_clear">Clear search</string>
+    <string name="words_filter_label">Filter</string>
+    <string name="words_filter_all">All</string>
+    <string name="words_filter_words">Words</string>
+    <string name="words_filter_phrases">Phrases</string>
+    <string name="words_sort_label">Sort</string>
+    <string name="words_sort_frequency">Frequency</string>
+    <string name="words_sort_recent">Recent</string>
+    <string name="words_sort_oldest">Oldest first</string>
+    <string name="words_sort_alpha">A-Z</string>
+    <string name="words_badge_filtered">%1$d/%2$d</string>
+    <plurals name="words_badge_description">
+        <item quantity="one">%1$d saved word</item>
+        <item quantity="other">%1$d saved words</item>
+    </plurals>
+    <plurals name="words_badge_filtered_description">
+        <item quantity="one">%1$d of %2$d saved words</item>
+        <item quantity="other">%1$d of %2$d saved words</item>
+    </plurals>
+    <string name="words_loading">Loading&#8230;</string>
+    <string name="words_empty_title">No saved words yet</string>
+    <string name="words_empty_body">Words collect themselves here - just read, and open the translation of anything you do not know.</string>
+    <string name="words_no_matches_title">Nothing found</string>
+    <string name="words_no_matches_body">No saved word or phrase matches this search.</string>
+    <string name="words_reset_filters">Reset filters</string>
+    <string name="words_count_value">&#215;%1$d</string>
+    <plurals name="words_lookup_count">
+        <item quantity="one">%1$d lookup</item>
+        <item quantity="other">%1$d lookups</item>
+    </plurals>
+    <plurals name="words_lookup_count_pending">
+        <item quantity="one">%1$d lookup, %2$d waiting to sync</item>
+        <item quantity="other">%1$d lookups, %2$d waiting to sync</item>
+    </plurals>
+    <string name="words_seen_as">Seen as: %1$s</string>
+    <string name="words_context_quote">"%1$s"</string>
+    <string name="words_open_article">Open</string>
+    <string name="words_open_article_description">Open %1$s</string>
+    <string name="words_delete">Delete word</string>
+    <string name="words_delete_description">Delete %1$s</string>
+    <string name="words_removed">Removed: %1$s</string>
+    <string name="words_expand">Show details</string>
+    <string name="words_collapse">Hide details</string>
+    <string name="words_state_expanded">Expanded</string>
+    <string name="words_state_collapsed">Collapsed</string>
+    <string name="words_phrase_idiom">Idiom</string>
+    <string name="words_phrase_phrasal_verb">Phrasal verb</string>
+    <string name="words_phrase_term">Term</string>
+    <string name="words_phrase_default">Phrase</string>
+</resources>
