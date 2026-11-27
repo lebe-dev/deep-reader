@@ -37,7 +37,7 @@ import ru.tinyops.deepreader.ui.auth.SetupScreen
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.connect.ConnectScreen
 import ru.tinyops.deepreader.ui.library.LibraryScreen
-import ru.tinyops.deepreader.ui.reader.ReaderPlaceholder
+import ru.tinyops.deepreader.ui.reader.ReaderScreen
 import ru.tinyops.deepreader.ui.settings.SettingsScreen
 import ru.tinyops.deepreader.ui.words.WordsScreen
 
@@ -124,7 +124,7 @@ private fun RootGraph(
             }
         }
         composable<ReaderRoute> { entry ->
-            ReaderPlaceholder(
+            ReaderScreen(
                 articleId = entry.toRoute<ReaderRoute>().articleId,
                 onBack = { navController.popBackStack() }
             )

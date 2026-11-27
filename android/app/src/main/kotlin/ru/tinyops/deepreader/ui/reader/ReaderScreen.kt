@@ -1,0 +1,696 @@
+@file:Suppress("TooManyFunctions", "LongParameterList")
+
+package ru.tinyops.deepreader.ui.reader
+
+import android.app.Activity
+import android.content.Context
+import android.content.ContextWrapper
+import android.content.Intent
+import android.net.Uri
+import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.BoxWithConstraints
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
+import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.HorizontalDivider
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.LinearProgressIndicator
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberCoroutineScope
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalView
+import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.style.TextOverflow
+import androidx.compose.ui.unit.dp
+import androidx.core.view.WindowCompat
+import androidx.core.view.WindowInsetsCompat
+import androidx.core.view.WindowInsetsControllerCompat
+import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import kotlin.math.roundToInt
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.launch
+import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.core.model.ReEnrichMode
+import ru.tinyops.deepreader.core.reader.isHttpUrl
+import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
+import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
+import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
+
+/**
+ * The reading screen: a virtualized column of blocks over the cached article,
+ * with the reader chrome the block list does not carry.
+ *
+ * [highlight] and [phraseAnchor] are the selection state the word overlays drive;
+ * [actions] receive the token taps and long-presses together with their screen
+ * anchors.
+ */
+@Composable
+fun ReaderScreen(
+    articleId: String,
+    onBack: () -> Unit,
+    modifier: Modifier = Modifier,
+    actions: ReaderActions = ReaderActions(),
+    highlight: TokenHighlight? = null,
+    phraseAnchor: Int? = null,
+    viewModel: ReaderViewModel = hiltViewModel()
+) {
+    val state by viewModel.state.collectAsStateWithLifecycle()
+    val palette = rememberReaderPalette()
+    LaunchedEffect(palette) { viewModel.setPalette(palette) }
+    ReaderScreenContent(
+        articleId = articleId,
+        state = state,
+        palette = palette,
+        onBack = onBack,
+        actions = actions,
+        highlight = highlight ?: phraseAnchor?.let { TokenHighlight.Word(it) },
+        viewModel = viewModel,
+        modifier = modifier
+    )
+}
+
+@Composable
+private fun rememberReaderPalette(): ReaderPalette {
+    val colors = MaterialTheme.colorScheme
+    val readerColors = LocalDeepReaderColors.current
+    return remember(colors, readerColors) { readerPalette(colors, readerColors) }
+}
+
+@Composable
+private fun ReaderScreenContent(
+    articleId: String,
+    state: ReaderUiState,
+    palette: ReaderPalette,
+    onBack: () -> Unit,
+    actions: ReaderActions,
+    highlight: TokenHighlight?,
+    viewModel: ReaderViewModel,
+    modifier: Modifier = Modifier
+) {
+    val context = LocalContext.current
+    val clipboard = LocalClipboardManager.current
+    val scope = rememberCoroutineScope()
+    val listState = rememberLazyListState()
+    val reducedMotion = LocalReducedMotion.current
+
+    var fullscreen by rememberSaveable { mutableStateOf(false) }
+    var menuOpen by remember { mutableStateOf(false) }
+    var summaryExpanded by rememberSaveable(articleId) { mutableStateOf(false) }
+    var confirmDelete by remember { mutableStateOf(false) }
+    var copiedUrl by remember { mutableStateOf<String?>(null) }
+
+    LaunchedEffect(copiedUrl) {
+        if (copiedUrl != null) {
+            delay(COPY_FEEDBACK_MS)
+            copiedUrl = null
+        }
+    }
+
+    val onCopyLink: (String) -> Unit = { url ->
+        clipboard.setText(AnnotatedString(url))
+        copiedUrl = url
+    }
+    val bodyStyle = remember(state.appearance) { state.appearance.bodyStyle() }
+    val env = tokenTextEnv(state, palette, actions, copiedUrl, onCopyLink)
+    val scrollToTop: () -> Unit = {
+        scope.launch {
+            if (reducedMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+        }
+    }
+    val chrome = ReaderChromeUi(
+        fullscreen = fullscreen,
+        menuOpen = menuOpen,
+        onBack = onBack,
+        onToggleFullscreen = { fullscreen = !fullscreen },
+        onOpenMenu = { menuOpen = true },
+        onDismissMenu = { menuOpen = false },
+        onReEnrich = viewModel::reEnrich,
+        onToggleRead = {
+            val isRead = state.article.progress?.isRead == true
+            viewModel.markRead(!isRead)
+            if (!isRead) scrollToTop()
+        },
+        onResetProgress = viewModel::resetProgress,
+        onShowLegend = viewModel::showLegend,
+        onPublish = actions.onPublish,
+        onDelete = { confirmDelete = true }
+    )
+    val bodyUi = rememberReaderBodyUi(
+        env = env,
+        highlight = highlight,
+        summaryExpanded = summaryExpanded,
+        onToggleSummary = { summaryExpanded = !summaryExpanded },
+        bodyStyle = bodyStyle,
+        actions = actions,
+        viewModel = viewModel,
+        scrollToTop = scrollToTop,
+        onDismissLegend = viewModel::dismissLegend
+    )
+
+    ReaderFullscreenEffect(active = fullscreen)
+    BackHandler(enabled = fullscreen) { fullscreen = false }
+
+    ReaderLayout(
+        state = state,
+        chrome = chrome,
+        ui = bodyUi,
+        listState = listState,
+        onBack = onBack,
+        onRetry = viewModel::retry,
+        modifier = modifier
+    )
+
+    if (confirmDelete) {
+        ReaderDeleteDialog(
+            onDismiss = { confirmDelete = false },
+            onConfirm = {
+                confirmDelete = false
+                viewModel.delete(onDeleted = onBack)
+            }
+        )
+    }
+}
+
+@Composable
+private fun tokenTextEnv(
+    state: ReaderUiState,
+    palette: ReaderPalette,
+    actions: ReaderActions,
+    copiedUrl: String?,
+    onCopyLink: (String) -> Unit
+): TokenTextEnv {
+    val context = LocalContext.current
+    val styles = remember(palette) { TokenTextStyles.of(palette) }
+    val tokenActions = TokenTextActions(
+        onTokenTap = actions.onTokenTap,
+        onTokenLongPress = actions.onTokenLongPress,
+        onLinkTap = actions.onLinkTap ?: { url -> openExternal(context, url) },
+        onCopyLink = onCopyLink
+    )
+    return TokenTextEnv(
+        options = TokenTextOptions(
+            styles = styles,
+            palette = palette,
+            showMarks = state.appearance.showMarks,
+            copiedUrl = copiedUrl
+        ),
+        actions = tokenActions
+    )
+}
+
+@Composable
+private fun rememberReaderBodyUi(
+    bodyStyle: TextStyle,
+    env: TokenTextEnv,
+    highlight: TokenHighlight?,
+    summaryExpanded: Boolean,
+    onToggleSummary: () -> Unit,
+    onDismissLegend: () -> Unit,
+    actions: ReaderActions,
+    viewModel: ReaderViewModel,
+    scrollToTop: () -> Unit
+): ReaderBodyUi {
+    val context = LocalContext.current
+    return ReaderBodyUi(
+        bodyStyle = bodyStyle,
+        env = env,
+        highlight = highlight,
+        summaryExpanded = summaryExpanded,
+        onToggleSummary = onToggleSummary,
+        onDismissLegend = onDismissLegend,
+        onToggleCollapse = viewModel::toggleCollapsed,
+        onMarkRead = {
+            viewModel.markRead(true)
+            scrollToTop()
+        },
+        onBackToTop = scrollToTop,
+        onOpenUrl = actions.onLinkTap ?: { url -> openExternal(context, url) },
+        onImageTap = actions.onImageTap
+    )
+}
+
+@Composable
+private fun ReaderLayout(
+    state: ReaderUiState,
+    chrome: ReaderChromeUi,
+    ui: ReaderBodyUi,
+    listState: LazyListState,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Box(modifier = modifier.fillMaxSize()) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            if (!chrome.fullscreen) ReaderTopBar(title = state.article.title, state = state, chrome = chrome)
+            when (val load = state.load) {
+                is ReaderLoad.Ready -> ReaderBody(
+                    state = state,
+                    listState = listState,
+                    ui = ui,
+                    modifier = Modifier.weight(1f)
+                )
+
+                else -> ReaderStatusScreen(
+                    load = load,
+                    onBack = onBack,
+                    onRetry = onRetry,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+        if (chrome.fullscreen) {
+            val description = stringResource(R.string.reader_fullscreen_exit)
+            IconButton(
+                onClick = chrome.onToggleFullscreen,
+                modifier = Modifier
+                    .align(Alignment.TopEnd)
+                    .statusBarsPadding()
+                    .padding(8.dp)
+                    .semantics { contentDescription = description }
+            ) {
+                FullscreenGlyph(active = true, modifier = Modifier.width(20.dp).height(20.dp))
+            }
+        }
+    }
+}
+
+@Composable
+private fun ReaderTopBar(title: String, state: ReaderUiState, chrome: ReaderChromeUi) {
+    val description = stringResource(
+        if (chrome.fullscreen) R.string.reader_fullscreen_exit else R.string.reader_fullscreen
+    )
+    val options = stringResource(R.string.reader_article_options)
+    val back = stringResource(R.string.action_back)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .statusBarsPadding()
+            .padding(horizontal = 4.dp, vertical = 2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = chrome.onBack, modifier = Modifier.semantics { contentDescription = back }) {
+            BackGlyph(modifier = Modifier.width(20.dp).height(20.dp))
+        }
+        Text(
+            text = title,
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        IconButton(
+            onClick = chrome.onToggleFullscreen,
+            modifier = Modifier.semantics { contentDescription = description }
+        ) {
+            FullscreenGlyph(active = chrome.fullscreen, modifier = Modifier.width(18.dp).height(18.dp))
+        }
+        Box {
+            IconButton(onClick = chrome.onOpenMenu, modifier = Modifier.semantics { contentDescription = options }) {
+                EllipsisGlyph(modifier = Modifier.width(18.dp).height(18.dp))
+            }
+            ReaderOverflowMenu(expanded = chrome.menuOpen, state = state, chrome = chrome)
+        }
+    }
+}
+
+@Composable
+private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: ReaderChromeUi) {
+    val coverage = state.items.filterIsInstance<ArticleHeaderItem>().firstOrNull()?.header?.coverage
+    val canTopUp = coverage != null && coverage < 1.0
+    val isRead = state.article.progress?.isRead == true
+    val position = state.article.progress?.position ?: 0
+    val isEnriched = state.article.payload?.enrichment != null
+    val canPublish = chrome.onPublish != null && isEnriched
+    DropdownMenu(expanded = expanded, onDismissRequest = chrome.onDismissMenu) {
+        SectionLabel(text = stringResource(R.string.reader_menu_translation))
+        ReEnrichItems(chrome = chrome, canTopUp = canTopUp)
+        HorizontalDivider()
+        SectionLabel(text = stringResource(R.string.reader_menu_reading))
+        ReadingItems(
+            chrome = chrome,
+            isRead = isRead,
+            position = position,
+            legendDismissed = state.appearance.legendDismissed
+        )
+        if (canPublish) {
+            HorizontalDivider()
+            DropdownMenuItem(
+                text = { Text(text = stringResource(R.string.reader_publish)) },
+                onClick = {
+                    chrome.onDismissMenu()
+                    chrome.onPublish?.invoke()
+                }
+            )
+        }
+        HorizontalDivider()
+        DropdownMenuItem(
+            text = {
+                Text(
+                    text = stringResource(R.string.reader_delete),
+                    color = MaterialTheme.colorScheme.error
+                )
+            },
+            onClick = {
+                chrome.onDismissMenu()
+                chrome.onDelete()
+            }
+        )
+    }
+}
+
+@Composable
+private fun ReEnrichItems(chrome: ReaderChromeUi, canTopUp: Boolean) {
+    DropdownMenuItem(
+        text = { Text(text = stringResource(R.string.reader_reenrich_full)) },
+        onClick = {
+            chrome.onDismissMenu()
+            chrome.onReEnrich(ReEnrichMode.FULL)
+        }
+    )
+    DropdownMenuItem(
+        text = { Text(text = stringResource(R.string.reader_reenrich_topup)) },
+        enabled = canTopUp,
+        onClick = {
+            chrome.onDismissMenu()
+            chrome.onReEnrich(ReEnrichMode.TOPUP)
+        }
+    )
+}
+
+@Composable
+private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, position: Int, legendDismissed: Boolean) {
+    DropdownMenuItem(
+        text = {
+            Text(
+                text = stringResource(if (isRead) R.string.reader_mark_unread else R.string.reader_mark_read)
+            )
+        },
+        onClick = {
+            chrome.onDismissMenu()
+            chrome.onToggleRead()
+        }
+    )
+    if (position > 0) {
+        DropdownMenuItem(
+            text = { Text(text = stringResource(R.string.reader_reset_progress)) },
+            onClick = {
+                chrome.onDismissMenu()
+                chrome.onResetProgress()
+            }
+        )
+    }
+    if (legendDismissed) {
+        DropdownMenuItem(
+            text = { Text(text = stringResource(R.string.reader_legend_show)) },
+            onClick = {
+                chrome.onDismissMenu()
+                chrome.onShowLegend()
+            }
+        )
+    }
+}
+
+@Composable
+private fun SectionLabel(text: String) {
+    Text(
+        text = text,
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+    )
+}
+
+@Composable
+private fun ReaderDeleteDialog(onDismiss: () -> Unit, onConfirm: () -> Unit) {
+    AlertDialog(
+        onDismissRequest = onDismiss,
+        title = { Text(text = stringResource(R.string.reader_delete_title)) },
+        text = { Text(text = stringResource(R.string.reader_delete_body)) },
+        confirmButton = {
+            TextButton(onClick = onConfirm) {
+                Text(text = stringResource(R.string.reader_delete_confirm))
+            }
+        },
+        dismissButton = {
+            TextButton(onClick = onDismiss) {
+                Text(text = stringResource(R.string.reader_cancel))
+            }
+        }
+    )
+}
+
+@Composable
+private fun ReaderBody(
+    state: ReaderUiState,
+    listState: LazyListState,
+    ui: ReaderBodyUi,
+    modifier: Modifier = Modifier
+) {
+    BoxWithConstraints(modifier = modifier.fillMaxSize()) {
+        val side = ((maxWidth - state.appearance.measure.width) / 2).coerceAtLeast(16.dp)
+        LazyColumn(
+            state = listState,
+            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
+            contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 32.dp)
+        ) {
+            items(items = state.items, key = { it.key }) { item ->
+                ReaderListItemContent(item = item, state = state, ui = ui)
+            }
+        }
+    }
+}
+
+@Suppress("CyclomaticComplexMethod")
+@Composable
+private fun ReaderListItemContent(item: ReaderListItem, state: ReaderUiState, ui: ReaderBodyUi) {
+    val models = state.textModels
+    when (item) {
+        is ArticleHeaderItem -> ArticleHeaderBlock(item = item, onOpenUrl = ui.onOpenUrl)
+        is LegendHintItem -> LegendHintBlock(onDismiss = ui.onDismissLegend)
+        is SummaryCardItem -> SummaryCardBlock(
+            summary = item.summary,
+            expanded = ui.summaryExpanded,
+            onToggle = ui.onToggleSummary
+        )
+
+        is HeadingItem -> HeadingBlockContent(item, models[item.key], ui.bodyStyle, ui.env, ui.highlight)
+        is ParagraphItem -> ParagraphBlockContent(models[item.key], item.quote, ui.bodyStyle, ui.env, ui.highlight)
+        is ListItemBlock -> ListItemBlockContent(item, models[item.key], ui.bodyStyle, ui.env, ui.highlight)
+        is CodeBlockItem -> CodeBlockContent(item = item, bodyStyle = ui.bodyStyle)
+        is TableBlockItem -> TableBlockContent(item, models, ui.bodyStyle, ui.env, ui.highlight)
+        is ImageBlockItem -> ImageBlockContent(item = item, onImageTap = ui.onImageTap)
+        is HorizontalRuleItem -> HorizontalRuleContent(item = item)
+        is CommentHeaderItem -> CommentHeaderBlock(
+            item = item,
+            model = models[item.key],
+            bodyStyle = ui.bodyStyle,
+            env = ui.env,
+            highlight = ui.highlight,
+            onToggleCollapse = ui.onToggleCollapse
+        )
+
+        is GlossaryHeaderItem -> GlossaryHeaderBlock()
+        is GlossaryRowItem -> GlossaryRowBlock(item = item, languageTag = state.appearance.targetLanguage)
+        is EndOfArticleActionsItem -> EndOfArticleBlock(
+            isRead = state.article.progress?.isRead == true,
+            onMarkRead = ui.onMarkRead,
+            onBackToTop = ui.onBackToTop
+        )
+    }
+}
+
+@Composable
+private fun ReaderStatusScreen(
+    load: ReaderLoad,
+    onBack: () -> Unit,
+    onRetry: () -> Unit,
+    modifier: Modifier = Modifier
+) {
+    Column(
+        modifier = modifier.fillMaxSize().padding(horizontal = 32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally,
+        verticalArrangement = Arrangement.Center
+    ) {
+        when (load) {
+            is ReaderLoad.Loading -> LoadingStatus()
+            is ReaderLoad.Offline -> OfflineStatus(onBack = onBack)
+            is ReaderLoad.Processing -> ProcessingStatus(load = load, onBack = onBack)
+            is ReaderLoad.Failed -> FailedStatus(load = load, onBack = onBack, onRetry = onRetry)
+            is ReaderLoad.Ready -> Unit
+        }
+    }
+}
+
+@Composable
+private fun LoadingStatus() {
+    ExpressiveLoadingIndicator()
+    Spacer(Modifier.height(16.dp))
+    Text(text = stringResource(R.string.reader_loading), style = MaterialTheme.typography.bodyMedium)
+}
+
+@Composable
+private fun OfflineStatus(onBack: () -> Unit) {
+    StatusTitle(text = stringResource(R.string.reader_offline_title))
+    StatusBody(text = stringResource(R.string.reader_offline_body))
+    Spacer(Modifier.height(24.dp))
+    Button(onClick = onBack) {
+        Text(text = stringResource(R.string.reader_back_to_library))
+    }
+}
+
+@Composable
+private fun ProcessingStatus(load: ReaderLoad.Processing, onBack: () -> Unit) {
+    val percent = (load.coverage * 100).roundToInt().coerceIn(0, 100)
+    StatusTitle(text = load.stage.ifBlank { stringResource(R.string.reader_processing) })
+    Spacer(Modifier.height(12.dp))
+    LinearProgressIndicator(
+        progress = { load.coverage.toFloat().coerceIn(0f, 1f) },
+        modifier = Modifier.width(220.dp)
+    )
+    StatusBody(text = stringResource(R.string.reader_processing_body))
+    if (percent > 0) {
+        Text(
+            text = stringResource(R.string.reader_coverage, percent),
+            style = MaterialTheme.typography.labelSmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    Spacer(Modifier.height(24.dp))
+    Button(onClick = onBack) {
+        Text(text = stringResource(R.string.reader_back_to_library))
+    }
+}
+
+@Composable
+private fun FailedStatus(load: ReaderLoad.Failed, onBack: () -> Unit, onRetry: () -> Unit) {
+    StatusTitle(text = stringResource(R.string.reader_failed_title))
+    load.message?.let { message ->
+        Text(
+            text = message,
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
+    Spacer(Modifier.height(24.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) {
+            Text(text = stringResource(R.string.reader_back_to_library))
+        }
+        Button(onClick = onRetry) {
+            Text(text = stringResource(R.string.reader_retry))
+        }
+    }
+}
+
+@Composable
+private fun StatusTitle(text: String) {
+    Text(text = text, style = MaterialTheme.typography.titleMedium)
+}
+
+@Composable
+private fun StatusBody(text: String) {
+    Spacer(Modifier.height(8.dp))
+    Text(
+        text = text,
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+}
+
+/** Hides the system bars while reading fullscreen and restores them on exit. */
+@Composable
+private fun ReaderFullscreenEffect(active: Boolean) {
+    val view = LocalView.current
+    DisposableEffect(active) {
+        val window = view.context.readerActivity()?.window
+        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
+        if (active) {
+            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
+            controller?.hide(WindowInsetsCompat.Type.systemBars())
+        } else {
+            controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+        onDispose {
+            if (active) controller?.show(WindowInsetsCompat.Type.systemBars())
+        }
+    }
+}
+
+private tailrec fun Context.readerActivity(): Activity? = when (this) {
+    is Activity -> this
+    is ContextWrapper -> baseContext.readerActivity()
+    else -> null
+}
+
+private fun openExternal(context: Context, url: String) {
+    if (!isHttpUrl(url)) return
+    val intent = Intent(Intent.ACTION_VIEW, Uri.parse(url))
+    runCatching { context.startActivity(intent) }
+}
+
+private data class ReaderBodyUi(
+    val bodyStyle: TextStyle,
+    val env: TokenTextEnv,
+    val highlight: TokenHighlight?,
+    val summaryExpanded: Boolean,
+    val onToggleSummary: () -> Unit,
+    val onDismissLegend: () -> Unit,
+    val onToggleCollapse: (Int) -> Unit,
+    val onMarkRead: () -> Unit,
+    val onBackToTop: () -> Unit,
+    val onOpenUrl: (String) -> Unit,
+    val onImageTap: ((ReaderImageTap) -> Unit)?
+)
+
+private data class ReaderChromeUi(
+    val fullscreen: Boolean,
+    val menuOpen: Boolean,
+    val onBack: () -> Unit,
+    val onToggleFullscreen: () -> Unit,
+    val onOpenMenu: () -> Unit,
+    val onDismissMenu: () -> Unit,
+    val onReEnrich: (String) -> Unit,
+    val onToggleRead: () -> Unit,
+    val onResetProgress: () -> Unit,
+    val onShowLegend: () -> Unit,
+    val onPublish: (() -> Unit)?,
+    val onDelete: () -> Unit
+)
+
+private const val COPY_FEEDBACK_MS = 1500L

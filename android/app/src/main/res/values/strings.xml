@@ -173,4 +173,51 @@
     <string name="placeholder_hint">This screen is not implemented yet.</string>
     <string name="reader_title">Reader</string>
     <string name="action_back">Back</string>
+
+    <string name="reader_loading">Loading article</string>
+    <string name="reader_offline_title">Unavailable offline</string>
+    <string name="reader_offline_body">This article has not been cached yet. Connect to the internet to load it.</string>
+    <string name="reader_failed_title">Could not load the article</string>
+    <string name="reader_retry">Try again</string>
+    <string name="reader_back_to_library">Back to library</string>
+    <string name="reader_processing">Processing</string>
+    <string name="reader_processing_body">This article is still being processed. It opens as soon as translation finishes.</string>
+    <string name="reader_coverage">%1$d%% translated</string>
+
+    <string name="reader_legend_marks">Reading marks</string>
+    <string name="reader_legend_body">Dotted marks a difficult word, solid marks a phrase. Tap a word to translate it, or long-press to save it or read the sentence.</string>
+    <string name="reader_legend_dismiss">Dismiss the reading marks hint</string>
+    <string name="reader_legend_show">Show the reading marks hint</string>
+    <string name="reader_summary">Summary</string>
+    <string name="reader_glossary">Glossary</string>
+    <string name="reader_mark_read">Mark as read</string>
+    <string name="reader_mark_unread">Mark as unread</string>
+    <string name="reader_back_to_top">Back to top</string>
+    <string name="reader_read_badge">Read</string>
+    <string name="reader_article_image">Article image</string>
+
+    <string name="reader_article_options">Article options</string>
+    <string name="reader_fullscreen">Fullscreen reading</string>
+    <string name="reader_fullscreen_exit">Exit fullscreen reading</string>
+    <string name="reader_menu_translation">Improve translation</string>
+    <string name="reader_menu_reading">Reading</string>
+    <string name="reader_reenrich_full">Re-translate from scratch</string>
+    <string name="reader_reenrich_topup">Fill in missing parts</string>
+    <string name="reader_reset_progress">Reset reading progress</string>
+    <string name="reader_publish">Publish</string>
+    <string name="reader_public_page">Open the public page</string>
+    <string name="reader_delete">Delete article</string>
+    <string name="reader_delete_title">Delete this article?</string>
+    <string name="reader_delete_body">The article and its reading progress are removed from this device and from the server.</string>
+    <string name="reader_delete_confirm">Delete</string>
+    <string name="reader_cancel">Cancel</string>
+
+    <string name="reader_copy_comment">Copy the comment</string>
+    <string name="reader_copy_link">Copy the link</string>
+    <string name="reader_expand_thread">Expand the branch</string>
+    <string name="reader_collapse_thread">Collapse the branch</string>
+    <plurals name="reader_reply_count">
+        <item quantity="one">%1$d reply</item>
+        <item quantity="other">%1$d replies</item>
+    </plurals>
 </resources>
