@@ -18,6 +18,10 @@ import org.junit.Test
 import ru.tinyops.deepreader.core.model.AddArticleRequest
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.di.NetworkModule
+import ru.tinyops.deepreader.telemetry.NoOpTelemetrySink
+import ru.tinyops.deepreader.telemetry.SentryOkHttpInterceptor
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
 
 class DeepReaderApiTest {
     private lateinit var server: MockWebServer
@@ -291,7 +295,8 @@ class DeepReaderApiTest {
         val client = NetworkModule.provideApiOkHttpClient(
             NetworkModule.providePlainOkHttpClient(),
             BaseUrlInterceptor(sessionProvider),
-            AuthInterceptor(sessionProvider)
+            AuthInterceptor(sessionProvider),
+            SentryOkHttpInterceptor(SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink))
         )
         return NetworkModule.provideDeepReaderApi(client, DeepReaderJson)
     }

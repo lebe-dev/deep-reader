@@ -28,6 +28,10 @@ import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedAuthDataStore
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 import ru.tinyops.deepreader.di.NetworkModule
+import ru.tinyops.deepreader.telemetry.NoOpTelemetrySink
+import ru.tinyops.deepreader.telemetry.SentryOkHttpInterceptor
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
 
 internal const val TEST_TOKEN = "test-token"
 
@@ -100,7 +104,8 @@ internal class SyncHarness(tempDir: File) {
         val client = NetworkModule.provideApiOkHttpClient(
             NetworkModule.providePlainOkHttpClient().newBuilder().retryOnConnectionFailure(false).build(),
             BaseUrlInterceptor(sessionProvider),
-            AuthInterceptor(sessionProvider)
+            AuthInterceptor(sessionProvider),
+            SentryOkHttpInterceptor(SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink))
         )
         api = NetworkModule.provideDeepReaderApi(client, DeepReaderJson)
         engine = SyncEngine(api, database, authStore, reporter)

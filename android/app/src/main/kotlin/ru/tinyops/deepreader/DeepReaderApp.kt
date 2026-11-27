@@ -7,6 +7,7 @@ import androidx.work.Configuration
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
 import ru.tinyops.deepreader.data.sync.SyncTriggers
+import ru.tinyops.deepreader.telemetry.SentryInitializer
 
 @HiltAndroidApp
 class DeepReaderApp : Application(), Configuration.Provider {
@@ -18,6 +19,7 @@ class DeepReaderApp : Application(), Configuration.Provider {
 
     override fun onCreate() {
         super.onCreate()
+        SentryInitializer.install(this)
         syncTriggers.start(ProcessLifecycleOwner.get())
     }
 

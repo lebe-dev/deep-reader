@@ -19,6 +19,7 @@ import ru.tinyops.deepreader.data.api.BaseUrlInterceptor
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.NetworkSessionProvider
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.telemetry.SentryOkHttpInterceptor
 
 /** The OkHttp client without Deep Reader interceptors, for image loads and telemetry. */
 @Qualifier
@@ -63,10 +64,12 @@ object NetworkModule {
     fun provideApiOkHttpClient(
         @PlainOkHttpClient client: OkHttpClient,
         baseUrlInterceptor: BaseUrlInterceptor,
-        authInterceptor: AuthInterceptor
+        authInterceptor: AuthInterceptor,
+        sentryInterceptor: SentryOkHttpInterceptor
     ): OkHttpClient = client.newBuilder()
         .addInterceptor(baseUrlInterceptor)
         .addInterceptor(authInterceptor)
+        .addInterceptor(sentryInterceptor)
         .build()
 
     @Provides
