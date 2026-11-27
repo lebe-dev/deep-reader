@@ -1,0 +1,164 @@
+package ru.tinyops.deepreader.data.repo
+
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.map
+import ru.tinyops.deepreader.core.model.ArticleMeta
+import ru.tinyops.deepreader.core.model.ArticlePayload
+import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.Progress
+import ru.tinyops.deepreader.core.model.ReEnrichMode
+import ru.tinyops.deepreader.core.model.ThreadCollapse
+import ru.tinyops.deepreader.core.serialization.TimestampUtils
+import ru.tinyops.deepreader.data.api.ArticleFetchResult
+import ru.tinyops.deepreader.data.api.DeepReaderApi
+import ru.tinyops.deepreader.data.api.fetchArticle
+import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.OutboxKind
+import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.db.toEntity
+import ru.tinyops.deepreader.data.db.toModel
+import ru.tinyops.deepreader.data.nowIsoTimestamp
+
+/**
+ * Library and reader state.
+ *
+ * Every write lands in Room first and is queued in the outbox, so the UI shows
+ * the user's action immediately and the server catches up through the drain.
+ */
+@Suppress("TooManyFunctions")
+@Singleton
+class ArticleRepository @Inject constructor(
+    private val database: DeepReaderDatabase,
+    private val api: DeepReaderApi,
+    private val outboxWriter: OutboxWriter
+) {
+    val articles: Flow<List<ArticleMeta>> =
+        database.articleMetaDao().observeAll().map { rows -> rows.map { it.toModel() } }
+
+    fun observeArticle(id: String): Flow<ArticleMeta?> = database.articleMetaDao().observeById(id).map { it?.toModel() }
+
+    fun observePayload(id: String): Flow<ArticlePayload?> =
+        database.articlePayloadDao().observeById(id).map { it?.toModel() }
+
+    fun observeProgress(articleId: String): Flow<Progress?> =
+        database.progressDao().observeById(articleId).map { it?.toModel() }
+
+    fun observeCollapsed(articleId: String): Flow<ThreadCollapse?> =
+        database.threadCollapseDao().observeById(articleId).map { it?.toModel() }
+
+    suspend fun article(id: String): ArticleMeta? = database.articleMetaDao().getById(id)?.toModel()
+
+    suspend fun cachedPayload(id: String): ArticlePayload? = database.articlePayloadDao().getById(id)?.toModel()
+
+    suspend fun cachedProgress(articleId: String): Progress? = database.progressDao().getById(articleId)?.toModel()
+
+    suspend fun cachedCollapsedBranches(articleId: String): List<Int> =
+        database.threadCollapseDao().getById(articleId)?.collapsed.orEmpty()
+
+    /**
+     * Fetches the payload for [id] and caches it when complete.
+     *
+     * [noStore] bypasses every HTTP cache, which polling during processing and
+     * re-enrichment needs.
+     */
+    suspend fun refreshPayload(id: String, noStore: Boolean = false): ArticleFetchResult {
+        val version = database.articleMetaDao().getById(id)?.enrichedAt
+        val result = api.fetchArticle(id, version = version?.ifBlank { null }, noStore = noStore)
+        if (result is ArticleFetchResult.Ready) {
+            database.articlePayloadDao().upsert(result.payload.toEntity(syncedUpdatedAt = version.orEmpty()))
+        }
+        return result
+    }
+
+    suspend fun addByUrl(url: String) {
+        outboxWriter.enqueue(OutboxKind.ADD_ARTICLE, OutboxPayload.AddArticle(url = url))
+    }
+
+    suspend fun addText(text: String, title: String, url: String = "") {
+        outboxWriter.enqueue(OutboxKind.ADD_TEXT, OutboxPayload.AddText(text = text, title = title, url = url))
+    }
+
+    suspend fun setPinned(id: String, pinned: Boolean) {
+        database.articleMetaDao().setPinned(id, pinned)
+        outboxWriter.enqueue(OutboxKind.PIN, OutboxPayload.Pin(id = id, pinned = pinned))
+    }
+
+    suspend fun delete(id: String) {
+        database.localStoreDao().deleteCascade(listOf(id))
+        outboxWriter.enqueue(OutboxKind.DELETE_ARTICLE, OutboxPayload.DeleteArticle(id = id))
+    }
+
+    /**
+     * Queues a stage-aware retry.
+     *
+     * An enrichment failure keeps the fetched content, so it restarts from
+     * `fetched`; anything else restarts from `queued`.
+     */
+    suspend fun retry(id: String) {
+        val meta = database.articleMetaDao().getById(id)
+        if (meta != null) {
+            val status =
+                if (meta.status == ArticleStatus.ENRICH_FAILED) ArticleStatus.FETCHED else ArticleStatus.QUEUED
+            database.articleMetaDao().upsert(meta.copy(status = status))
+        }
+        outboxWriter.enqueue(OutboxKind.RETRY, OutboxPayload.Retry(id = id))
+    }
+
+    /**
+     * Queues a re-enrichment and drops the cached body.
+     *
+     * The server keeps the enrichment version on a re-run, so the cached
+     * payload would otherwise survive the change and keep showing the old
+     * translation.
+     */
+    suspend fun reEnrich(id: String, mode: String) {
+        val meta = database.articleMetaDao().getById(id)
+        if (meta != null) {
+            val status = if (mode == ReEnrichMode.TOPUP) ArticleStatus.ENRICHING else ArticleStatus.FETCHED
+            database.articleMetaDao().upsert(meta.copy(status = status))
+        }
+        database.localStoreDao().deletePayloads(listOf(id))
+        outboxWriter.enqueue(OutboxKind.REENRICH, OutboxPayload.ReEnrich(id = id, mode = mode))
+    }
+
+    /** Stores a reading position, then queues it for the server. */
+    suspend fun saveProgress(articleId: String, position: Int, isRead: Boolean) {
+        enqueueProgress(
+            Progress(
+                articleId = articleId,
+                position = position,
+                isRead = isRead,
+                updatedAt = nowIsoTimestamp()
+            )
+        )
+    }
+
+    /** Marks an article read or unread and rewinds the position to the start. */
+    suspend fun setRead(articleId: String, isRead: Boolean) = saveProgress(articleId, position = 0, isRead = isRead)
+
+    suspend fun resetProgress(articleId: String) = saveProgress(articleId, position = 0, isRead = false)
+
+    /** Stores the folded comment branches, replacing the whole set. */
+    suspend fun setCollapsed(articleId: String, collapsed: List<Int>) {
+        val record = ThreadCollapse(
+            articleId = articleId,
+            collapsed = collapsed,
+            updatedAt = nowIsoTimestamp()
+        )
+        val local = database.threadCollapseDao().getById(articleId)
+        if (local == null || !TimestampUtils.isNewer(local.updatedAt, record.updatedAt)) {
+            database.threadCollapseDao().upsert(record.toEntity())
+        }
+        outboxWriter.enqueue(OutboxKind.COLLAPSE, OutboxPayload.CollapseState.from(record))
+    }
+
+    private suspend fun enqueueProgress(progress: Progress) {
+        val local = database.progressDao().getById(progress.articleId)
+        if (local == null || !TimestampUtils.isNewer(local.updatedAt, progress.updatedAt)) {
+            database.progressDao().upsert(progress.toEntity())
+        }
+        outboxWriter.enqueue(OutboxKind.PROGRESS, OutboxPayload.ProgressState.from(progress))
+    }
+}
