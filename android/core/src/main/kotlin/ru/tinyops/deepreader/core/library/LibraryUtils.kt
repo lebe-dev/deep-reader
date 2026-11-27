@@ -1,0 +1,67 @@
+package ru.tinyops.deepreader.core.library
+
+import ru.tinyops.deepreader.core.model.ArticleMeta
+import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.SourceType
+
+/**
+ * Reading progress percentage [0, 100] for the furthest-seen token [position]
+ * within an article of [tokenCount] tokens.
+ *
+ * The position is a zero-based token index, so the number of seen tokens is
+ * `position + 1`: the last token yields 100%. An unknown token count or a
+ * negative position yields 0, and an out-of-range position is clamped.
+ */
+fun readingProgressPercent(position: Int, tokenCount: Int): Int {
+    if (tokenCount <= 0 || position < 0) return 0
+    val seen = minOf(position + 1, tokenCount)
+    return minOf(100, maxOf(0, Math.round(seen.toDouble() / tokenCount * 100).toInt()))
+}
+
+private fun isProcessing(status: String): Boolean = status == ArticleStatus.QUEUED ||
+    status == ArticleStatus.FETCHING ||
+    status == ArticleStatus.FETCHED ||
+    status == ArticleStatus.ENRICHING
+
+/**
+ * Orders the library: processing articles first, then pinned, then unread
+ * before read. Articles that compare equal keep their incoming relative order,
+ * so a caller that pre-sorts by creation time descending keeps the newest first
+ * within each group.
+ */
+fun compareLibrary(a: ArticleMeta, b: ArticleMeta, readSet: Set<String>): Int {
+    val processingDiff = (if (isProcessing(b.status)) 1 else 0) - (if (isProcessing(a.status)) 1 else 0)
+    if (processingDiff != 0) return processingDiff
+
+    val pinnedDiff = (if (b.pinned) 1 else 0) - (if (a.pinned) 1 else 0)
+    if (pinnedDiff != 0) return pinnedDiff
+
+    val aRead = if (readSet.contains(a.id)) 1 else 0
+    val bRead = if (readSet.contains(b.id)) 1 else 0
+    return aRead - bRead
+}
+
+/**
+ * Returns a new list ordered for the library view. The input should already be
+ * sorted by creation time descending; the stable sort keeps that order within
+ * each group.
+ */
+fun sortLibrary(articles: List<ArticleMeta>, readSet: Set<String>): List<ArticleMeta> =
+    articles.sortedWith { a, b -> compareLibrary(a, b, readSet) }
+
+/** Which slice of the library the user is looking at. */
+enum class LibraryFilter {
+    ALL,
+    ARTICLES,
+    DISCUSSIONS
+}
+
+/** Whether the record is a comment thread rather than an article. */
+fun isDiscussion(article: ArticleMeta): Boolean = article.sourceType == SourceType.COMMENTS
+
+/** Applies the library filter. [LibraryFilter.ALL] returns the input list unchanged. */
+fun filterLibrary(articles: List<ArticleMeta>, filter: LibraryFilter): List<ArticleMeta> = when (filter) {
+    LibraryFilter.ALL -> articles
+    LibraryFilter.DISCUSSIONS -> articles.filter(::isDiscussion)
+    LibraryFilter.ARTICLES -> articles.filter { !isDiscussion(it) }
+}
