@@ -8,6 +8,8 @@ import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.Job
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
@@ -16,16 +18,29 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.Enrichment
+import ru.tinyops.deepreader.core.model.LookupKind
 import ru.tinyops.deepreader.core.model.Progress
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SourceType
-import ru.tinyops.deepreader.core.model.VocabEntry
+import ru.tinyops.deepreader.core.reader.PopoverContent
+import ru.tinyops.deepreader.core.reader.buildDifficultWordMap
+import ru.tinyops.deepreader.core.reader.buildPhraseMap
+import ru.tinyops.deepreader.core.reader.resolveClickContent
+import ru.tinyops.deepreader.core.vocab.CaptureInput
+import ru.tinyops.deepreader.core.vocab.CaptureSession
+import ru.tinyops.deepreader.core.vocab.CaptureTarget
+import ru.tinyops.deepreader.core.vocab.ManualSaveInput
+import ru.tinyops.deepreader.core.vocab.VocabIndex
+import ru.tinyops.deepreader.core.vocab.buildLookupEvent
+import ru.tinyops.deepreader.core.vocab.buildManualEvent
 import ru.tinyops.deepreader.core.vocab.buildVocabIndex
 import ru.tinyops.deepreader.core.vocab.emptyVocabIndex
 import ru.tinyops.deepreader.data.api.ApiError
@@ -36,6 +51,7 @@ import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.repo.VocabRepository
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
+import ru.tinyops.deepreader.data.sync.SyncEngine
 
 /** What the reader is showing while the cached payload is still missing. */
 sealed interface ReaderLoad {
@@ -49,10 +65,17 @@ sealed interface ReaderLoad {
     data object Offline : ReaderLoad
 
     /** The server still has to enrich the article. */
-    data class Processing(val stage: String, val coverage: Double) : ReaderLoad
+    data class Processing(
+        val stage: String,
+        val coverage: Double,
+        val status: String = ""
+    ) : ReaderLoad
 
     /** The payload could not be loaded for another reason. */
     data class Failed(val message: String?) : ReaderLoad
+
+    /** Processing did not finish within the polling window. */
+    data object Stalled : ReaderLoad
 }
 
 /** The stored article the screen renders. */
@@ -81,8 +104,12 @@ data class ReaderUiState(
  * Loads one article from Room, flattening it into reading rows off the main
  * thread whenever the payload, the fold state, the vocabulary, or the marks
  * change.
+ *
+ * It also owns the interactive reading experience: word and phrase selection,
+ * passive lookup capture, manual saves, debounced progress, and the processing
+ * poll that keeps a re-enrichment moving.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 @OptIn(ExperimentalCoroutinesApi::class)
 @HiltViewModel
 class ReaderViewModel @Inject constructor(
@@ -91,27 +118,44 @@ class ReaderViewModel @Inject constructor(
     private val vocabRepository: VocabRepository,
     private val settingsRepository: SettingsRepository,
     private val devicePrefsStore: DevicePrefsStore,
-    private val networkMonitor: NetworkMonitor
+    private val networkMonitor: NetworkMonitor,
+    private val syncEngine: SyncEngine
 ) : ViewModel() {
     private val articleId: String = checkNotNull(savedStateHandle.get<String>(ARTICLE_ID_ARG))
 
     private val loadStatus = MutableStateFlow<ReaderLoad>(ReaderLoad.Loading)
     private val palette = MutableStateFlow(ReaderPalette.LIGHT)
+    private val interaction = MutableStateFlow(InteractionState())
+    private val captureSession = CaptureSession()
 
-    private val content = combine(
+    /** The vocabulary matcher, rebuilt off the main thread whenever the cache changes. */
+    private val vocabIndex: StateFlow<VocabIndex> = vocabRepository.entries
+        .mapLatest { entries -> withContext(Dispatchers.Default) { buildVocabIndex(entries) } }
+        .stateIn(viewModelScope, SharingStarted.Eagerly, emptyVocabIndex())
+
+    private val content: StateFlow<ContentSnapshot> = combine(
         articleRepository.observeArticle(articleId),
         articleRepository.observePayload(articleId),
         articleRepository.observeProgress(articleId),
         articleRepository.observeCollapsed(articleId).map { it?.collapsed?.toSet().orEmpty() },
-        vocabRepository.entries
+        vocabIndex
     ) { meta, payload, progress, collapsed, vocab ->
         ContentSnapshot(meta, payload, progress, collapsed, vocab)
-    }
+    }.stateIn(
+        scope = viewModelScope,
+        started = SharingStarted.Eagerly,
+        initialValue = ContentSnapshot(null, null, null, emptySet(), emptyVocabIndex())
+    )
 
-    private val appearance = combine(
+    private val appearance: StateFlow<AppearanceSnapshot> = combine(
         devicePrefsStore.prefs,
         settingsRepository.settings
     ) { prefs, settings -> AppearanceSnapshot(prefs, settings) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = AppearanceSnapshot(DevicePrefs(), null)
+        )
 
     val state: StateFlow<ReaderUiState> = combine(
         content,
@@ -128,7 +172,27 @@ class ReaderViewModel @Inject constructor(
             initialValue = ReaderUiState(articleId = articleId)
         )
 
+    val overlays: StateFlow<ReaderOverlays> = combine(
+        interaction,
+        content,
+        appearance,
+        networkMonitor.isOnline
+    ) { interaction, content, appearance, online ->
+        OverlayDraft(interaction, content, appearance, online)
+    }
+        .mapLatest { draft -> withContext(Dispatchers.Default) { buildOverlays(draft) } }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
+            initialValue = ReaderOverlays()
+        )
+
+    private var pollJob: Job? = null
+    private var progressJob: Job? = null
+    private var furthestSeen = 0
+
     init {
+        captureSession.reset()
         viewModelScope.launch { loadArticle() }
         viewModelScope.launch {
             networkMonitor.isOnline.drop(1).collect { online -> if (online) loadArticle() }
@@ -156,15 +220,22 @@ class ReaderViewModel @Inject constructor(
 
     fun markRead(isRead: Boolean) {
         viewModelScope.launch { articleRepository.setRead(articleId, isRead) }
+        cancelProgress()
     }
 
     fun resetProgress() {
         viewModelScope.launch { articleRepository.resetProgress(articleId) }
+        furthestSeen = 0
+        cancelProgress()
     }
 
-    /** Queues a re-enrichment; the waiting state follows the article status. */
+    /** Queues a re-enrichment and follows it with the processing poll. */
     fun reEnrich(mode: String) {
-        viewModelScope.launch { articleRepository.reEnrich(articleId, mode) }
+        viewModelScope.launch {
+            articleRepository.reEnrich(articleId, mode)
+            loadStatus.value = ReaderLoad.Processing(stage = "", coverage = 0.0)
+            startPolling()
+        }
     }
 
     fun dismissLegend() {
@@ -183,10 +254,121 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Handles a short tap on a token.
+     *
+     * In phrase-selection mode the tap names the other end of the phrase and
+     * saves it; tapping the anchor again cancels. Otherwise the token resolves
+     * through the enrichment and vocabulary precedence, and a plain token
+     * dismisses the open popover.
+     */
+    fun onTokenTap(tokenIndex: Int) {
+        val current = interaction.value
+        val anchor = current.phraseAnchor
+        if (anchor != null) {
+            interaction.value = current.copy(phraseAnchor = null, menu = null, sheet = null)
+            if (anchor == tokenIndex) return
+            val start = minOf(anchor, tokenIndex)
+            val end = maxOf(anchor, tokenIndex)
+            interaction.value = interaction.value.copy(selection = TokenSelection(start, end))
+            viewModelScope.launch { saveTerm(LookupKind.PHRASE, start, end) }
+            return
+        }
+
+        val payload = content.value.payload ?: return
+        val index = activeVocabIndex()
+        val resolved = resolveSelection(payload, index, tokenIndex)
+        if (resolved == null) {
+            dismissPopover()
+            return
+        }
+        val range = resolved.tokenRange()
+        interaction.value = interaction.value.copy(
+            selection = TokenSelection(range.first, range.last),
+            menu = null,
+            sheet = null
+        )
+        capture(resolved, payload)
+    }
+
+    /** Opens the sentence menu for a long-pressed token; suppressed while picking a phrase. */
+    fun onTokenLongPress(tokenIndex: Int) {
+        if (interaction.value.phraseAnchor != null) return
+        val payload = content.value.payload ?: return
+        val menu = buildReaderSentenceMenu(payload, activeVocabIndex(), tokenIndex) ?: return
+        interaction.value = interaction.value.copy(selection = null, menu = menu, sheet = null)
+    }
+
+    fun dismissPopover() {
+        interaction.value = interaction.value.copy(selection = null)
+    }
+
+    fun dismissMenu() {
+        interaction.value = interaction.value.copy(menu = null)
+    }
+
+    fun dismissSheet() {
+        interaction.value = interaction.value.copy(sheet = null)
+    }
+
+    fun cancelPhraseSelection() {
+        interaction.value = interaction.value.copy(phraseAnchor = null)
+    }
+
+    /** Saves the word of the open menu. */
+    fun saveMenuWord() {
+        val menu = interaction.value.menu ?: return
+        interaction.value = interaction.value.copy(menu = null)
+        viewModelScope.launch { saveTerm(LookupKind.WORD, menu.tokenIndex, menu.tokenIndex) }
+    }
+
+    /** Starts picking the other end of a phrase that begins at the menu's token. */
+    fun startPhraseSelection() {
+        val menu = interaction.value.menu ?: return
+        interaction.value = interaction.value.copy(menu = null, phraseAnchor = menu.tokenIndex)
+    }
+
+    /** Opens the sentence sheet for the open menu. */
+    fun openSheetFromMenu() {
+        val menu = interaction.value.menu ?: return
+        if (!menu.hasTranslation) return
+        interaction.value = interaction.value.copy(
+            menu = null,
+            sheet = ReaderSentenceSheet(menu.original, menu.translation)
+        )
+    }
+
+    /**
+     * Advances the furthest reading position and writes it after the debounce.
+     *
+     * Only forward movement is stored, so scrolling back never rewinds the
+     * position.
+     */
+    fun reportProgress(tokenIndex: Int) {
+        if (content.value.payload == null) return
+        val stored = content.value.progress?.position ?: 0
+        if (furthestSeen < stored) furthestSeen = stored
+        if (tokenIndex <= furthestSeen) return
+        furthestSeen = tokenIndex
+        progressJob?.cancel()
+        progressJob = viewModelScope.launch {
+            delay(PROGRESS_DEBOUNCE_MS)
+            val isRead = content.value.progress?.isRead ?: false
+            articleRepository.saveProgress(articleId, furthestSeen, isRead)
+        }
+    }
+
+    /** Drops a pending progress write, called when the reader leaves the article. */
+    fun cancelProgress() {
+        progressJob?.cancel()
+        progressJob = null
+    }
+
     @Suppress("TooGenericExceptionCaught", "SwallowedException")
     private suspend fun loadArticle() {
         if (articleRepository.cachedPayload(articleId) != null) {
             loadStatus.value = ReaderLoad.Ready
+            pollWhileProcessing()
             return
         }
         if (!networkMonitor.isOnline.value) {
@@ -197,10 +379,10 @@ class ReaderViewModel @Inject constructor(
         try {
             when (val result = articleRepository.refreshPayload(articleId)) {
                 is ArticleFetchResult.Ready -> loadStatus.value = ReaderLoad.Ready
-                is ArticleFetchResult.Processing -> loadStatus.value = ReaderLoad.Processing(
-                    stage = result.payload.progressStage,
-                    coverage = result.payload.enrichmentCoverage
-                )
+                is ArticleFetchResult.Processing -> {
+                    loadStatus.value = result.payload.processing()
+                    startPolling()
+                }
             }
         } catch (error: ApiError.OfflineError) {
             loadStatus.value = ReaderLoad.Offline
@@ -213,12 +395,159 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
+    /** Keeps the processing screen live when the cache is readable but stale. */
+    private fun pollWhileProcessing() {
+        val status = content.value.meta?.status ?: content.value.payload?.status
+        if (status in PROCESSING_STATUSES) startPolling()
+    }
+
+    /**
+     * Polls the article until it is enriched.
+     *
+     * A re-enrichment still queued in the outbox keeps the current payload, so
+     * the poll skips its tick entirely: the server may still serve the stale
+     * enriched snapshot until the mutation reaches it.
+     */
+    private fun startPolling() {
+        if (pollJob?.isActive == true) return
+        pollJob = viewModelScope.launch {
+            var attempts = 0
+            while (isActive) {
+                delay(POLL_INTERVAL_MS)
+                if (pollTick()) return@launch
+                attempts++
+                if (attempts >= POLL_MAX_ATTEMPTS) {
+                    loadStatus.value = ReaderLoad.Stalled
+                    return@launch
+                }
+            }
+        }
+    }
+
+    /** One poll tick; true when the article became readable and polling can stop. */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun pollTick(): Boolean {
+        if (!networkMonitor.isOnline.value) return false
+        if (syncEngine.isReEnrichPending(articleId)) return false
+        return try {
+            when (val result = articleRepository.refreshPayload(articleId, noStore = true)) {
+                is ArticleFetchResult.Ready -> {
+                    loadStatus.value = ReaderLoad.Ready
+                    true
+                }
+
+                is ArticleFetchResult.Processing -> {
+                    loadStatus.value = result.payload.processing()
+                    false
+                }
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: ApiError) {
+            // Offline and transient server errors are expected while polling.
+            false
+        }
+    }
+
+    private fun ArticlePayload.processing(): ReaderLoad.Processing =
+        ReaderLoad.Processing(stage = progressStage, coverage = enrichmentCoverage, status = status)
+
+    private fun activeVocabIndex(): VocabIndex =
+        if (appearance.value.settings?.vocabAssist == false) emptyVocabIndex() else vocabIndex.value
+
+    private fun resolveSelection(payload: ArticlePayload, index: VocabIndex, tokenIndex: Int): PopoverContent? {
+        val enrichment = payload.enrichment ?: Enrichment()
+        return resolveClickContent(
+            tokenIndex = tokenIndex,
+            tokens = payload.tokens,
+            originalText = payload.originalText,
+            difficultWordMap = buildDifficultWordMap(enrichment),
+            phraseMap = buildPhraseMap(enrichment),
+            vocab = vocabLookupOf(index)
+        )
+    }
+
+    /** Records a lookup the user actually saw, fire and forget. */
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+    private fun capture(resolved: PopoverContent, payload: ArticlePayload) {
+        viewModelScope.launch {
+            val target = when (resolved) {
+                is PopoverContent.Word -> CaptureTarget.Word(
+                    tokenIndex = resolved.tokenIndex,
+                    surface = resolved.original,
+                    translation = resolved.translation,
+                    cefrLevel = resolved.cefrLevel.ifBlank { null }
+                )
+
+                is PopoverContent.Phrase -> CaptureTarget.Phrase(
+                    startIndex = resolved.startIndex,
+                    endIndex = resolved.endIndex,
+                    surface = resolved.original,
+                    translation = resolved.translationOrDefinition,
+                    phraseType = resolved.phraseType.ifBlank { null }
+                )
+            }
+            val input = CaptureInput(
+                articleId = articleId,
+                articleTitle = payload.title.ifBlank { content.value.meta?.title.orEmpty() },
+                target = target,
+                tokens = payload.tokens,
+                originalText = payload.originalText,
+                enrichment = payload.enrichment ?: Enrichment(),
+                targetLang = targetLanguage()
+            )
+            val event = buildLookupEvent(input) ?: return@launch
+            if (!captureSession.tryClaim(event)) return@launch
+            try {
+                vocabRepository.recordLookup(event)
+            } catch (error: CancellationException) {
+                throw error
+            } catch (_: Exception) {
+                captureSession.release(event)
+            }
+        }
+    }
+
+    /** Saves a word or phrase the user picked by hand, translating it later when unknown. */
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+    private suspend fun saveTerm(kind: String, startIndex: Int, endIndex: Int) {
+        val payload = content.value.payload ?: return
+        val input = ManualSaveInput(
+            articleId = articleId,
+            articleTitle = payload.title.ifBlank { content.value.meta?.title.orEmpty() },
+            kind = kind,
+            startIndex = startIndex,
+            endIndex = endIndex,
+            tokens = payload.tokens,
+            originalText = payload.originalText,
+            enrichment = payload.enrichment ?: Enrichment(),
+            targetLang = targetLanguage()
+        )
+        val event = buildManualEvent(input) ?: return
+        if (!captureSession.tryClaim(event)) return
+        try {
+            vocabRepository.saveManualTerm(event)
+        } catch (error: CancellationException) {
+            throw error
+        } catch (_: Exception) {
+            captureSession.release(event)
+        }
+    }
+
+    private fun targetLanguage(): String = appearance.value.settings?.targetLanguage ?: SettingsDefaults.TARGET_LANGUAGE
+
     private suspend fun build(draft: Draft): ReaderUiState {
         val snapshot = draft.content
         val loaded = appearanceOf(draft.appearance)
         val payload = snapshot.payload
         val meta = snapshot.meta
-        val load = if (payload != null) ReaderLoad.Ready else draft.load
+        // A ready status without a body would render an empty screen, so keep
+        // loading until the cached payload actually reaches the flow.
+        val load = when {
+            payload != null -> ReaderLoad.Ready
+            draft.load is ReaderLoad.Ready -> ReaderLoad.Loading
+            else -> draft.load
+        }
         val title = payload?.title?.takeIf { it.isNotBlank() } ?: meta?.title.orEmpty()
         val sourceType = payload?.sourceType ?: meta?.sourceType ?: SourceType.ARTICLE
         val copyLinks = sourceType == SourceType.COMMENTS
@@ -292,12 +621,30 @@ class ReaderViewModel @Inject constructor(
             showEndActions = true
         )
 
-        val vocabIndex = if (loaded.vocabAssist) buildVocabIndex(draft.content.vocabEntries) else emptyVocabIndex()
+        val vocabIndex = if (loaded.vocabAssist) draft.content.vocabIndex else emptyVocabIndex()
         val marks = buildReaderMarks(payload, vocabIndex)
         val items = flattenReader(input)
         val styles = TokenTextStyles.of(draft.palette)
         val models = buildTokenTextModels(items, marks, styles, copyLinks)
         return Flattened(items = items, models = models, marks = marks)
+    }
+
+    private fun buildOverlays(draft: OverlayDraft): ReaderOverlays {
+        val payload = draft.content.payload ?: return ReaderOverlays()
+        val assist = draft.appearance.settings?.vocabAssist ?: true
+        val index = if (assist) draft.content.vocabIndex else emptyVocabIndex()
+        val selection = draft.interaction.selection
+        val popover = selection?.let { resolvePopover(payload, index, it.startIndex, it.endIndex) }
+        val highlight = popover?.highlight()
+            ?: draft.interaction.phraseAnchor?.let { TokenHighlight.Word(it) }
+        return ReaderOverlays(
+            popover = popover,
+            menu = draft.interaction.menu,
+            sheet = draft.interaction.sheet,
+            phraseAnchor = draft.interaction.phraseAnchor,
+            highlight = highlight,
+            online = draft.online
+        )
     }
 
     private fun appearanceOf(snapshot: AppearanceSnapshot): ReaderAppearance = ReaderAppearance(
@@ -311,12 +658,22 @@ class ReaderViewModel @Inject constructor(
         vocabAssist = snapshot.settings?.vocabAssist ?: true
     )
 
+    /** The popover selection and the transient overlay that is open. */
+    private data class InteractionState(
+        val selection: TokenSelection? = null,
+        val phraseAnchor: Int? = null,
+        val menu: ReaderSentenceMenu? = null,
+        val sheet: ReaderSentenceSheet? = null
+    )
+
+    private data class TokenSelection(val startIndex: Int, val endIndex: Int)
+
     private data class ContentSnapshot(
         val meta: ArticleMeta?,
         val payload: ArticlePayload?,
         val progress: Progress?,
         val collapsed: Set<Int>,
-        val vocabEntries: List<VocabEntry>
+        val vocabIndex: VocabIndex
     )
 
     private data class AppearanceSnapshot(val prefs: DevicePrefs, val settings: Settings?)
@@ -326,6 +683,13 @@ class ReaderViewModel @Inject constructor(
         val appearance: AppearanceSnapshot,
         val palette: ReaderPalette,
         val load: ReaderLoad
+    )
+
+    private data class OverlayDraft(
+        val interaction: InteractionState,
+        val content: ContentSnapshot,
+        val appearance: AppearanceSnapshot,
+        val online: Boolean
     )
 
     private data class Flattened(
@@ -339,5 +703,18 @@ class ReaderViewModel @Inject constructor(
         const val ARTICLE_ID_ARG = "articleId"
 
         private const val STOP_TIMEOUT_MS = 5_000L
+        private const val PROGRESS_DEBOUNCE_MS = 2_000L
+        private const val POLL_INTERVAL_MS = 4_000L
+
+        /** Five minutes of ticks at [POLL_INTERVAL_MS]. */
+        private const val POLL_MAX_ATTEMPTS = 75
+
+        private val PROCESSING_STATUSES = setOf(
+            ArticleStatus.QUEUED,
+            ArticleStatus.FETCHING,
+            ArticleStatus.FETCHED,
+            ArticleStatus.ENRICHING,
+            ArticleStatus.TOPUP_QUEUED
+        )
     }
 }

@@ -1,0 +1,554 @@
+package ru.tinyops.deepreader.ui.reader
+
+import androidx.lifecycle.SavedStateHandle
+import androidx.lifecycle.viewModelScope
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import java.io.File
+import kotlin.test.assertEquals
+import kotlin.test.assertFalse
+import kotlin.test.assertIs
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.ExperimentalCoroutinesApi
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.launch
+import kotlinx.coroutines.test.StandardTestDispatcher
+import kotlinx.coroutines.test.TestScope
+import kotlinx.coroutines.test.advanceTimeBy
+import kotlinx.coroutines.test.runCurrent
+import kotlinx.coroutines.test.runTest
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.DifficultWord
+import ru.tinyops.deepreader.core.model.Enrichment
+import ru.tinyops.deepreader.core.model.LookupKind
+import ru.tinyops.deepreader.core.model.Phrase
+import ru.tinyops.deepreader.core.model.PhraseType
+import ru.tinyops.deepreader.core.model.Progress
+import ru.tinyops.deepreader.core.model.ReEnrichMode
+import ru.tinyops.deepreader.core.model.SentenceTranslation
+import ru.tinyops.deepreader.core.reader.PopoverContent
+import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
+import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.OutboxEntity
+import ru.tinyops.deepreader.data.db.OutboxKind
+import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.db.OutboxPayloads
+import ru.tinyops.deepreader.data.db.VocabEntryEntity
+import ru.tinyops.deepreader.data.db.toModel
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.repo.ArticleRepository
+import ru.tinyops.deepreader.data.repo.OutboxWriter
+import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.data.repo.VocabRepository
+import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
+import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
+import ru.tinyops.deepreader.data.sync.RecordingSyncErrorReporter
+import ru.tinyops.deepreader.data.sync.SyncEngine
+import ru.tinyops.deepreader.data.sync.SyncHarness
+import ru.tinyops.deepreader.data.sync.articleMetaEntity
+import ru.tinyops.deepreader.ui.words.MainDispatcherRule
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+@OptIn(ExperimentalCoroutinesApi::class)
+class ReaderViewModelTest {
+    private val dispatcher = StandardTestDispatcher()
+
+    @get:Rule
+    val mainDispatcherRule = MainDispatcherRule(dispatcher)
+
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var database: DeepReaderDatabase
+    private lateinit var harness: SyncHarness
+    private lateinit var syncEngine: SyncEngine
+    private lateinit var articleRepository: ArticleRepository
+    private lateinit var vocabRepository: VocabRepository
+    private lateinit var settingsRepository: SettingsRepository
+    private lateinit var devicePrefs: DevicePrefsStore
+    private lateinit var networkMonitor: FakeNetworkMonitor
+    private lateinit var scope: CoroutineScope
+    private lateinit var viewModel: ReaderViewModel
+
+    @Before
+    fun setUp() {
+        database = Room.inMemoryDatabaseBuilder(
+            ApplicationProvider.getApplicationContext(),
+            DeepReaderDatabase::class.java
+        )
+            .setQueryExecutor(dispatcher.asExecutor())
+            .setTransactionExecutor(dispatcher.asExecutor())
+            .allowMainThreadQueries()
+            .build()
+        harness = SyncHarness(File(tempFolder.root, "reader"))
+        scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        syncEngine = SyncEngine(harness.api, database, harness.authStore, RecordingSyncErrorReporter())
+        val outboxWriter = OutboxWriter(database, FakeSyncWorkScheduler())
+        articleRepository = ArticleRepository(database, harness.api, outboxWriter)
+        vocabRepository = VocabRepository(database, harness.api, outboxWriter)
+        settingsRepository = SettingsRepository(database, outboxWriter)
+        devicePrefs = DevicePrefsStore(
+            createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
+        )
+        networkMonitor = FakeNetworkMonitor(online = true)
+    }
+
+    @After
+    fun tearDown() {
+        if (::viewModel.isInitialized) viewModel.viewModelScope.cancel()
+        scope.cancel()
+        harness.close()
+        database.close()
+    }
+
+    @Test
+    fun shortTapResolvesEnrichmentBeforeVocabularyAndCapturesTheLookup() = runTest(dispatcher) {
+        seedPayload()
+        seedVocabWord(lemma = "fox", translation = "лиса")
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.onTokenTap(1)
+        val word = awaitOverlays { it.popover != null }.popover
+        val content = assertIs<PopoverContent.Word>(word?.content)
+        assertEquals("resilient", content.original)
+        assertEquals("устойчивый", content.translation)
+        assertEquals("B2", content.cefrLevel)
+
+        viewModel.onTokenTap(3)
+        val phraseContent = assertIs<PopoverContent.Phrase>(awaitPopover { it.startIndex == 3 }.content)
+        assertEquals("jumps over", phraseContent.original)
+        assertEquals("перепрыгивает", phraseContent.translationOrDefinition)
+
+        viewModel.onTokenTap(2)
+        val vocabWord = assertIs<PopoverContent.Word>(
+            awaitPopover { (it.content as? PopoverContent.Word)?.fromVocab == true }.content
+        )
+        assertTrue(vocabWord.fromVocab)
+        assertEquals("лиса", vocabWord.translation)
+        assertEquals(2, vocabWord.seenCount)
+
+        val events = awaitOutbox(OutboxKind.LOOKUP) { it.size == 3 }
+        val capturedKeys = events.map { (OutboxPayloads.decode(it.payloadJson) as OutboxPayload.Lookup).event.entryKey }
+        assertEquals(listOf("word:ru:resilient", "phrase:ru:jumps over", "word:ru:fox"), capturedKeys)
+
+        viewModel.onTokenTap(0)
+        assertNull(awaitOverlays { it.popover == null }.popover)
+    }
+
+    @Test
+    fun repeatedTapsOnTheSamePositionCaptureOncePerSession() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.onTokenTap(1)
+        awaitOutbox(OutboxKind.LOOKUP) { it.size == 1 }
+        viewModel.onTokenTap(1)
+        viewModel.onTokenTap(1)
+        runCurrent()
+
+        assertEquals(1, awaitOutbox(OutboxKind.LOOKUP) { it.isNotEmpty() }.size)
+    }
+
+    @Test
+    fun twoTapsSaveAForwardPhraseAndThePopoverFollowsTheTranslation() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.onTokenLongPress(1)
+        val menu = awaitMenu()
+        assertFalse(menu.alreadySaved)
+        viewModel.startPhraseSelection()
+        assertEquals(1, awaitOverlays { it.phraseAnchor == 1 }.phraseAnchor)
+
+        viewModel.onTokenTap(2)
+        val pending = awaitPopover { it.startIndex == 1 && it.endIndex == 2 }
+        assertTrue(pending.pending)
+        assertIs<TokenHighlight.Phrase>(awaitOverlays { it.highlight != null }.highlight)
+
+        val queued = awaitOutbox(OutboxKind.MANUAL_LOOKUP) { it.isNotEmpty() }
+        val event = (OutboxPayloads.decode(queued.single().payloadJson) as OutboxPayload.Lookup).event
+        assertEquals(LookupKind.PHRASE, event.kind)
+        assertEquals(1, event.spanStart)
+        assertEquals(2, event.spanEnd)
+        assertEquals("resilient fox", event.lemma)
+
+        val entry = checkNotNull(database.vocabDao().getByKey("phrase:ru:resilient fox"))
+        database.vocabDao().upsert(
+            entry.copy(latestTranslation = "устойчивая лиса", latestPhraseType = PhraseType.TERM, count = 1)
+        )
+
+        val translated = awaitPopover {
+            (it.content as? PopoverContent.Phrase)?.translationOrDefinition == "устойчивая лиса"
+        }
+        assertFalse(translated.pending)
+        assertEquals(PhraseType.TERM, (translated.content as PopoverContent.Phrase).phraseType)
+    }
+
+    @Test
+    fun aBackwardPhraseRangeIsSavedMinToMax() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.onTokenLongPress(3)
+        awaitMenu()
+        viewModel.startPhraseSelection()
+        awaitOverlays { it.phraseAnchor == 3 }
+
+        viewModel.onTokenTap(1)
+        val queued = awaitOutbox(OutboxKind.MANUAL_LOOKUP) { it.isNotEmpty() }
+        val event = (OutboxPayloads.decode(queued.single().payloadJson) as OutboxPayload.Lookup).event
+        assertEquals(1, event.spanStart)
+        assertEquals(3, event.spanEnd)
+        assertEquals("resilient fox jumps", event.lemma)
+    }
+
+    @Test
+    fun tappingThePhraseAnchorAgainCancelsTheSelection() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.onTokenLongPress(1)
+        awaitMenu()
+        viewModel.startPhraseSelection()
+        awaitOverlays { it.phraseAnchor == 1 }
+
+        viewModel.onTokenTap(1)
+        assertNull(awaitOverlays { it.phraseAnchor == null }.phraseAnchor)
+        assertEquals(0, database.outboxDao().count())
+    }
+
+    @Test
+    fun longPressSuppressedWhilePickingAPhrase() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.onTokenLongPress(1)
+        awaitMenu()
+        viewModel.startPhraseSelection()
+        awaitOverlays { it.phraseAnchor == 1 }
+
+        viewModel.onTokenLongPress(4)
+        runCurrent()
+        assertNull(viewModel.overlays.value.menu)
+        assertEquals(1, viewModel.overlays.value.phraseAnchor)
+    }
+
+    @Test
+    fun processingPollsWithNoStoreAndTracksTheLiveStage() = runTest(dispatcher) {
+        harness.enqueue(processingJson(stage = "Translating sentences", coverage = 0.4), code = 409)
+        harness.enqueue(processingJson(stage = "Filling gaps", coverage = 0.7), code = 409)
+        harness.enqueue(enrichedJson(), code = 200)
+        start()
+
+        val initial = awaitState { it.load is ReaderLoad.Processing }
+        assertEquals("Translating sentences", assertIs<ReaderLoad.Processing>(initial.load).stage)
+        assertEquals(0.4, assertIs<ReaderLoad.Processing>(initial.load).coverage)
+        val initialRequest = harness.takeRequest()
+        assertNull(initialRequest.getHeader("Cache-Control"))
+
+        advanceTimeBy(POLL_INTERVAL_MS)
+        runCurrent()
+        val next = awaitState {
+            (it.load as? ReaderLoad.Processing)?.stage == "Filling gaps"
+        }
+        assertEquals(0.7, assertIs<ReaderLoad.Processing>(next.load).coverage)
+        assertEquals("no-store", harness.takeRequest().getHeader("Cache-Control"))
+
+        advanceTimeBy(POLL_INTERVAL_MS)
+        runCurrent()
+        val ready = awaitState { it.load is ReaderLoad.Ready }
+        assertEquals(ARTICLE_ID, ready.article.payload?.id)
+        assertEquals("no-store", harness.takeRequest().getHeader("Cache-Control"))
+    }
+
+    @Test
+    fun aQueuedReEnrichKeepsPollingPastAnEnrichedSnapshot() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.reEnrich(ReEnrichMode.FULL)
+        val processing = awaitState { it.load is ReaderLoad.Processing }
+        assertIs<ReaderLoad.Processing>(processing.load)
+        val queued = database.outboxDao().getByKind(OutboxKind.REENRICH)
+        assertEquals(1, queued.size)
+        assertTrue(syncEngine.isReEnrichPending(ARTICLE_ID))
+
+        harness.enqueue(enrichedJson(), code = 200)
+        repeat(3) {
+            advanceTimeBy(POLL_INTERVAL_MS)
+            runCurrent()
+        }
+        assertEquals(0, harness.server.requestCount)
+        assertIs<ReaderLoad.Processing>(viewModel.state.value.load)
+
+        database.outboxDao().deleteByIds(queued.map { it.id })
+        assertFalse(syncEngine.isReEnrichPending(ARTICLE_ID))
+
+        advanceTimeBy(POLL_INTERVAL_MS)
+        runCurrent()
+        val ready = awaitState { it.load is ReaderLoad.Ready }
+        assertEquals(ARTICLE_ID, ready.article.payload?.id)
+        assertEquals("no-store", harness.takeRequest().getHeader("Cache-Control"))
+    }
+
+    @Test
+    fun progressIsWrittenOnceAfterTheTwoSecondDebounce() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.reportProgress(5)
+        advanceTimeBy(PROGRESS_DEBOUNCE_MS - 1)
+        runCurrent()
+        assertEquals(0, database.outboxDao().count())
+
+        advanceTimeBy(1)
+        runCurrent()
+        val saved = awaitProgress { it?.position == 5 }
+        assertEquals(5, saved?.position)
+        val queued = awaitOutbox(OutboxKind.PROGRESS) { it.isNotEmpty() }
+        val payload = assertIs<OutboxPayload.ProgressState>(
+            OutboxPayloads.decode(queued.single().payloadJson)
+        )
+        assertEquals(5, payload.position)
+    }
+
+    @Test
+    fun cancellingThePendingProgressDropsTheWrite() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.reportProgress(5)
+        advanceTimeBy(PROGRESS_DEBOUNCE_MS)
+        runCurrent()
+        awaitProgress { it?.position == 5 }
+
+        viewModel.reportProgress(7)
+        runCurrent()
+        viewModel.cancelProgress()
+        advanceTimeBy(PROGRESS_DEBOUNCE_MS * 3)
+        runCurrent()
+
+        assertEquals(5, database.progressDao().getById(ARTICLE_ID)?.position)
+        assertEquals(1, database.outboxDao().getByKind(OutboxKind.PROGRESS).size)
+    }
+
+    @Test
+    fun backwardsScrollingNeverRewindsTheStoredPosition() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.reportProgress(6)
+        advanceTimeBy(PROGRESS_DEBOUNCE_MS)
+        runCurrent()
+        awaitProgress { it?.position == 6 }
+
+        viewModel.reportProgress(2)
+        advanceTimeBy(PROGRESS_DEBOUNCE_MS * 2)
+        runCurrent()
+
+        assertEquals(6, database.progressDao().getById(ARTICLE_ID)?.position)
+        assertEquals(1, database.outboxDao().getByKind(OutboxKind.PROGRESS).size)
+    }
+
+    @Test
+    fun theReadingPositionLandsOnTheCoveringRow() {
+        val items = listOf(
+            ParagraphItem("p1", emptyList(), QuoteMeta.NONE, firstTokenIndex = 0, lastTokenIndex = 4),
+            ParagraphItem("p2", emptyList(), QuoteMeta.NONE, firstTokenIndex = 5, lastTokenIndex = 9),
+            ParagraphItem("p3", emptyList(), QuoteMeta.NONE, firstTokenIndex = 10, lastTokenIndex = 14)
+        )
+
+        assertEquals(0, readerItemIndexForPosition(items, 0))
+        assertEquals(0, readerItemIndexForPosition(items, 4))
+        assertEquals(1, readerItemIndexForPosition(items, 5))
+        assertEquals(2, readerItemIndexForPosition(items, 13))
+        assertEquals(2, readerItemIndexForPosition(items, 99))
+    }
+
+    private fun TestScope.start(): ReaderViewModel {
+        viewModel = ReaderViewModel(
+            savedStateHandle = SavedStateHandle(mapOf(ReaderViewModel.ARTICLE_ID_ARG to ARTICLE_ID)),
+            articleRepository = articleRepository,
+            vocabRepository = vocabRepository,
+            settingsRepository = settingsRepository,
+            devicePrefsStore = devicePrefs,
+            networkMonitor = networkMonitor,
+            syncEngine = syncEngine
+        )
+        backgroundScope.launch { viewModel.state.collect { } }
+        backgroundScope.launch { viewModel.overlays.collect { } }
+        return viewModel
+    }
+
+    private suspend fun seedPayload() {
+        database.articleMetaDao().upsert(
+            articleMetaEntity(
+                ARTICLE_ID,
+                status = ArticleStatus.ENRICHED,
+                enrichedAt = TIMESTAMP,
+                enrichmentVersion = 1
+            )
+        )
+        database.articlePayloadDao().upsert(payloadEntity())
+    }
+
+    private suspend fun seedVocabWord(lemma: String, translation: String) {
+        database.vocabDao().upsert(
+            VocabEntryEntity(
+                entryKey = "word:ru:$lemma",
+                kind = LookupKind.WORD,
+                lemma = lemma,
+                targetLang = "ru",
+                surfaceForms = listOf(lemma),
+                count = 2,
+                firstSeen = TIMESTAMP,
+                lastSeen = TIMESTAMP,
+                latestTranslation = translation,
+                latestCefrLevel = "A2",
+                latestPhraseType = null,
+                latestContext = "A context.",
+                latestArticleId = ARTICLE_ID,
+                latestArticleTitle = "A fox",
+                latestSource = "tap",
+                updatedAt = TIMESTAMP
+            )
+        )
+    }
+
+    private fun payloadEntity(): ArticlePayloadEntity {
+        val tokens = wordTokens(ARTICLE_TEXT)
+        return ArticlePayloadEntity(
+            id = ARTICLE_ID,
+            status = ArticleStatus.ENRICHED,
+            title = "A fox",
+            author = "",
+            lang = "en",
+            originalText = ARTICLE_TEXT,
+            contentFormat = "plain",
+            sourceType = "article",
+            summary = "",
+            tokens = tokens,
+            enrichment = Enrichment(
+                difficultWords = listOf(
+                    DifficultWord(
+                        tokenIndex = 1,
+                        lemma = "resilient",
+                        translation = "устойчивый",
+                        cefrLevel = "B2"
+                    )
+                ),
+                phrases = listOf(
+                    Phrase(
+                        startIndex = 3,
+                        endIndex = 4,
+                        type = PhraseType.PHRASAL_VERB,
+                        text = "jumps over",
+                        translation = "перепрыгивает"
+                    )
+                ),
+                sentences = listOf(
+                    SentenceTranslation(
+                        startIndex = 0,
+                        endIndex = tokens.lastIndex,
+                        translation = "Лиса прыгает через ленивую собаку."
+                    )
+                )
+            ),
+            enrichmentVersion = 1,
+            enrichmentCoverage = 1.0,
+            llmModel = "gpt-4o-mini",
+            progressStage = "",
+            syncedUpdatedAt = TIMESTAMP
+        )
+    }
+
+    private fun TestScope.awaitMenu(): ReaderSentenceMenu = checkNotNull(awaitOverlays { it.menu != null }.menu)
+
+    private fun TestScope.awaitPopover(predicate: (ReaderPopover) -> Boolean): ReaderPopover =
+        checkNotNull(awaitOverlays { it.popover?.let(predicate) == true }.popover)
+
+    private fun TestScope.awaitState(predicate: (ReaderUiState) -> Boolean): ReaderUiState =
+        awaitEventually({ viewModel.state.value }, predicate)
+
+    private fun TestScope.awaitOverlays(predicate: (ReaderOverlays) -> Boolean): ReaderOverlays =
+        awaitEventually({ viewModel.overlays.value }, predicate)
+
+    private suspend fun TestScope.awaitProgress(predicate: (Progress?) -> Boolean) =
+        awaitSuspending({ database.progressDao().getById(ARTICLE_ID)?.toModel() }, predicate)
+
+    private suspend fun TestScope.awaitOutbox(
+        kind: OutboxKind,
+        predicate: (List<OutboxEntity>) -> Boolean
+    ): List<OutboxEntity> = awaitSuspending({ database.outboxDao().getByKind(kind) }, predicate)
+
+    private fun <T> TestScope.awaitEventually(read: () -> T, predicate: (T) -> Boolean): T {
+        val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            runCurrent()
+            read().takeIf(predicate)?.let { return it }
+            Thread.sleep(AWAIT_POLL_MS)
+        }
+        throw AssertionError("condition was not reached in time; last=${read()}")
+    }
+
+    private suspend fun <T> TestScope.awaitSuspending(read: suspend () -> T, predicate: (T) -> Boolean): T {
+        val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            runCurrent()
+            read().takeIf(predicate)?.let { return it }
+            Thread.sleep(AWAIT_POLL_MS)
+        }
+        throw AssertionError("condition was not reached in time")
+    }
+
+    private fun processingJson(stage: String, coverage: Double): String = """
+        {
+          "id": "$ARTICLE_ID", "status": "enriching", "title": "A fox", "author": "", "lang": "en",
+          "original_text": "$ARTICLE_TEXT", "tokens": null, "enrichment_version": 1,
+          "enrichment_coverage": $coverage, "progress_stage": "$stage"
+        }
+    """.trimIndent()
+
+    private fun enrichedJson(): String = """
+        {
+          "id": "$ARTICLE_ID", "status": "enriched", "title": "A fox", "author": "", "lang": "en",
+          "original_text": "$ARTICLE_TEXT", "tokens": null, "enrichment_version": 1,
+          "enrichment_coverage": 1, "progress_stage": ""
+        }
+    """.trimIndent()
+
+    private companion object {
+        const val ARTICLE_ID = "a1"
+        const val ARTICLE_TEXT = "The resilient fox jumps over the lazy dog."
+        const val TIMESTAMP = "2026-01-01T00:00:00Z"
+        const val PROGRESS_DEBOUNCE_MS = 2_000L
+        const val POLL_INTERVAL_MS = 4_000L
+        const val AWAIT_TIMEOUT_MS = 10_000L
+        const val AWAIT_POLL_MS = 5L
+    }
+}

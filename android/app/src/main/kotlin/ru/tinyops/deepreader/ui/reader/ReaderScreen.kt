@@ -47,6 +47,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalView
@@ -91,11 +92,13 @@ fun ReaderScreen(
     viewModel: ReaderViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val overlays by viewModel.overlays.collectAsStateWithLifecycle()
     val palette = rememberReaderPalette()
     LaunchedEffect(palette) { viewModel.setPalette(palette) }
     ReaderScreenContent(
         articleId = articleId,
         state = state,
+        overlays = overlays,
         palette = palette,
         onBack = onBack,
         actions = actions,
@@ -112,10 +115,12 @@ private fun rememberReaderPalette(): ReaderPalette {
     return remember(colors, readerColors) { readerPalette(colors, readerColors) }
 }
 
+@Suppress("LongMethod")
 @Composable
 private fun ReaderScreenContent(
     articleId: String,
     state: ReaderUiState,
+    overlays: ReaderOverlays,
     palette: ReaderPalette,
     onBack: () -> Unit,
     actions: ReaderActions,
@@ -134,6 +139,8 @@ private fun ReaderScreenContent(
     var summaryExpanded by rememberSaveable(articleId) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var copiedUrl by remember { mutableStateOf<String?>(null) }
+    var tokenAnchor by remember { mutableStateOf<Rect?>(null) }
+    var lightbox by remember { mutableStateOf<ReaderImageTap?>(null) }
 
     LaunchedEffect(copiedUrl) {
         if (copiedUrl != null) {
@@ -146,8 +153,17 @@ private fun ReaderScreenContent(
         clipboard.setText(AnnotatedString(url))
         copiedUrl = url
     }
+    val interactiveActions = readerInteractiveActions(
+        actions = actions,
+        viewModel = viewModel,
+        onAnchor = { tokenAnchor = it },
+        onImage = { tap ->
+            lightbox = tap
+            actions.onImageTap?.invoke(tap)
+        }
+    )
     val bodyStyle = remember(state.appearance) { state.appearance.bodyStyle() }
-    val env = tokenTextEnv(state, palette, actions, copiedUrl, onCopyLink)
+    val env = tokenTextEnv(state, palette, interactiveActions, copiedUrl, onCopyLink)
     val scrollToTop: () -> Unit = {
         scope.launch {
             if (reducedMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
@@ -168,23 +184,39 @@ private fun ReaderScreenContent(
         },
         onResetProgress = viewModel::resetProgress,
         onShowLegend = viewModel::showLegend,
-        onPublish = actions.onPublish,
+        onPublish = interactiveActions.onPublish,
         onDelete = { confirmDelete = true }
     )
     val bodyUi = rememberReaderBodyUi(
         env = env,
-        highlight = highlight,
+        highlight = overlays.highlight ?: highlight,
         summaryExpanded = summaryExpanded,
         onToggleSummary = { summaryExpanded = !summaryExpanded },
         bodyStyle = bodyStyle,
-        actions = actions,
+        actions = interactiveActions,
         viewModel = viewModel,
         scrollToTop = scrollToTop,
         onDismissLegend = viewModel::dismissLegend
     )
+    val overlayUi = readerOverlayUi(
+        overlays = overlays,
+        anchor = tokenAnchor,
+        languageTag = state.appearance.targetLanguage,
+        viewModel = viewModel,
+        onCopySentence = { text ->
+            clipboard.setText(AnnotatedString(text))
+            viewModel.dismissMenu()
+        }
+    )
 
     ReaderFullscreenEffect(active = fullscreen)
     BackHandler(enabled = fullscreen) { fullscreen = false }
+    ReaderProgressEffects(
+        articleId = articleId,
+        state = state,
+        listState = listState,
+        viewModel = viewModel
+    )
 
     ReaderLayout(
         state = state,
@@ -193,8 +225,13 @@ private fun ReaderScreenContent(
         listState = listState,
         onBack = onBack,
         onRetry = viewModel::retry,
+        overlay = { ReaderOverlaysHost(ui = overlayUi) },
         modifier = modifier
     )
+
+    lightbox?.let { image ->
+        ImageLightbox(image = image, onDismiss = { lightbox = null })
+    }
 
     if (confirmDelete) {
         ReaderDeleteDialog(
@@ -206,6 +243,46 @@ private fun ReaderScreenContent(
         )
     }
 }
+
+/** Overlay actions, or the caller's own handlers when it supplies them. */
+private fun readerInteractiveActions(
+    actions: ReaderActions,
+    viewModel: ReaderViewModel,
+    onAnchor: (Rect) -> Unit,
+    onImage: (ReaderImageTap) -> Unit
+): ReaderActions = ReaderActions(
+    onTokenTap = actions.onTokenTap ?: { tap ->
+        onAnchor(tap.anchor)
+        viewModel.onTokenTap(tap.tokenIndex)
+    },
+    onTokenLongPress = actions.onTokenLongPress ?: { tap ->
+        onAnchor(tap.anchor)
+        viewModel.onTokenLongPress(tap.tokenIndex)
+    },
+    onLinkTap = actions.onLinkTap,
+    onImageTap = onImage,
+    onPublish = actions.onPublish
+)
+
+private fun readerOverlayUi(
+    overlays: ReaderOverlays,
+    anchor: Rect?,
+    languageTag: String,
+    viewModel: ReaderViewModel,
+    onCopySentence: (String) -> Unit
+): ReaderOverlayUi = ReaderOverlayUi(
+    overlays = overlays,
+    anchor = anchor,
+    languageTag = languageTag,
+    onDismissPopover = viewModel::dismissPopover,
+    onDismissMenu = viewModel::dismissMenu,
+    onSaveWord = viewModel::saveMenuWord,
+    onSavePhrase = viewModel::startPhraseSelection,
+    onCopySentence = onCopySentence,
+    onTranslateSentence = viewModel::openSheetFromMenu,
+    onCancelPhrase = viewModel::cancelPhraseSelection,
+    onDismissSheet = viewModel::dismissSheet
+)
 
 @Composable
 private fun tokenTextEnv(
@@ -273,6 +350,7 @@ private fun ReaderLayout(
     listState: LazyListState,
     onBack: () -> Unit,
     onRetry: () -> Unit,
+    overlay: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
     Box(modifier = modifier.fillMaxSize()) {
@@ -294,6 +372,7 @@ private fun ReaderLayout(
                 )
             }
         }
+        overlay()
         if (chrome.fullscreen) {
             val description = stringResource(R.string.reader_fullscreen_exit)
             IconButton(
@@ -551,6 +630,7 @@ private fun ReaderStatusScreen(
             is ReaderLoad.Loading -> LoadingStatus()
             is ReaderLoad.Offline -> OfflineStatus(onBack = onBack)
             is ReaderLoad.Processing -> ProcessingStatus(load = load, onBack = onBack)
+            is ReaderLoad.Stalled -> StalledStatus(onBack = onBack, onRetry = onRetry)
             is ReaderLoad.Failed -> FailedStatus(load = load, onBack = onBack, onRetry = onRetry)
             is ReaderLoad.Ready -> Unit
         }
@@ -577,7 +657,8 @@ private fun OfflineStatus(onBack: () -> Unit) {
 @Composable
 private fun ProcessingStatus(load: ReaderLoad.Processing, onBack: () -> Unit) {
     val percent = (load.coverage * 100).roundToInt().coerceIn(0, 100)
-    StatusTitle(text = load.stage.ifBlank { stringResource(R.string.reader_processing) })
+    val stage = load.stage.ifBlank { load.status.ifBlank { stringResource(R.string.reader_processing) } }
+    StatusTitle(text = stage)
     Spacer(Modifier.height(12.dp))
     LinearProgressIndicator(
         progress = { load.coverage.toFloat().coerceIn(0f, 1f) },
@@ -594,6 +675,21 @@ private fun ProcessingStatus(load: ReaderLoad.Processing, onBack: () -> Unit) {
     Spacer(Modifier.height(24.dp))
     Button(onClick = onBack) {
         Text(text = stringResource(R.string.reader_back_to_library))
+    }
+}
+
+@Composable
+private fun StalledStatus(onBack: () -> Unit, onRetry: () -> Unit) {
+    StatusTitle(text = stringResource(R.string.reader_stalled_title))
+    StatusBody(text = stringResource(R.string.reader_stalled_body))
+    Spacer(Modifier.height(24.dp))
+    Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+        TextButton(onClick = onBack) {
+            Text(text = stringResource(R.string.reader_back_to_library))
+        }
+        Button(onClick = onRetry) {
+            Text(text = stringResource(R.string.reader_retry))
+        }
     }
 }
 

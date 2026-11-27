@@ -1,0 +1,29 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="reader_popover_translating">Translating...</string>
+    <string name="reader_popover_offline_pending">Will translate when online</string>
+    <string name="reader_popover_glossary">glossary</string>
+    <string name="reader_popover_my_words">my words</string>
+    <string name="reader_phrase_type_idiom">Idiom</string>
+    <string name="reader_phrase_type_phrasal_verb">Phrasal verb</string>
+    <string name="reader_phrase_type_term">Term</string>
+    <plurals name="reader_popover_seen">
+        <item quantity="one">looked up %1$d time before</item>
+        <item quantity="other">looked up %1$d times before</item>
+    </plurals>
+
+    <string name="reader_sentence_menu_label">Word actions</string>
+    <string name="reader_save_word">Save \"%1$s\"</string>
+    <string name="reader_save_phrase">Save phrase...</string>
+    <string name="reader_copy_sentence">Copy sentence</string>
+    <string name="reader_translate_sentence">Translate sentence</string>
+    <string name="reader_sentence_sheet_title">Sentence translation</string>
+
+    <string name="reader_phrase_banner">Tap the end word of the phrase</string>
+
+    <string name="reader_lightbox_label">Image</string>
+    <string name="reader_lightbox_close">Close image</string>
+
+    <string name="reader_stalled_title">Still processing</string>
+    <string name="reader_stalled_body">Translation is taking longer than expected. Check back later.</string>
+</resources>
