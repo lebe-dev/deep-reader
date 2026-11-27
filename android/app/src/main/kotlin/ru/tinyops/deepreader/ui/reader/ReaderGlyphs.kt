@@ -1,0 +1,274 @@
+package ru.tinyops.deepreader.ui.reader
+
+import androidx.compose.foundation.Canvas
+import androidx.compose.material3.LocalContentColor
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
+import androidx.compose.ui.geometry.Offset
+import androidx.compose.ui.geometry.Size
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.StrokeCap
+import androidx.compose.ui.graphics.StrokeJoin
+import androidx.compose.ui.graphics.drawscope.Stroke
+
+// Reader chrome and controls are drawn from primitives, matching the rest of
+// the app, so the reader needs no icon pack.
+
+/** Back navigation arrow. */
+@Composable
+internal fun BackGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.1f
+        val width = size.width
+        val height = size.height
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.2f, height * 0.5f),
+            end = Offset(width * 0.84f, height * 0.5f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.2f, height * 0.5f),
+            end = Offset(width * 0.46f, height * 0.24f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.2f, height * 0.5f),
+            end = Offset(width * 0.46f, height * 0.76f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** Fold chevron of a comment branch; it points right while the branch is folded. */
+@Composable
+internal fun ChevronGlyph(expanded: Boolean, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.11f
+        val width = size.width
+        val height = size.height
+        if (expanded) {
+            drawLine(
+                color = tint,
+                start = Offset(width * 0.28f, height * 0.38f),
+                end = Offset(width * 0.5f, height * 0.62f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = tint,
+                start = Offset(width * 0.5f, height * 0.62f),
+                end = Offset(width * 0.72f, height * 0.38f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        } else {
+            drawLine(
+                color = tint,
+                start = Offset(width * 0.38f, height * 0.28f),
+                end = Offset(width * 0.62f, height * 0.5f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = tint,
+                start = Offset(width * 0.62f, height * 0.5f),
+                end = Offset(width * 0.38f, height * 0.72f),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/** Two offset sheets: the copy control. */
+@Composable
+internal fun CopyGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.09f
+        val width = size.width
+        val height = size.height
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(width * 0.08f, height * 0.04f),
+            size = Size(width * 0.62f, height * 0.62f),
+            cornerRadius = CornerRadius(width * 0.08f),
+            style = Stroke(stroke)
+        )
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(width * 0.3f, height * 0.3f),
+            size = Size(width * 0.62f, height * 0.62f),
+            cornerRadius = CornerRadius(width * 0.08f),
+            style = Stroke(stroke)
+        )
+    }
+}
+
+/** Dismiss: a cross. */
+@Composable
+internal fun CloseGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.11f
+        val width = size.width
+        val height = size.height
+        val inset = 0.26f
+        drawLine(
+            color = tint,
+            start = Offset(width * inset, height * inset),
+            end = Offset(width * (1f - inset), height * (1f - inset)),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * (1f - inset), height * inset),
+            end = Offset(width * inset, height * (1f - inset)),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** Vertical ellipsis: the article options menu. */
+@Composable
+internal fun EllipsisGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val radius = size.minDimension * 0.09f
+        repeat(3) { row ->
+            drawCircle(
+                color = tint,
+                radius = radius,
+                center = Offset(size.width * 0.5f, size.height * (0.25f + row * 0.25f))
+            )
+        }
+    }
+}
+
+/** Fullscreen reading: spread corners mean enter, pinched corners mean exit. */
+@Composable
+internal fun FullscreenGlyph(active: Boolean, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.09f
+        val width = size.width
+        val height = size.height
+        val inset = if (active) 0.28f else 0.14f
+        val arm = 0.22f
+        val corners = listOf(
+            Offset(inset, inset),
+            Offset(1f - inset, inset),
+            Offset(inset, 1f - inset),
+            Offset(1f - inset, 1f - inset)
+        )
+        for (corner in corners) {
+            val from = Offset(width * corner.x, height * corner.y)
+            val dx = if (corner.x < 0.5f) arm else -arm
+            val dy = if (corner.y < 0.5f) arm else -arm
+            drawLine(
+                color = tint,
+                start = from,
+                end = Offset(from.x + width * dx, from.y),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+            drawLine(
+                color = tint,
+                start = from,
+                end = Offset(from.x, from.y + height * dy),
+                strokeWidth = stroke,
+                cap = StrokeCap.Round
+            )
+        }
+    }
+}
+
+/** The public page of a published article. */
+@Composable
+internal fun GlobeGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.09f
+        val radius = size.minDimension * 0.42f
+        val center = Offset(size.width * 0.5f, size.height * 0.5f)
+        drawCircle(tint, radius = radius, center = center, style = Stroke(stroke))
+        drawLine(
+            color = tint,
+            start = Offset(center.x - radius, center.y),
+            end = Offset(center.x + radius, center.y),
+            strokeWidth = stroke
+        )
+        drawOval(
+            color = tint,
+            topLeft = Offset(center.x - radius * 0.45f, center.y - radius),
+            size = Size(radius * 0.9f, radius * 2f),
+            style = Stroke(stroke)
+        )
+    }
+}
+
+/** The source link marker: leaving the article for its original page. */
+@Composable
+internal fun ExternalGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.11f
+        val width = size.width
+        val height = size.height
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.24f, height * 0.76f),
+            end = Offset(width * 0.76f, height * 0.24f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.46f, height * 0.24f),
+            end = Offset(width * 0.76f, height * 0.24f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.76f, height * 0.24f),
+            end = Offset(width * 0.76f, height * 0.54f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** An image that could not be loaded. */
+@Composable
+internal fun ImagePlaceholderGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.05f
+        drawRect(
+            color = tint,
+            topLeft = Offset(size.width * 0.1f, size.height * 0.2f),
+            size = Size(size.width * 0.8f, size.height * 0.6f),
+            style = Stroke(stroke, join = StrokeJoin.Round)
+        )
+        drawCircle(
+            color = tint,
+            radius = size.minDimension * 0.07f,
+            center = Offset(size.width * 0.3f, size.height * 0.36f)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.16f, size.height * 0.74f),
+            end = Offset(size.width * 0.42f, size.height * 0.46f),
+            strokeWidth = stroke
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.42f, size.height * 0.46f),
+            end = Offset(size.width * 0.84f, size.height * 0.74f),
+            strokeWidth = stroke
+        )
+    }
+}
