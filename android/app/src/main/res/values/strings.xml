@@ -74,8 +74,103 @@
     <string name="login_action_passkey">Sign in with a passkey</string>
     <string name="login_action_passkey_waiting">Waiting for your passkey</string>
 
+    <string name="library_title">Library</string>
+    <string name="library_sync_offline">Offline</string>
+    <string name="library_sync_syncing">Syncing</string>
+    <string name="library_sync_synced">Synced</string>
+    <plurals name="library_sync_pending">
+        <item quantity="one">%1$d pending</item>
+        <item quantity="other">%1$d pending</item>
+    </plurals>
+    <string name="library_sync_now">Sync now</string>
+    <string name="library_add_article">Add article</string>
+    <string name="library_add_text">Add text</string>
+    <string name="library_more_add_options">More add options</string>
+    <string name="library_filter_all">All</string>
+    <string name="library_filter_articles">Articles</string>
+    <string name="library_filter_discussions">Discussions</string>
+    <string name="library_filter_group">Filter the library</string>
+    <string name="library_empty_title">Your library is empty</string>
+    <string name="library_empty_body">Add an article URL to get started.</string>
+    <string name="library_empty_filtered">Nothing here yet. Try another filter.</string>
+
+    <string name="article_untitled">Untitled</string>
+    <string name="article_actions">Article actions</string>
+    <string name="article_pin">Pin to top</string>
+    <string name="article_unpin">Unpin</string>
+    <string name="article_unpin_short">Unpin article</string>
+    <string name="article_mark_read">Mark as read</string>
+    <string name="article_mark_unread">Mark as unread</string>
+    <string name="article_reset_progress">Reset reading progress</string>
+    <string name="article_view_summary">Summary</string>
+    <string name="article_delete">Delete</string>
+    <string name="article_retry">Retry</string>
+    <string name="article_open_public_page">Open the public page</string>
+    <string name="article_open_source">Open the source page</string>
+    <string name="article_comment_thread">Comment thread</string>
+    <string name="article_reading_progress">Reading progress</string>
+    <string name="article_status_queued">Queued</string>
+    <string name="article_status_fetching">Fetching</string>
+    <string name="article_status_fetched">Content fetched</string>
+    <string name="article_status_enriching">Processing</string>
+    <string name="article_status_ready">Ready</string>
+    <string name="article_status_fetch_failed">Fetch failed</string>
+    <string name="article_status_process_failed">Process failed</string>
+    <string name="article_status_blocked">Blocked</string>
+    <string name="article_failed_fetch">Could not fetch the original content.</string>
+    <string name="article_failed_blocked">The site returned a bot-verification page instead of the article.</string>
+    <string name="article_failed_process">Could not process the article.</string>
+    <string name="article_summary_title">Summary</string>
+    <string name="article_delete_title">Delete article?</string>
+    <string name="article_delete_body">\"%1$s\" will be removed from your library. This action cannot be undone.</string>
+    <string name="article_delete_confirm">Delete</string>
+    <string name="article_delete_cancel">Cancel</string>
+
+    <string name="raw_response_title">Raw LLM response</string>
+    <string name="raw_response_description">The verbatim model output that could not be processed.</string>
+    <string name="raw_response_loading">Loading</string>
+    <string name="raw_response_empty">No raw response was captured for this failure.</string>
+    <string name="raw_response_offline">You are offline. The raw response is only available online.</string>
+    <string name="raw_response_copy">Copy</string>
+    <string name="raw_response_copied_short">Copied</string>
+    <string name="raw_response_failed">Could not load the raw response.</string>
+    <string name="raw_response_close">Close</string>
+
+    <string name="add_article_title">Add article</string>
+    <string name="add_article_description">Paste a URL to add an article to your library. It is processed in the background.</string>
+    <string name="add_article_url_label">URL</string>
+    <string name="add_article_url_placeholder">https://example.com/article</string>
+    <string name="add_text_title">Add text</string>
+    <string name="add_text_description">Paste the raw text of an article. It is processed in the background without fetching.</string>
+    <string name="add_text_title_label">Title (optional)</string>
+    <string name="add_text_url_label">Original article URL (optional)</string>
+    <string name="add_text_body_label">Text</string>
+    <string name="add_text_body_placeholder">Paste the article text here</string>
+    <string name="add_action">Add</string>
+    <string name="add_cancel">Cancel</string>
+    <string name="add_error_url_required">URL is required.</string>
+    <string name="add_error_url_invalid">Enter a valid URL.</string>
+    <string name="add_error_url_scheme">Only http:// and https:// URLs are allowed.</string>
+    <string name="add_error_text_required">Text is required.</string>
+
+    <string name="coverage_badge_percent">%1$d%%</string>
+    <string name="coverage_badge_label">%1$d%% enriched</string>
+    <string name="coverage_badge_low">Only %1$d%% of the text was enriched. The rest may be untranslated.</string>
+    <string name="coverage_badge_full">Text fully enriched.</string>
+
+    <string name="markdown_budget_dismiss">Dismiss budget warning</string>
+    <string name="markdown_budget_exhausted">markdown.new daily limit reached (%1$d units). New articles use the built-in extractor until the limit resets at UTC midnight.</string>
+    <plurals name="markdown_budget_remaining">
+        <item quantity="one">~%1$d conversion left today via markdown.new (%2$d/%3$d units).</item>
+        <item quantity="other">~%1$d conversions left today via markdown.new (%2$d/%3$d units).</item>
+    </plurals>
+    <string name="markdown_budget_sheet_exhausted">markdown.new daily limit reached (%1$d units). New articles will use the built-in extractor until it resets at UTC midnight.</string>
+    <plurals name="markdown_budget_sheet_remaining">
+        <item quantity="one">~%1$d conversion left today via markdown.new (%2$d/%3$d units).</item>
+        <item quantity="other">~%1$d conversions left today via markdown.new (%2$d/%3$d units).</item>
+    </plurals>
+
     <string name="placeholder_hint">This screen is not implemented yet.</string>
-    <string name="placeholder_open_reader">Open the reader placeholder</string>
     <string name="reader_title">Reader</string>
     <string name="action_back">Back</string>
 </resources>

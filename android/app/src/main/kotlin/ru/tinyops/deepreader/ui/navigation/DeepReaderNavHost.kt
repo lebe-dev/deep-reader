@@ -36,7 +36,7 @@ import ru.tinyops.deepreader.ui.auth.LoginScreen
 import ru.tinyops.deepreader.ui.auth.SetupScreen
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.connect.ConnectScreen
-import ru.tinyops.deepreader.ui.library.LibraryPlaceholder
+import ru.tinyops.deepreader.ui.library.LibraryScreen
 import ru.tinyops.deepreader.ui.reader.ReaderPlaceholder
 import ru.tinyops.deepreader.ui.settings.SettingsPlaceholder
 import ru.tinyops.deepreader.ui.words.WordsPlaceholder
@@ -94,7 +94,7 @@ private fun RootGraph(
                 theme = theme,
                 onThemeSelected = onThemeSelected
             ) { padding ->
-                LibraryPlaceholder(
+                LibraryScreen(
                     onOpenArticle = { articleId -> navController.navigate(ReaderRoute(articleId)) },
                     modifier = Modifier.padding(padding)
                 )
