@@ -28,6 +28,16 @@ frontend/.svelte-kit/
 web/dist/*
 !web/dist/.gitkeep
 
+# Native Android project output and signing material
+android/.gradle/
+android/local.properties
+android/keystore.properties
+android/**/build/
+android/.idea/
+android/captures/
+*.jks
+*.keystore
+
 # Editor / OS
 .DS_Store
 *.swp
