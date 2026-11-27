@@ -4,7 +4,10 @@
 import { browser } from '$app/environment';
 
 export type ReaderFont =
-	'pt-serif' | 'libre-baskerville' | 'merriweather' | 'atkinson-hyperlegible';
+	| 'pt-serif'
+	| 'libre-baskerville'
+	| 'merriweather'
+	| 'atkinson-hyperlegible';
 
 export interface ReaderFontOption {
 	value: ReaderFont;
