@@ -72,6 +72,14 @@ class VocabOverlayTest {
                 )
             )
         assertEquals("phrase:ru:spill the bean", matchPhraseAt(index, phraseTokens(), 1)?.entry?.entryKey)
+        assertEquals(3, index.longestPhrase)
+    }
+
+    @Test
+    fun recordsTheLongestPhraseOnceAtBuildTime() {
+        val index = buildVocabIndex(listOf(phraseEntry()))
+        assertEquals(3, index.longestPhrase)
+        assertEquals(0, emptyVocabIndex().longestPhrase)
     }
 
     @Test

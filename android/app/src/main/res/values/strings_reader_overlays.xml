@@ -18,11 +18,17 @@
     <string name="reader_copy_sentence">Copy sentence</string>
     <string name="reader_translate_sentence">Translate sentence</string>
     <string name="reader_sentence_sheet_title">Sentence translation</string>
+    <string name="reader_popover_label">Translation</string>
+    <string name="reader_next_marked_word">Translate next marked word</string>
+    <string name="reader_previous_marked_word">Translate previous marked word</string>
 
     <string name="reader_phrase_banner">Tap the end word of the phrase</string>
 
     <string name="reader_lightbox_label">Image</string>
     <string name="reader_lightbox_close">Close image</string>
+    <string name="reader_zoom_in">Zoom in</string>
+    <string name="reader_zoom_out">Zoom out</string>
+    <string name="reader_zoom_reset">Reset zoom</string>
 
     <string name="reader_stalled_title">Still processing</string>
     <string name="reader_stalled_body">Translation is taking longer than expected. Check back later.</string>

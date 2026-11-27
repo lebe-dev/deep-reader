@@ -10,6 +10,7 @@ import androidx.compose.foundation.text.InlineTextContent
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberUpdatedState
@@ -31,7 +32,9 @@ import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.layout.positionInRoot
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.Placeholder
 import androidx.compose.ui.text.PlaceholderVerticalAlign
@@ -66,20 +69,44 @@ fun TokenText(
 ) {
     val styles = env.options.styles
     val text = remember(model, highlight, styles) { withHighlight(model, highlight, styles.highlight) }
-    val inlineContent = copyInlineContent(model, env.options.copiedUrl, env.actions.onCopyLink)
+    val copyLinkState = rememberUpdatedState(env.actions.onCopyLink)
+    val inlineContent = copyInlineContent(model, env.options.copiedUrl) { url ->
+        copyLinkState.value?.invoke(url)
+    }
     val resolvedColor = if (color == Color.Unspecified) MaterialTheme.colorScheme.onBackground else color
     val haptics = LocalHapticFeedback.current
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var origin by remember { mutableStateOf(Offset.Zero) }
+    var markedCursor by remember(model) { mutableIntStateOf(-1) }
+    val nextMarkedLabel = stringResource(R.string.reader_next_marked_word)
+    val previousMarkedLabel = stringResource(R.string.reader_previous_marked_word)
     // Taps must not lose a gesture when a callback identity changes, so the
     // detector stays installed for a model and reads the latest state instead.
     val options by rememberUpdatedState(env.options)
     val actions by rememberUpdatedState(env.actions)
 
+    fun stepMarkedWord(direction: Int): Boolean {
+        val marked = model.annotatedTokens
+        if (marked.isEmpty()) return false
+        markedCursor = (markedCursor + direction).mod(marked.size)
+        val tap = tokenTap(model, layout, origin, marked[markedCursor]) ?: return false
+        val onTap = actions.onTokenTap ?: return false
+        onTap(tap)
+        return true
+    }
+
     BasicText(
         text = text,
         modifier = modifier
             .onGloballyPositioned { origin = it.positionInRoot() }
+            .semantics {
+                if (model.annotatedTokens.isNotEmpty() && env.actions.onTokenTap != null) {
+                    customActions = listOf(
+                        CustomAccessibilityAction(nextMarkedLabel) { stepMarkedWord(1) },
+                        CustomAccessibilityAction(previousMarkedLabel) { stepMarkedWord(-1) }
+                    )
+                }
+            }
             .drawBehind {
                 if (!options.showMarks) return@drawBehind
                 val result = layout ?: return@drawBehind
@@ -100,6 +127,21 @@ fun TokenText(
     )
 }
 
+/** The tap payload of one token, or null when the layout does not cover it. */
+private fun tokenTap(model: TokenTextModel, layout: TextLayoutResult?, origin: Offset, tokenIndex: Int): TokenTap? {
+    val anchor = tokenTapRect(model, layout, origin, tokenIndex) ?: return null
+    return TokenTap(tokenIndex, anchor)
+}
+
+/** The root rectangle of one token, or null when the layout does not cover it. */
+private fun tokenTapRect(model: TokenTextModel, layout: TextLayoutResult?, origin: Offset, tokenIndex: Int): Rect? {
+    val result = layout ?: return null
+    val token = model.tokens.firstOrNull { it.tokenIndex == tokenIndex } ?: return null
+    if (token.start >= result.layoutInput.text.length) return null
+    val box = result.getBoundingBox(token.start)
+    return Rect(origin + box.topLeft, box.size)
+}
+
 /** Maps taps and long-presses to links and words, then reports them with their screen anchor. */
 private suspend fun PointerInputScope.detectTokenGestures(
     model: TokenTextModel,
@@ -108,13 +150,7 @@ private suspend fun PointerInputScope.detectTokenGestures(
     actions: () -> TokenTextActions,
     haptics: HapticFeedback
 ) {
-    fun anchorFor(tokenIndex: Int): Rect? {
-        val result = layout() ?: return null
-        val token = model.tokens.firstOrNull { it.tokenIndex == tokenIndex } ?: return null
-        if (token.start >= result.layoutInput.text.length) return null
-        val box = result.getBoundingBox(token.start)
-        return Rect(origin() + box.topLeft, box.size)
-    }
+    fun anchorFor(tokenIndex: Int): Rect? = tokenTapRect(model, layout(), origin(), tokenIndex)
 
     fun targetAt(position: Offset): ReaderTapTarget? {
         val result = layout() ?: return null
@@ -152,8 +188,8 @@ private fun copyInlineContent(
 ): Map<String, InlineTextContent> {
     if (model.links.none { it.hasCopy }) return emptyMap()
     val placeholder = Placeholder(
-        width = 18.sp,
-        height = 18.sp,
+        width = 24.sp,
+        height = 24.sp,
         placeholderVerticalAlign = PlaceholderVerticalAlign.Center
     )
     return model.links.mapIndexedNotNull { index, link ->
@@ -174,7 +210,7 @@ private fun CopyLinkControl(copied: Boolean, onClick: () -> Unit) {
     val description = stringResource(R.string.reader_copy_link)
     Box(
         modifier = Modifier
-            .size(16.dp)
+            .size(24.dp)
             .clip(RoundedCornerShape(4.dp))
             .clickable(onClick = onClick)
             .semantics { contentDescription = description },

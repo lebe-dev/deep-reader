@@ -54,7 +54,9 @@ data class TokenTextModel(
     val text: AnnotatedString,
     val tokens: List<TokenRange>,
     val links: List<LinkRange>,
-    val underlines: List<UnderlineSpan>
+    val underlines: List<UnderlineSpan>,
+    /** Tokens TalkBack can step to: difficult words, phrase starts, and saved words. */
+    val annotatedTokens: List<Int> = emptyList()
 )
 
 /** A token the user activated, with its rectangle in root coordinates. */
@@ -136,8 +138,24 @@ fun buildTokenText(
         text = builder.toAnnotatedString(),
         tokens = tokens,
         links = links,
-        underlines = buildUnderlines(tokens, marks)
+        underlines = buildUnderlines(tokens, marks),
+        annotatedTokens = annotatedTokens(tokens, marks)
     )
+}
+
+/**
+ * The tokens a screen reader steps to inside one block.
+ *
+ * A phrase contributes only its first token, so one translation costs one
+ * stop instead of one per word. A difficult word keeps its own stop even when
+ * it sits inside a phrase.
+ */
+internal fun annotatedTokens(tokens: List<TokenRange>, marks: ReaderMarks): List<Int> = tokens.mapNotNull { token ->
+    val phrase = marks.phraseOf[token.tokenIndex]
+    val marked = phrase?.first == token.tokenIndex ||
+        token.tokenIndex in marks.difficult ||
+        (phrase == null && token.tokenIndex in marks.vocab)
+    if (marked) token.tokenIndex else null
 }
 
 /** Builds the text models of every interactive run the list renders, keyed by run. */

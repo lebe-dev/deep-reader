@@ -72,6 +72,7 @@ import ru.tinyops.deepreader.core.reader.isHttpUrl
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
+import ru.tinyops.deepreader.ui.theme.motionPolicy
 
 /**
  * The reading screen: a virtualized column of blocks over the cached article,
@@ -166,8 +167,9 @@ private fun ReaderScreenContent(
     val bodyStyle = remember(state.appearance) { state.appearance.bodyStyle() }
     val env = tokenTextEnv(state, palette, interactiveActions, copiedUrl, onCopyLink)
     val scrollToTop: () -> Unit = {
+        val smooth = motionPolicy(reducedMotion).smoothScroll
         scope.launch {
-            if (reducedMotion) listState.scrollToItem(0) else listState.animateScrollToItem(0)
+            if (smooth) listState.animateScrollToItem(0) else listState.scrollToItem(0)
         }
     }
     val chrome = ReaderChromeUi(
@@ -570,7 +572,7 @@ private fun ReaderBody(
             modifier = Modifier.fillMaxSize().navigationBarsPadding(),
             contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 32.dp)
         ) {
-            items(items = state.items, key = { it.key }) { item ->
+            items(items = state.items, key = { it.key }, contentType = { it.contentType }) { item ->
                 ReaderListItemContent(item = item, state = state, ui = ui)
             }
         }

@@ -26,7 +26,10 @@ import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.customActions
+import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
@@ -48,9 +51,16 @@ internal fun ImageLightbox(image: ReaderImageTap?, onDismiss: () -> Unit) {
             modifier = Modifier
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f))
+                .semantics { paneTitle = label }
                 .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) }
         ) {
-            ZoomableImage(url = image.url, description = label)
+            ZoomableImage(
+                url = image.url,
+                description = label,
+                zoomInLabel = stringResource(R.string.reader_zoom_in),
+                zoomOutLabel = stringResource(R.string.reader_zoom_out),
+                resetLabel = stringResource(R.string.reader_zoom_reset)
+            )
             CloseControl(onDismiss = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding())
             if (image.alt.isNotBlank()) {
                 Text(
@@ -67,9 +77,19 @@ internal fun ImageLightbox(image: ReaderImageTap?, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun ZoomableImage(url: String, description: String) {
+private fun ZoomableImage(
+    url: String,
+    description: String,
+    zoomInLabel: String,
+    zoomOutLabel: String,
+    resetLabel: String
+) {
     var scale by remember { mutableFloatStateOf(1f) }
     var offset by remember { mutableStateOf(Offset.Zero) }
+    fun applyScale(target: Float) {
+        scale = target.coerceIn(MIN_SCALE, MAX_SCALE)
+        if (abs(scale - MIN_SCALE) < SCALE_EPSILON) offset = Offset.Zero
+    }
     AsyncImage(
         model = url,
         contentDescription = description,
@@ -82,6 +102,22 @@ private fun ZoomableImage(url: String, description: String) {
                 translationX = offset.x,
                 translationY = offset.y
             )
+            .semantics {
+                customActions = listOf(
+                    CustomAccessibilityAction(zoomInLabel) {
+                        applyScale(scale * ZOOM_STEP)
+                        true
+                    },
+                    CustomAccessibilityAction(zoomOutLabel) {
+                        applyScale(scale / ZOOM_STEP)
+                        true
+                    },
+                    CustomAccessibilityAction(resetLabel) {
+                        applyScale(MIN_SCALE)
+                        true
+                    }
+                )
+            }
             .pointerInput(Unit) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     scale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
@@ -117,4 +153,5 @@ private fun CloseControl(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
 private const val MIN_SCALE = 1f
 private const val MAX_SCALE = 6f
 private const val DOUBLE_TAP_SCALE = 2.5f
+private const val ZOOM_STEP = 1.5f
 private const val SCALE_EPSILON = 0.01f

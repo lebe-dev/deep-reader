@@ -99,11 +99,11 @@ internal object DeepReaderPalette {
     const val SEPIA_TERTIARY_FIXED_DIM: Long = 0xFFD3BE9F
     const val SEPIA_ON_TERTIARY_FIXED: Long = 0xFF422A19
     const val SEPIA_ON_TERTIARY_FIXED_VARIANT: Long = 0xFF5F432C
-    const val SEPIA_ERROR: Long = 0xFFCC2826
+    const val SEPIA_ERROR: Long = 0xFFC92422
     const val SEPIA_ON_ERROR: Long = 0xFFFFFFFF
     const val SEPIA_ERROR_CONTAINER: Long = 0xFFFFDAD6
     const val SEPIA_ON_ERROR_CONTAINER: Long = 0xFF410002
-    const val SEPIA_OUTLINE: Long = 0xFF928473
+    const val SEPIA_OUTLINE: Long = 0xFF8F8170
     const val SEPIA_OUTLINE_VARIANT: Long = 0xFFCFC2AE
     const val SEPIA_INVERSE_SURFACE: Long = 0xFF433528
     const val SEPIA_INVERSE_ON_SURFACE: Long = 0xFFF5EFE2
@@ -171,7 +171,7 @@ internal object DeepReaderPalette {
     const val SEPIA_UNDERLINE_DIFFICULT: Long = 0xFFBCB2A3
     const val SEPIA_UNDERLINE_PHRASE: Long = 0xFFC5BBAC
     const val SEPIA_UNDERLINE_VOCAB: Long = 0xFFCDC4B5
-    const val SEPIA_TOKEN_ACTIVE_BG: Long = 0xFFCCD5D0
+    const val SEPIA_TOKEN_ACTIVE_BG: Long = 0xFFDCE3DE
 
     const val DARK_UNDERLINE_DIFFICULT: Long = 0xFF585858
     const val DARK_UNDERLINE_PHRASE: Long = 0xFF4C4C4C

@@ -45,12 +45,10 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
-import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
 import kotlin.math.roundToInt
@@ -113,7 +111,7 @@ private fun ArticleByline(header: ReaderHeader, muted: Color, onOpenUrl: ((Strin
             val publicPage = stringResource(R.string.reader_public_page)
             IconButton(
                 onClick = { onOpenUrl(header.publicUrl) },
-                modifier = Modifier.size(28.dp).semantics { contentDescription = publicPage }
+                modifier = Modifier.semantics { contentDescription = publicPage }
             ) {
                 GlobeGlyph(modifier = Modifier.size(14.dp), tint = muted)
             }
@@ -181,7 +179,7 @@ internal fun LegendHintBlock(onDismiss: () -> Unit) {
         }
         IconButton(
             onClick = onDismiss,
-            modifier = Modifier.size(28.dp).semantics { contentDescription = dismissDescription }
+            modifier = Modifier.semantics { contentDescription = dismissDescription }
         ) {
             CloseGlyph(modifier = Modifier.size(12.dp), tint = muted)
         }
@@ -481,7 +479,7 @@ internal fun CommentHeaderBlock(
                     )
                     IconButton(
                         onClick = { onToggleCollapse?.invoke(item.foldKey) },
-                        modifier = Modifier.size(28.dp).semantics { contentDescription = description }
+                        modifier = Modifier.semantics { contentDescription = description }
                     ) {
                         ChevronGlyph(
                             expanded = expanded,
@@ -537,7 +535,7 @@ private fun CopyCommentButton(text: String) {
             clipboard.setText(AnnotatedString(text))
             copied = true
         },
-        modifier = Modifier.size(28.dp).semantics { contentDescription = description }
+        modifier = Modifier.semantics { contentDescription = description }
     ) {
         if (copied) {
             CheckGlyph(modifier = Modifier.size(14.dp), tint = MaterialTheme.colorScheme.primary)
@@ -561,7 +559,7 @@ internal fun GlossaryHeaderBlock() {
 /** One glossary term and its definition, spoken in the target language. */
 @Composable
 internal fun GlossaryRowBlock(item: GlossaryRowItem, languageTag: String) {
-    val definition = remember(item.definition, languageTag) { localize(item.definition, languageTag) }
+    val definition = remember(item.definition, languageTag) { localizedText(item.definition, languageTag) }
     Column(modifier = Modifier.fillMaxWidth().padding(bottom = 12.dp)) {
         Text(text = item.term, style = MaterialTheme.typography.bodyLarge, fontWeight = FontWeight.SemiBold)
         Text(
@@ -619,18 +617,6 @@ private fun quoteColor(quote: QuoteMeta): Color = if (quote.style == QuoteStyle.
 
 private fun quoteStyle(quote: QuoteMeta, bodyStyle: TextStyle): TextStyle =
     if (quote.style == QuoteStyle.QUOTATION) bodyStyle.copy(fontStyle = FontStyle.Italic) else bodyStyle
-
-/** Attaches the target language to a translated run so a screen reader uses the right voice. */
-private fun localize(text: String, languageTag: String): AnnotatedString {
-    if (languageTag.isBlank()) return AnnotatedString(text)
-    return AnnotatedString.Builder(text).apply {
-        addStyle(
-            SpanStyle(localeList = LocaleList(languageTag)),
-            0,
-            text.length
-        )
-    }.toAnnotatedString()
-}
 
 private const val COPY_FEEDBACK_MS = 1500L
 private val RailIndent = 12.dp

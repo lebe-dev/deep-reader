@@ -46,6 +46,7 @@ import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.ui.components.CoverageBadge
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
+import ru.tinyops.deepreader.ui.theme.motionPolicy
 
 /**
  * One library entry.
@@ -162,9 +163,7 @@ private fun ArticleHeader(
             val actionsDescription = stringResource(R.string.article_actions)
             IconButton(
                 onClick = { menuOpen = true },
-                modifier = Modifier
-                    .size(40.dp)
-                    .semantics { contentDescription = actionsDescription }
+                modifier = Modifier.semantics { contentDescription = actionsDescription }
             ) {
                 MoreVerticalGlyph(modifier = Modifier.size(20.dp), color = colors.onSurfaceVariant)
             }
@@ -191,9 +190,7 @@ private fun ArticleHeader(
             val unpinDescription = stringResource(R.string.article_unpin_short)
             IconButton(
                 onClick = { actions.onTogglePin(article.id, false) },
-                modifier = Modifier
-                    .size(40.dp)
-                    .semantics { contentDescription = unpinDescription }
+                modifier = Modifier.semantics { contentDescription = unpinDescription }
             ) {
                 PinGlyph(modifier = Modifier.size(16.dp), color = colors.primary, filled = true)
             }
@@ -219,9 +216,7 @@ private fun ArticleMetaRow(article: ArticleMeta, isEnriched: Boolean) {
             val publicPageDescription = stringResource(R.string.article_open_public_page)
             IconButton(
                 onClick = { context.openUri(article.publicUrl) },
-                modifier = Modifier
-                    .size(28.dp)
-                    .semantics { contentDescription = publicPageDescription }
+                modifier = Modifier.semantics { contentDescription = publicPageDescription }
             ) {
                 GlobeGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
             }
@@ -277,7 +272,7 @@ private fun ArticleDialogs(
 private fun Modifier.processingBorder(shape: RoundedCornerShape): Modifier {
     val colors = LocalDeepReaderColors.current
     val gradient = listOf(colors.processingShimmerStart, colors.processingShimmerEnd)
-    if (LocalReducedMotion.current) {
+    if (!motionPolicy(LocalReducedMotion.current).shimmer) {
         return border(2.dp, Brush.linearGradient(gradient), shape)
     }
     val transition = rememberInfiniteTransition(label = "processing")

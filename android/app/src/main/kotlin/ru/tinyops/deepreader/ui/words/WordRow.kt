@@ -1,7 +1,11 @@
 package ru.tinyops.deepreader.ui.words
 
 import androidx.compose.animation.AnimatedVisibility
+import androidx.compose.animation.EnterTransition
+import androidx.compose.animation.ExitTransition
 import androidx.compose.animation.core.animateFloatAsState
+import androidx.compose.animation.core.snap
+import androidx.compose.animation.core.spring
 import androidx.compose.animation.expandVertically
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
@@ -46,6 +50,9 @@ import ru.tinyops.deepreader.core.model.LookupKind
 import ru.tinyops.deepreader.core.model.PhraseType
 import ru.tinyops.deepreader.core.model.VocabEntry
 import ru.tinyops.deepreader.core.vocab.pendingTranslationShortLabel
+import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
+import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
+import ru.tinyops.deepreader.ui.theme.motionPolicy
 
 /**
  * One saved word or phrase.
@@ -70,6 +77,7 @@ fun WordRow(
     val stateLabel = stringResource(
         if (row.expanded) R.string.words_state_expanded else R.string.words_state_collapsed
     )
+    val policy = motionPolicy(LocalReducedMotion.current)
     Column(modifier = modifier.fillMaxWidth()) {
         Row(
             modifier = Modifier
@@ -82,6 +90,7 @@ fun WordRow(
         ) {
             val rotation by animateFloatAsState(
                 targetValue = if (row.expanded) 0f else -90f,
+                animationSpec = if (policy.expandAnimations) spring() else snap(),
                 label = "wordRowChevron"
             )
             ChevronGlyph(Modifier.size(16.dp).rotate(rotation))
@@ -98,8 +107,8 @@ fun WordRow(
         }
         AnimatedVisibility(
             visible = row.expanded,
-            enter = expandVertically() + fadeIn(),
-            exit = shrinkVertically() + fadeOut()
+            enter = if (policy.expandAnimations) expandVertically() + fadeIn() else EnterTransition.None,
+            exit = if (policy.expandAnimations) shrinkVertically() + fadeOut() else ExitTransition.None
         ) {
             WordRowDetails(
                 row = row,
@@ -173,7 +182,7 @@ private fun WordRowSummary(
         Text(
             text = stringResource(R.string.words_count_value, count),
             style = MaterialTheme.typography.labelMedium,
-            color = if (pending) muted.copy(alpha = 0.6f) else muted,
+            color = muted,
             modifier = Modifier.clearAndSetSemantics { contentDescription = countDescription }
         )
     }
@@ -267,7 +276,7 @@ private fun SourceLine(row: WordRowUi, onOpenArticle: (String) -> Unit) {
             Text(
                 text = stringResource(R.string.words_open_article),
                 style = MaterialTheme.typography.labelLarge,
-                color = MaterialTheme.colorScheme.primary,
+                color = LocalDeepReaderColors.current.readerAccent,
                 modifier = Modifier
                     .minimumInteractiveComponentSize()
                     .clickable(onClickLabel = openLabel) {
