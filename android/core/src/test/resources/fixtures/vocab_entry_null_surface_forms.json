@@ -1,0 +1,15 @@
+{
+  "entry_key": "word:ru:brown",
+  "kind": "word",
+  "lemma": "brown",
+  "target_lang": "ru",
+  "surface_forms": null,
+  "count": 2,
+  "first_seen": "2026-07-30T10:00:00.123456789Z",
+  "last_seen": "2026-07-31T10:00:00Z",
+  "latest_translation": "brown",
+  "latest_context": "The quick brown fox.",
+  "latest_article_id": "a1",
+  "latest_article_title": "An Article",
+  "updated_at": "2026-07-31T10:00:00Z"
+}

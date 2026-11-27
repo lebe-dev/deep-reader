@@ -1,0 +1,16 @@
+{
+  "id": "a2",
+  "status": "enriching",
+  "title": "Still Processing",
+  "author": "",
+  "lang": "en",
+  "original_text": "Long text here.",
+  "tokens": [
+    { "index": 0, "text": "Long", "start": 0, "end": 4 },
+    { "index": 1, "text": "text", "start": 5, "end": 9 },
+    { "index": 2, "text": "here", "start": 10, "end": 14 }
+  ],
+  "enrichment_version": 2,
+  "enrichment_coverage": 0.42,
+  "progress_stage": "Translating (3/5)"
+}
