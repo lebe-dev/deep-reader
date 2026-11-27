@@ -1,0 +1,73 @@
+package ru.tinyops.deepreader.data.prefs
+
+import androidx.datastore.core.DataStore
+import androidx.datastore.core.DataStoreFactory
+import androidx.datastore.core.handlers.ReplaceFileCorruptionHandler
+import java.io.File
+import javax.inject.Inject
+import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.map
+
+/**
+ * Hardware-backed storage for the session credentials.
+ *
+ * The file stays outside the Room cache, so clearing the article cache never
+ * signs the user out.
+ */
+@Singleton
+class EncryptedAuthStore @Inject constructor(private val dataStore: DataStore<AuthState>) {
+    val state: Flow<AuthState> = dataStore.data
+
+    val serverUrl: Flow<String?> = state.map { it.serverUrl }
+
+    val authToken: Flow<String?> = state.map { it.authToken }
+
+    val username: Flow<String?> = state.map { it.username }
+
+    val passkeyEnabled: Flow<Boolean> = state.map { it.passkeyEnabled }
+
+    val isAuthenticated: Flow<Boolean> = state.map { it.isAuthenticated }
+
+    /** Reads the stored state once, for callers that cannot collect a flow. */
+    suspend fun snapshot(): AuthState = dataStore.data.first()
+
+    suspend fun setServerUrl(url: String) {
+        dataStore.updateData { it.copy(serverUrl = url) }
+    }
+
+    /** Stores a successful login or setup session. */
+    suspend fun setSession(authToken: String, username: String) {
+        dataStore.updateData { it.copy(authToken = authToken, username = username) }
+    }
+
+    suspend fun setPasskeyEnabled(enabled: Boolean) {
+        dataStore.updateData { it.copy(passkeyEnabled = enabled) }
+    }
+
+    /** Sign out: drops the session and keeps the server URL and account name. */
+    suspend fun clearSession() {
+        dataStore.updateData { it.copy(authToken = null, username = null) }
+    }
+
+    /** Server switch: drops the session, the server URL, and the account name. */
+    suspend fun clearAll() {
+        dataStore.updateData { AuthState() }
+    }
+}
+
+/** Creates the encrypted credential store at [file]. */
+fun createEncryptedAuthDataStore(
+    file: File,
+    cipher: AuthCipher,
+    scope: CoroutineScope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+): DataStore<AuthState> = DataStoreFactory.create(
+    serializer = EncryptedAuthSerializer(cipher),
+    corruptionHandler = ReplaceFileCorruptionHandler { AuthState() },
+    scope = scope,
+    produceFile = { file }
+)
