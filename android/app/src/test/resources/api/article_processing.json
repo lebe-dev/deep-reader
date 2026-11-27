@@ -1,0 +1,12 @@
+{
+  "id": "a2",
+  "status": "enriching",
+  "title": "Still Processing",
+  "author": "",
+  "lang": "en",
+  "original_text": "Long text here.",
+  "tokens": null,
+  "enrichment_version": 2,
+  "enrichment_coverage": 0.42,
+  "progress_stage": "Translating (3/5)"
+}

@@ -1,0 +1,35 @@
+{
+  "id": "a1",
+  "status": "enriched",
+  "title": "An Article",
+  "author": "Jane Doe",
+  "lang": "en",
+  "original_text": "The quick brown fox.",
+  "tokens": [
+    { "index": 0, "text": "The", "start": 0, "end": 3 },
+    { "index": 1, "text": "quick", "start": 4, "end": 9, "lemma": "quick" },
+    { "index": 2, "text": "Brown", "start": 10, "end": 15 },
+    { "index": 3, "text": "fox", "start": 16, "end": 19, "lemma": "  " }
+  ],
+  "content_format": "markdown",
+  "source_type": "comments",
+  "summary": "A short abstract.",
+  "enrichment": {
+    "difficult_words": [
+      {
+        "token_index": 2,
+        "lemma": "brown",
+        "translation": "brown",
+        "cefr_level": "B1",
+        "source": "glossary"
+      }
+    ],
+    "phrases": null,
+    "sentences": null,
+    "glossary": null
+  },
+  "enrichment_version": 3,
+  "enrichment_coverage": 0.75,
+  "llm_model": "gpt-4o-mini",
+  "progress_stage": ""
+}
