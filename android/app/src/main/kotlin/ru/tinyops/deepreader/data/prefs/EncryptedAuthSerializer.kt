@@ -1,0 +1,61 @@
+package ru.tinyops.deepreader.data.prefs
+
+import androidx.datastore.core.CorruptionException
+import androidx.datastore.core.Serializer
+import java.io.InputStream
+import java.io.OutputStream
+import java.security.GeneralSecurityException
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.SerializationException
+import ru.tinyops.deepreader.core.serialization.DeepReaderJson
+
+/**
+ * Credentials held in the encrypted DataStore.
+ *
+ * [serverUrl] and [username] survive a sign out so the login form can prefill
+ * them; only a server switch clears everything.
+ */
+@Serializable
+data class AuthState(
+    val serverUrl: String? = null,
+    val authToken: String? = null,
+    val username: String? = null,
+    val passkeyEnabled: Boolean = false
+) {
+    val isAuthenticated: Boolean get() = !authToken.isNullOrBlank()
+}
+
+/**
+ * Serializes [AuthState] as an AES-GCM ciphertext.
+ *
+ * Any failure to decrypt or decode is reported as [CorruptionException] so
+ * DataStore's corruption handler can reset the file instead of failing every
+ * read for the lifetime of the install.
+ */
+class EncryptedAuthSerializer(private val cipher: AuthCipher) : Serializer<AuthState> {
+    override val defaultValue: AuthState = AuthState()
+
+    override suspend fun readFrom(input: InputStream): AuthState {
+        val ciphertext = input.readBytes()
+        if (ciphertext.isEmpty()) {
+            throw CorruptionException("Stored credentials are empty")
+        }
+        val plaintext = try {
+            cipher.decrypt(ciphertext)
+        } catch (error: GeneralSecurityException) {
+            throw CorruptionException("Stored credentials cannot be decrypted", error)
+        } catch (error: IllegalArgumentException) {
+            throw CorruptionException("Stored credentials cannot be decrypted", error)
+        }
+        return try {
+            DeepReaderJson.decodeFromString<AuthState>(plaintext.decodeToString())
+        } catch (error: SerializationException) {
+            throw CorruptionException("Stored credentials cannot be decoded", error)
+        }
+    }
+
+    override suspend fun writeTo(t: AuthState, output: OutputStream) {
+        val plaintext = DeepReaderJson.encodeToString(t).encodeToByteArray()
+        output.write(cipher.encrypt(plaintext))
+    }
+}
