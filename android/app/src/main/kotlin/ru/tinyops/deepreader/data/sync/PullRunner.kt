@@ -1,0 +1,134 @@
+package ru.tinyops.deepreader.data.sync
+
+import androidx.room.withTransaction
+import kotlinx.coroutines.CancellationException
+import ru.tinyops.deepreader.core.model.ConfigResponse
+import ru.tinyops.deepreader.core.model.VocabEntry
+import ru.tinyops.deepreader.core.serialization.TimestampUtils
+import ru.tinyops.deepreader.data.api.ApiError
+import ru.tinyops.deepreader.data.api.ArticleFetchResult
+import ru.tinyops.deepreader.data.api.ConfigResult
+import ru.tinyops.deepreader.data.api.DeepReaderApi
+import ru.tinyops.deepreader.data.api.fetchArticle
+import ru.tinyops.deepreader.data.api.fetchConfig
+import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.OutboxKind
+import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.db.toEntity
+import ru.tinyops.deepreader.data.nowIsoTimestamp
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+
+/**
+ * Applies the server snapshot to the local cache.
+ *
+ * Absence of an article means deletion only on a full sync, where the response
+ * is the complete library. A delta response carries only changed records, so
+ * absence there means unchanged.
+ */
+internal class PullRunner(
+    private val api: DeepReaderApi,
+    private val database: DeepReaderDatabase,
+    private val authStore: EncryptedAuthStore,
+    errorReporter: SyncErrorReporter
+) {
+    private val telemetry = SyncTelemetry(errorReporter)
+
+    suspend fun pull(): SyncResult {
+        val cursor = database.syncStateDao().get()?.cursor
+        val isFullSync = cursor.isNullOrBlank()
+        val result = try {
+            api.fetchConfig(cursor)
+        } catch (error: ApiError) {
+            return onPullFailure(error)
+        }
+        val config = when (result) {
+            is ConfigResult.Unauthenticated -> {
+                authStore.clearSession()
+                return SyncResult.UNAUTHORIZED
+            }
+            is ConfigResult.Authenticated -> result.config
+        }
+        database.withTransaction { applySnapshot(config, isFullSync) }
+        prefetchPayloads()
+        return SyncResult.SYNCED
+    }
+
+    private suspend fun onPullFailure(error: ApiError): SyncResult {
+        if (error is ApiError.UnauthorizedError) authStore.clearSession()
+        if (error is ApiError.ServerError || error is ApiError.ClientError) {
+            telemetry.reportPull(error)
+        }
+        return error.toSyncResult()
+    }
+
+    private suspend fun applySnapshot(config: ConfigResponse, isFullSync: Boolean) {
+        val pendingDeleteIds = pendingDeleteIds()
+        val errorById = database.articleMetaDao().getAll().associate { it.id to it.error }
+        database.articleMetaDao().upsertAll(
+            config.articles
+                .filterNot { it.id in pendingDeleteIds }
+                .map { it.toEntity(error = errorById[it.id].orEmpty()) }
+        )
+        if (isFullSync) {
+            database.localStoreDao().deleteMissingArticles(config.articles.map { it.id } + pendingDeleteIds)
+        }
+        config.progress.forEach { database.progressDao().upsertIfNewer(it.toEntity()) }
+        config.collapsed.forEach { database.threadCollapseDao().upsertIfNewer(it.toEntity()) }
+        applyVocab(config.vocab)
+        saveSyncState(config)
+    }
+
+    /** Queued deletions are never re-inserted by a pull that raced them. */
+    private suspend fun pendingDeleteIds(): Set<String> =
+        database.outboxDao().getByKind(OutboxKind.DELETE_ARTICLE).mapNotNull { entry ->
+            runCatching { entry.decodePayload<OutboxPayload.DeleteArticle>().id }.getOrNull()
+        }.toSet()
+
+    private suspend fun applyVocab(entries: List<VocabEntry>) {
+        // Vocabulary removals travel as explicit tombstones, never as absence.
+        val alive = entries.filter { it.deletedAt == null }
+        val tombstoned = entries.filter { it.deletedAt != null }
+        if (alive.isNotEmpty()) database.vocabDao().upsertAll(alive.map { it.toEntity() })
+        if (tombstoned.isNotEmpty()) database.vocabDao().deleteByKeys(tombstoned.map { it.entryKey })
+    }
+
+    private suspend fun saveSyncState(config: ConfigResponse) {
+        database.syncStateDao().upsert(
+            SyncStateEntity(
+                cursor = TimestampUtils.resolveSyncCursor(config.cursor, config.serverTime),
+                settings = config.settings,
+                markdownBudget = config.markdownBudget,
+                serverInfo = config.serverInfo,
+                sentryConfig = config.sentry,
+                lastSyncedAt = nowIsoTimestamp()
+            )
+        )
+    }
+
+    /**
+     * Caches full bodies for enriched articles whose cached payload is absent
+     * or stale. Runs outside the transaction so it holds no write lock during
+     * network I/O, and stops at the first offline failure.
+     */
+    private suspend fun prefetchPayloads() {
+        val staleIds = database.articlePayloadDao().stalePayloadIds()
+        if (staleIds.isEmpty()) return
+        val enrichedAt = database.articleMetaDao().getAll().associate { it.id to it.enrichedAt }
+        for (id in staleIds) {
+            val version = enrichedAt[id].orEmpty()
+            val fetched = runCatching { api.fetchArticle(id, version = version.ifBlank { null }) }
+            val failure = fetched.exceptionOrNull()
+            if (failure is CancellationException) throw failure
+            if (failure is ApiError.OfflineError) return
+            if (failure != null) {
+                telemetry.reportPayloadPrefetch(id, failure)
+                continue
+            }
+            val result = fetched.getOrNull()
+            if (result is ArticleFetchResult.Ready) {
+                database.articlePayloadDao().upsert(result.payload.toEntity(syncedUpdatedAt = version))
+            }
+        }
+    }
+}
