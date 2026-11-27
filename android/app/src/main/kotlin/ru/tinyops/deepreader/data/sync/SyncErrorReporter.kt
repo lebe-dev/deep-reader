@@ -13,7 +13,7 @@ interface SyncErrorReporter {
     fun capture(area: String, error: Throwable, attributes: Map<String, Any> = emptyMap())
 }
 
-/** Default binding: failures only reach the sync log. */
+/** Reporter that drops sync failures into the sync log only. */
 @Singleton
 class NoOpSyncErrorReporter @Inject constructor() : SyncErrorReporter {
     override fun capture(area: String, error: Throwable, attributes: Map<String, Any>) = Unit
