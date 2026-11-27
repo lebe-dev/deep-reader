@@ -1,0 +1,68 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_llm_providers_title">LLM providers</string>
+    <string name="settings_llm_providers_description">Connection profiles stored on the server. Available only while connected.</string>
+    <string name="settings_llm_offline">You are offline. Connect to the server to manage LLM providers.</string>
+    <string name="settings_llm_providers_loading">Loading providers...</string>
+    <string name="settings_llm_providers_unreachable">Could not reach the server. Check your connection and try again.</string>
+    <string name="settings_llm_providers_failed">Could not load providers. Try again later.</string>
+    <string name="settings_llm_providers_empty">No providers configured yet. Add one to start enriching articles.</string>
+    <string name="settings_llm_action_retry">Retry</string>
+    <string name="settings_llm_provider_active">Active</string>
+    <string name="settings_llm_provider_model">Model: %1$s</string>
+    <string name="settings_llm_provider_key">Key: %1$s</string>
+    <string name="settings_llm_provider_no_key">No key</string>
+    <string name="settings_llm_provider_json">json_object</string>
+    <string name="settings_llm_action_activate">Activate</string>
+    <string name="settings_llm_action_edit">Edit</string>
+    <string name="settings_llm_action_delete">Delete</string>
+    <string name="settings_llm_action_add_provider">Add provider</string>
+
+    <string name="settings_llm_provider_create_title">Add provider</string>
+    <string name="settings_llm_provider_edit_title">Edit provider</string>
+    <string name="settings_llm_provider_form_description">An OpenAI-compatible endpoint such as OpenAI, OpenRouter, or Ollama.</string>
+    <string name="settings_llm_field_name">Name</string>
+    <string name="settings_llm_field_base_url">Base URL</string>
+    <string name="settings_llm_field_model">Model</string>
+    <string name="settings_llm_field_api_key">API key</string>
+    <string name="settings_llm_openrouter">OpenRouter</string>
+    <string name="settings_llm_api_key_keep">Leave blank to keep the stored key. The key is never shown.</string>
+    <string name="settings_llm_api_key_optional">Optional for local providers without authentication.</string>
+    <string name="settings_llm_api_key_no_key">No key set</string>
+    <string name="settings_llm_api_key_placeholder">sk-...</string>
+    <string name="settings_llm_force_json">Force json_object</string>
+    <string name="settings_llm_force_json_hint">Request json_object directly instead of json_schema. Enable for providers that reject structured outputs.</string>
+    <string name="settings_llm_error_required">Name, base URL and model are required.</string>
+    <string name="settings_llm_error_base_url">Base URL must start with http:// or https://.</string>
+    <string name="settings_llm_action_add">Add</string>
+    <string name="settings_llm_delete_title">Delete provider?</string>
+    <string name="settings_llm_delete_body">%1$s will be removed. If it is the active profile, another one is promoted automatically.</string>
+
+    <string name="settings_llm_enrichment_title">Article enrichment</string>
+    <string name="settings_llm_chunk_title">Chunk size (tokens)</string>
+    <string name="settings_llm_chunk_hint">How many tokens each article is annotated in per request. Smaller chunks are more reliable on weaker models. Clear the field to use the server default. Allowed: 0 or 50 to 2000.</string>
+    <string name="settings_llm_chunk_invalid">Chunk size must be 0 or between 50 and 2000.</string>
+    <string name="settings_llm_skip_summary">Skip summary generation</string>
+    <string name="settings_llm_skip_summary_hint">Translate articles without generating a summary first. Saves one request per article; the library card then shows no summary.</string>
+
+    <string name="settings_llm_prompt_normalize">Normalization prompt</string>
+    <string name="settings_llm_prompt_normalize_hint">System prompt for content normalization, which runs after an article is fetched to strip navigation, reader chrome, subscribe banners, author bios, comments, and previous or next story links. Placeholder: {{target_language}}.</string>
+    <string name="settings_llm_prompt_translate">Saved-word translation prompt</string>
+    <string name="settings_llm_prompt_translate_hint">System prompt for translating a single word or phrase saved from the reader, with its sentence as context. Placeholders: {{target_language}}, {{cefr_level}}.</string>
+    <string name="settings_llm_prompt_summary">Summary prompt</string>
+    <string name="settings_llm_prompt_summary_hint">System prompt for the summary step that runs before enrichment. Placeholder: {{target_language}}.</string>
+    <string name="settings_llm_prompt_enrichment">Enrichment prompt</string>
+    <string name="settings_llm_prompt_enrichment_hint">System prompt for per-chunk article enrichment. Placeholders: {{target_language}}, {{cefr_level}}, {{min_difficulty}}, {{enrichment_version}}.</string>
+    <string name="settings_llm_prompt_counter">%1$d / %2$d bytes</string>
+    <string name="settings_llm_prompt_too_long">Prompt exceeds the 8000-byte limit.</string>
+    <string name="settings_llm_prompts_footer">Changes apply to newly enriched articles. Retry an article to re-enrich it with the new prompts.</string>
+
+    <string name="settings_llm_notice_saved">Settings saved</string>
+    <string name="settings_llm_notice_provider_saved">Provider saved</string>
+    <string name="settings_llm_notice_provider_deleted">Provider deleted</string>
+    <string name="settings_llm_notice_provider_activated">Provider activated</string>
+    <string name="settings_llm_notice_provider_failed">Could not change the provider. Try again.</string>
+    <string name="settings_llm_notice_offline">Offline. Provider changes need a connection.</string>
+    <string name="settings_llm_notice_prompt_too_long">Prompt is too long. Keep it under 8000 bytes.</string>
+    <string name="settings_llm_notice_chunk_invalid">Chunk size must be 0 or between 50 and 2000.</string>
+</resources>
