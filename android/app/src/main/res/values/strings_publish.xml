@@ -1,0 +1,44 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="publish_title">Publish article</string>
+    <string name="publish_title_active">Public link</string>
+    <string name="publish_description">Publishes the translated text under an unguessable link. The title and description below are what link previews show.</string>
+    <string name="publish_description_active">Anyone with this link can read the translated text.</string>
+    <string name="publish_loading">Checking the current link</string>
+
+    <string name="publish_label_title">Title</string>
+    <string name="publish_label_description">Description</string>
+    <string name="publish_description_hint">Shown under the title in link previews.</string>
+    <string name="publish_label_lifetime">Link lifetime (hours)</string>
+    <string name="publish_lifetime_expires">New links expire after %1$s.</string>
+    <string name="publish_lifetime_never">New links never expire.</string>
+    <string name="publish_lifetime_default">The default comes from Settings, Public Pages.</string>
+    <string name="publish_lifetime_invalid">Enter 0 for no expiry, or 1 to %1$d hours.</string>
+
+    <string name="publish_link_label">Link</string>
+    <string name="publish_expiry_never">This link never expires.</string>
+    <string name="publish_expiry_republish">Publishing again mints a new link with a fresh lifetime.</string>
+
+    <string name="publish_action_publish">Publish</string>
+    <string name="publish_action_publish_again">Publish again</string>
+    <string name="publish_action_copy">Copy link</string>
+    <string name="publish_action_copied">Copied</string>
+    <string name="publish_action_share">Share link</string>
+    <string name="publish_action_revoke">Revoke</string>
+    <string name="publish_action_close">Close</string>
+    <string name="publish_action_cancel">Cancel</string>
+    <string name="publish_action_retry">Try again</string>
+    <string name="publish_share_chooser">Share the public link</string>
+    <string name="publish_notice_published">The link is live.</string>
+    <string name="publish_notice_revoked">The link no longer works.</string>
+
+    <string name="publish_revoke_title">Revoke the public link?</string>
+    <string name="publish_revoke_body">The link stops working immediately for everyone who has it.</string>
+
+    <string name="publish_error_offline">You are offline. Publishing needs a connection to your server.</string>
+    <string name="publish_error_title">Enter a title for the public page.</string>
+    <string name="publish_error_failed">Could not publish the article.</string>
+    <string name="publish_error_revoke">Could not revoke the link.</string>
+    <string name="publish_error_lifetime">Could not apply the new link lifetime. Try again.</string>
+    <string name="publish_error_status">Could not check whether this article is published.</string>
+</resources>
