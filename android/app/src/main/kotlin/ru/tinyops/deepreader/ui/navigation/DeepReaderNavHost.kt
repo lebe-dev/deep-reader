@@ -12,14 +12,17 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.key
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
@@ -31,7 +34,9 @@ import androidx.navigation.compose.composable
 import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import ru.tinyops.deepreader.R
+import dagger.hilt.android.EntryPointAccessors
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
+import ru.tinyops.deepreader.di.TelemetryEntryPoint
 import ru.tinyops.deepreader.ui.auth.LoginScreen
 import ru.tinyops.deepreader.ui.auth.SetupScreen
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
@@ -81,6 +86,15 @@ private fun RootGraph(
     modifier: Modifier = Modifier
 ) {
     val navController = rememberNavController()
+    val context = LocalContext.current
+    val breadcrumbs = remember(context) {
+        EntryPointAccessors.fromApplication(context.applicationContext, TelemetryEntryPoint::class.java)
+            .breadcrumbs()
+    }
+    DisposableEffect(navController) {
+        breadcrumbs.attach(navController)
+        onDispose { breadcrumbs.detach(navController) }
+    }
     NavHost(
         navController = navController,
         startDestination = start.route(),
