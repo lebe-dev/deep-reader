@@ -1,7 +1,8 @@
 import type { CapacitorConfig } from '@capacitor/cli';
 
 // Capacitor wraps the SvelteKit static bundle (webDir: 'build') into the native
-// iOS/Android shells. The web PWA is unaffected — see MOBILE-ARCH.md §3 (D5).
+// iOS shell. Android ships as a native Kotlin app, and the web PWA is unaffected
+// - see MOBILE-ARCH.md §3 (D5).
 //
 // server.url is intentionally NOT set: the frontend loads from the local
 // in-container bundle, and all API traffic goes to the remote backend the user
@@ -9,11 +10,11 @@ import type { CapacitorConfig } from '@capacitor/cli';
 // bypass CORS (D2). For dev live-reload, temporarily point server.url at the Vite
 // dev server (e.g. `npm run dev -- --host`) and re-run `npx cap sync`.
 // Passkeys: the WebAuthn relying-party domain has to be baked into the native
-// projects at build time — iOS puts it in the Associated Domains entitlement and
-// Android in an asset_statements resource, and neither can change at runtime.
-// It therefore comes from PASSKEY_RP_ID in .env (the same variable the backend
-// uses), not from the serverUrl the user types on /connect. Leave it unset and
-// the plugin strips both wirings, which is what a web-only deployment wants.
+// project at build time - iOS puts it in the Associated Domains entitlement,
+// which cannot change at runtime. It therefore comes from PASSKEY_RP_ID in .env
+// (the same variable the backend uses), not from the serverUrl the user types on
+// /connect. Leave it unset and the plugin strips the wiring, which is what a
+// web-only deployment wants.
 const passkeyDomain = process.env.PASSKEY_RP_ID?.trim();
 
 const config: CapacitorConfig = {
@@ -23,9 +24,6 @@ const config: CapacitorConfig = {
 	ios: {
 		// Opaque background while the WebView boots; avoids a white flash under the
 		// splash on dark theme.
-		backgroundColor: '#0a0a0a'
-	},
-	android: {
 		backgroundColor: '#0a0a0a'
 	},
 	plugins: {

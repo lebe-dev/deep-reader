@@ -1,4 +1,4 @@
-# Load .env (IOS_DEV_TEAM_ID, IOS_DEVICE_ID, ANDROID_* overrides for mobile deploy).
+# Load .env (IOS_DEV_TEAM_ID, IOS_DEVICE_ID for the iOS sideload deploy).
 set dotenv-load := true
 
 # --- Variables ---
@@ -126,37 +126,35 @@ ssh:
     ssh kaiman
 
 # ============================================================
-# Mobile (Capacitor) — personal sideload builds, no store (MOBILE-ARCH.md §10)
+# Mobile (Capacitor iOS) - personal sideload builds, no store (MOBILE-ARCH.md §10)
 # ============================================================
 
-# Rebuild the SPA and copy the bundle into the native iOS/Android projects.
+# Rebuild the SPA and copy the bundle into the native iOS project.
 cap-sync: && _cap-sync-native
     cd frontend && npm run build
 
-# Copy the built bundle into both native projects, one platform at a time.
+# Copy the built bundle into the native iOS project.
 #
-# The two passes exist because of passkeys: the Capacitor passkey plugin turns
-# PASSKEY_RP_ID into an Associated Domains entitlement on iOS and an
-# asset_statements resource on Android, and the iOS entitlement is unavailable on
-# a free Apple Development team — adding it makes `just deploy-ios` fail to
-# provision. Android is wired unconditionally; iOS only once PASSKEY_IOS_ENABLED
-# says a paid Apple Developer Program membership is in place. Clearing
-# PASSKEY_RP_ID for the iOS pass makes the plugin strip the entitlement again,
-# so flipping the flag back off is not a one-way door.
+# Passkeys gate this pass: the Capacitor passkey plugin turns PASSKEY_RP_ID into
+# an Associated Domains entitlement on iOS, and that entitlement is unavailable
+# on a free Apple Development team - adding it makes `just deploy-ios` fail to
+# provision. iOS is therefore wired only once PASSKEY_IOS_ENABLED says a paid
+# Apple Developer Program membership is in place. Clearing PASSKEY_RP_ID makes
+# the plugin strip the entitlement again, so flipping the flag back off is not a
+# one-way door.
 _cap-sync-native:
     #!/usr/bin/env bash
     set -euo pipefail
     cd frontend
-    npx cap sync android
     if [ "${PASSKEY_IOS_ENABLED:-false}" = "true" ]; then
         npx cap sync ios
     else
         PASSKEY_RP_ID= npx cap sync ios
     fi
 
-# Regenerate native app icons + splash from frontend/assets/icon.png.
+# Regenerate the native app icons + splash from frontend/assets/icon.png.
 # The PWA step errors (we ship hand-made web icons in static/) and is ignored;
-# iOS/Android assets are written before it, so this still does its job.
+# the iOS assets are written before it, so this still does its job.
 cap-assets:
     cd frontend && npx @capacitor/assets generate \
         --iconBackgroundColor '#ffffff' --iconBackgroundColorDark '#0a0a0a' \
@@ -174,21 +172,17 @@ cap-sync-versioned:
     trap 'mv -f .package.json.bak package.json' EXIT
     npm pkg set version="{{ mobileVersion }}"
     npm run build
-    npx cap sync android
     if [ "${PASSKEY_IOS_ENABLED:-false}" = "true" ]; then
         npx cap sync ios
     else
         PASSKEY_RP_ID= npx cap sync ios
     fi
 
-# Open the native IDEs for manual build / signing.
+# Open the native IDE for manual build / signing.
 ios-build: cap-sync
     cd frontend && npx cap open ios
 
-android-build: cap-sync
-    cd frontend && npx cap open android
-
-# Run on a simulator / emulator from the CLI.
+# Run on a simulator from the CLI.
 ios-run:
     #!/usr/bin/env bash
     set -euo pipefail
@@ -202,9 +196,6 @@ ios-run:
         PASSKEY_RP_ID= npx cap sync ios
     fi
     npx cap run ios
-
-android-run:
-    cd frontend && npm run build && npx cap sync android && npx cap run android
 
 # Build, install and launch on a physically-connected iPhone without Xcode.
 # Signing team: IOS_DEV_TEAM_ID (.env) else auto-detected from the keychain.
@@ -326,28 +317,3 @@ deploy-ios: cap-sync-versioned
     echo "▸ Launching $BUNDLE_ID"
     xcrun devicectl device process launch --device "$UDID" "$BUNDLE_ID"
     echo "✓ Deployed {{ mobileVersion }} to $UDID"
-
-# Build, install and launch on a connected Android device (debug keystore).
-# Device: ANDROID_DEVICE_ID (.env) when several are attached.
-deploy-android: cap-sync-versioned
-    #!/usr/bin/env bash
-    set -euo pipefail
-
-    export ANDROID_SDK_ROOT="${ANDROID_SDK_ROOT:-${ANDROID_HOME:-$HOME/Library/Android/sdk}}"
-    ADB="$ANDROID_SDK_ROOT/platform-tools/adb"
-    command -v "$ADB" >/dev/null 2>&1 || ADB="$(command -v adb || true)"
-    [ -n "$ADB" ] || { echo "✗ adb not found. Set ANDROID_SDK_ROOT in .env." >&2; exit 1; }
-
-    TARGET=()
-    [ -n "${ANDROID_DEVICE_ID:-}" ] && TARGET=(-s "$ANDROID_DEVICE_ID")
-
-    cd frontend/android
-    ./gradlew assembleDebug
-    APK="app/build/outputs/apk/debug/app-debug.apk"
-    [ -f "$APK" ] || { echo "✗ APK missing at $APK" >&2; exit 1; }
-
-    echo "▸ Installing $APK"
-    "$ADB" "${TARGET[@]}" install -r "$APK"
-    echo "▸ Launching ru.tinyops.deepreader"
-    "$ADB" "${TARGET[@]}" shell monkey -p ru.tinyops.deepreader -c android.intent.category.LAUNCHER 1 >/dev/null
-    echo "✓ Deployed {{ mobileVersion }}"
