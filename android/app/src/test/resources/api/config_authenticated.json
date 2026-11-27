@@ -1,0 +1,143 @@
+{
+  "auth": {
+    "initialized": true,
+    "authenticated": true,
+    "passkey_enabled": true
+  },
+  "settings": {
+    "cefr_level": "B1",
+    "target_language": "ru",
+    "llm_model": "gpt-4o-mini",
+    "min_difficulty_to_highlight": "B2",
+    "markdown_warn_threshold": 5,
+    "enrichment_prompt": "enrichment prompt",
+    "summary_prompt": "summary prompt",
+    "normalize_prompt": "normalize prompt",
+    "translate_prompt": "translate prompt",
+    "bot_wall_signatures": "just a moment...\nchecking your browser",
+    "chunk_tokens": 400,
+    "font_size": "m",
+    "line_height": "normal",
+    "vocab_assist": true,
+    "skip_summary": false,
+    "public_page_ttl_hours": 72,
+    "updated_at": "2026-07-30T09:00:00Z"
+  },
+  "articles": [
+    {
+      "id": "a1",
+      "source_url": "https://example.com/article",
+      "title": "An Article",
+      "author": "Jane Doe",
+      "source_domain": "example.com",
+      "source_type": "comments",
+      "status": "enriched",
+      "pinned": true,
+      "created_at": "2026-07-30T10:00:00Z",
+      "enriched_at": "2026-07-30T10:05:00.123456789Z",
+      "enrichment_version": 3,
+      "token_count": 420,
+      "enrichment_coverage": 0.98,
+      "summary": "A short abstract.",
+      "llm_model": "gpt-4o-mini",
+      "progress_stage": "",
+      "public_url": "https://example.com/p/tok-1"
+    },
+    {
+      "id": "a2",
+      "source_url": "https://example.com/failing",
+      "title": "A Failing Article",
+      "author": "",
+      "source_domain": "example.com",
+      "status": "fetch_failed",
+      "pinned": false,
+      "created_at": "2026-07-31T08:00:00Z",
+      "enrichment_version": 0,
+      "token_count": 0,
+      "enrichment_coverage": 0,
+      "progress_stage": "Fetching content"
+    }
+  ],
+  "progress": [
+    {
+      "article_id": "a1",
+      "position": 128,
+      "is_read": false,
+      "updated_at": "2026-07-31T11:00:00.5Z"
+    }
+  ],
+  "markdown_budget": {
+    "enabled": true,
+    "daily_limit": 500,
+    "cost_per_article": 1,
+    "units_used": 12,
+    "units_remaining": 488,
+    "articles_remaining": 488
+  },
+  "vocab": [
+    {
+      "entry_key": "word:ru:brown",
+      "kind": "word",
+      "lemma": "brown",
+      "target_lang": "ru",
+      "surface_forms": ["brown", "browner"],
+      "count": 2,
+      "first_seen": "2026-07-30T10:00:00.123456789Z",
+      "last_seen": "2026-07-31T10:00:00Z",
+      "latest_translation": "brown",
+      "latest_cefr_level": "B1",
+      "latest_context": "The quick brown fox.",
+      "latest_article_id": "a1",
+      "latest_article_title": "An Article",
+      "latest_source": "tap",
+      "updated_at": "2026-07-31T10:00:00Z"
+    }
+  ],
+  "collapsed": [
+    {
+      "article_id": "a1",
+      "collapsed": [12, 40],
+      "updated_at": "2026-07-31T11:30:00Z"
+    }
+  ],
+  "server_info": {
+    "http_port": 18080,
+    "database_path": "./data/deep-reader.db",
+    "trust_proxy": true,
+    "trusted_proxies": ["127.0.0.1", "10.0.0.0/8"],
+    "login_max_attempts": 5,
+    "login_attempt_window": "15m0s",
+    "login_lockout_duration": "15m0s",
+    "llm_api_base_url": "https://api.example.com/v1",
+    "llm_model": "gpt-4o-mini",
+    "llm_max_concurrent": 3,
+    "llm_request_timeout": "2m0s",
+    "llm_max_retries": 2,
+    "llm_chunk_tokens": 400,
+    "readability_timeout": "20s",
+    "enrichment_version": 3,
+    "enrichment_prompt_default": "default enrichment",
+    "summary_prompt_default": "default summary",
+    "normalize_prompt_default": "default normalize",
+    "translate_prompt_default": "default translate",
+    "bot_wall_signatures_default": "just a moment...",
+    "markdown_enabled": true,
+    "markdown_base_url": "https://md.example.com",
+    "markdown_timeout": "30s",
+    "markdown_daily_limit": 500,
+    "markdown_cost_per_article": 1,
+    "log_level": "info",
+    "log_format": "text",
+    "sentry_dsn": "https://****abcd@sentry.example.com/1",
+    "sentry_frontend_dsn": "https://****efgh@sentry.example.com/2",
+    "sentry_environment": "production",
+    "version": "1.2.0-dev"
+  },
+  "sentry": {
+    "dsn": "https://public@sentry.example.com/2",
+    "environment": "production",
+    "release": "1.2.0-dev"
+  },
+  "cursor": "0001-01-01T00:00:00Z",
+  "server_time": "2026-07-31T12:00:00Z"
+}
