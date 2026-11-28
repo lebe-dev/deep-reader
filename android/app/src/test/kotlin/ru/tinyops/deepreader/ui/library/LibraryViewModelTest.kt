@@ -541,11 +541,32 @@ class LibraryViewModelTest {
     }
 
     @Test
+    fun filtersTranscriptionJobsToAllAndAudioTabsOnly() = runBlocking {
+        insert("article", createdAt = "2026-01-01T00:00:00Z")
+        insert("thread", createdAt = "2026-01-02T00:00:00Z", sourceType = SourceType.COMMENTS)
+        insert("video", createdAt = "2026-01-03T00:00:00Z", sourceType = SourceType.AUDIO)
+        harness.database.transcriptionJobDao().upsert(transcriptionJob("job-1", TranscriptionJobStatus.QUEUED))
+
+        assertEquals(1, awaitState { it.transcriptionJobs.size == 1 }.transcriptionJobs.size)
+
+        viewModel.selectFilter(LibraryFilter.ARTICLES)
+        assertTrue(awaitState { it.filter == LibraryFilter.ARTICLES }.transcriptionJobs.isEmpty())
+
+        viewModel.selectFilter(LibraryFilter.DISCUSSIONS)
+        assertTrue(awaitState { it.filter == LibraryFilter.DISCUSSIONS }.transcriptionJobs.isEmpty())
+
+        viewModel.selectFilter(LibraryFilter.AUDIO)
+        assertEquals(1, awaitState { it.filter == LibraryFilter.AUDIO }.transcriptionJobs.size)
+    }
+
+    @Test
     fun reportsWhetherTheAudioProviderIsConfigured() = runBlocking {
+        assertFalse(awaitState { !it.initialLoading }.isAudioConfigured)
+
+        audioConfigStore.update { it.copy(apiKey = "sk-audio-key") }
         assertTrue(awaitState { it.isAudioConfigured }.isAudioConfigured)
 
         audioConfigStore.update { it.copy(model = "") }
-
         assertFalse(awaitState { !it.isAudioConfigured }.isAudioConfigured)
     }
 
@@ -658,7 +679,8 @@ class LibraryViewModelTest {
 }
 
 private class NoopTranscriptionExtractor : YoutubeAudioExtractor {
-    override suspend fun probe(canonicalUrl: String): VideoProbeMetadata = error("probe is not used here")
+    override suspend fun probe(canonicalUrl: String, processId: String): VideoProbeMetadata =
+        error("probe is not used here")
 
     override suspend fun downloadAudio(
         canonicalUrl: String,

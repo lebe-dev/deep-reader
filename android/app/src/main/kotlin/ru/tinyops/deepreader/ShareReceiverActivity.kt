@@ -92,8 +92,6 @@ class ShareReceiverActivity : ComponentActivity() {
 
     private var authCheck by mutableStateOf<AuthCheck>(AuthCheck.Checking)
 
-    private var audioConfigured by mutableStateOf(false)
-
     private var saving = false
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -109,7 +107,6 @@ class ShareReceiverActivity : ComponentActivity() {
                 ShareSheet(
                     payload = payload,
                     authCheck = authCheck,
-                    audioConfigured = audioConfigured,
                     onSave = ::save,
                     onOpenAudioSettings = ::openAudioSettings,
                     onOpenApp = ::openApp,
@@ -118,8 +115,9 @@ class ShareReceiverActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            authCheck = authStore.snapshot().toAuthCheck()
-            audioConfigured = audioConfigStore.snapshot().isConfigured
+            val authState = authStore.snapshot()
+            val audioConfigured = audioConfigStore.snapshot().isConfigured
+            authCheck = authState.toAuthCheck(audioConfigured)
         }
     }
 
@@ -154,7 +152,7 @@ class ShareReceiverActivity : ComponentActivity() {
     private fun saveYoutube(payload: SharePayload) {
         lifecycleScope.launch {
             val queued = runCatching {
-                transcriptionRepository.enqueue(payload.url, initialTitle = payload.title)
+                transcriptionRepository.enqueue(payload.url, initialTitle = payload.title).getOrThrow()
             }
             val message = when {
                 queued.isFailure -> R.string.share_youtube_failed
@@ -196,17 +194,17 @@ private sealed interface AuthCheck {
     data object SignedOut : AuthCheck
 
     /** Items are accepted and stored in [mode]. */
-    data class Ready(val mode: AppMode) : AuthCheck
+    data class Ready(val mode: AppMode, val audioConfigured: Boolean) : AuthCheck
 }
 
-private fun AuthState.toAuthCheck(): AuthCheck {
+private fun AuthState.toAuthCheck(audioConfigured: Boolean): AuthCheck {
     val ready = when (mode) {
         AppMode.LOCAL -> true
         AppMode.SERVER -> !serverUrl.isNullOrBlank() && isAuthenticated
         AppMode.UNCONFIGURED -> false
     }
     return when {
-        ready -> AuthCheck.Ready(mode)
+        ready -> AuthCheck.Ready(mode, audioConfigured)
         mode == AppMode.SERVER -> AuthCheck.SignedOut
         else -> AuthCheck.NeedsSetup
     }
@@ -216,7 +214,6 @@ private fun AuthState.toAuthCheck(): AuthCheck {
 private fun ShareSheet(
     payload: SharePayload?,
     authCheck: AuthCheck,
-    audioConfigured: Boolean,
     onSave: (SharePayload) -> Unit,
     onOpenAudioSettings: () -> Unit,
     onOpenApp: () -> Unit,
@@ -248,9 +245,9 @@ private fun ShareSheet(
                     authCheck == AuthCheck.Checking -> CheckingContent()
                     authCheck == AuthCheck.NeedsSetup -> SetupContent(onOpenApp = onOpenApp, onDismiss = onDismiss)
                     authCheck == AuthCheck.SignedOut -> SignedOutContent(onOpenApp = onOpenApp, onDismiss = onDismiss)
-                    else -> ShareEditor(
+                    authCheck is AuthCheck.Ready -> ShareEditor(
                         payload = payload,
-                        audioConfigured = audioConfigured,
+                        audioConfigured = authCheck.audioConfigured,
                         onSave = onSave,
                         onOpenAudioSettings = onOpenAudioSettings,
                         onDismiss = onDismiss
@@ -287,8 +284,6 @@ private fun ShareEditor(
         ShareMode.YOUTUBE -> YoutubeFields(
             url = url,
             onUrlChange = { url = it },
-            title = title,
-            onTitleChange = { title = it },
             audioConfigured = audioConfigured,
             onOpenAudioSettings = onOpenAudioSettings
         )
@@ -338,8 +333,6 @@ private fun ShareModeSelector(mode: ShareMode, onSelect: (ShareMode) -> Unit) {
 private fun YoutubeFields(
     url: String,
     onUrlChange: (String) -> Unit,
-    title: String,
-    onTitleChange: (String) -> Unit,
     audioConfigured: Boolean,
     onOpenAudioSettings: () -> Unit
 ) {
@@ -355,14 +348,6 @@ private fun YoutubeFields(
         } else {
             null
         },
-        singleLine = true
-    )
-    Spacer(Modifier.height(12.dp))
-    OutlinedTextField(
-        value = title,
-        onValueChange = onTitleChange,
-        modifier = Modifier.fillMaxWidth(),
-        label = { Text(stringResource(R.string.share_title_label)) },
         singleLine = true
     )
     if (!audioConfigured) {

@@ -5,7 +5,10 @@ import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.room.withTransaction
 import androidx.work.CoroutineWorker
+import androidx.work.ExistingWorkPolicy
 import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
+import androidx.work.WorkManager
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
@@ -15,6 +18,8 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
@@ -37,7 +42,7 @@ import ru.tinyops.deepreader.data.nowIsoTimestamp
 import ru.tinyops.deepreader.data.prefs.AudioTranscriptionConfig
 import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
-import ru.tinyops.deepreader.data.repo.OutboxWriter
+import ru.tinyops.deepreader.data.repo.PreparedAudioHandoff
 import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
 import ru.tinyops.deepreader.data.sync.SyncEngine
@@ -45,13 +50,15 @@ import ru.tinyops.deepreader.telemetry.TelemetryArea
 import ru.tinyops.deepreader.telemetry.TelemetrySink
 
 /**
- * Runs one YouTube transcription job from probe to library handoff.
+ * Runs queued YouTube transcription jobs from probe to library handoff.
  *
  * The work runs as a foreground data-sync service with a cancellable progress
  * notification. Every finished Whisper chunk is committed to Room, so a failure
  * or a retry resumes from the next unfinished chunk instead of paying for the
- * same audio again. The temporary audio directory is removed after a successful
- * handoff, a dismissal, or a cancellation.
+ * same audio again. Failures are recorded on the individual job row while the
+ * worker returns success, so one bad link never strands subsequent queued jobs.
+ * Temporary audio is removed after a successful handoff, a dismissal, or a
+ * user cancellation.
  */
 @Suppress("TooManyFunctions", "LargeClass", "LongParameterList")
 @HiltWorker
@@ -63,7 +70,6 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     private val client: AudioTranscriptionClient,
     private val configStore: EncryptedAudioConfigStore,
     private val articleRepository: ArticleRepository,
-    private val outboxWriter: OutboxWriter,
     private val syncEngine: SyncEngine,
     private val networkMonitor: NetworkMonitor,
     private val telemetry: TelemetrySink,
@@ -76,32 +82,56 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     private var chunkCount: Int? = null
     private var durationSeconds = 0
 
-    @Suppress("TooGenericExceptionCaught")
     override suspend fun doWork(): ListenableWorker.Result {
-        val jobId = inputData.getString(KEY_JOB_ID) ?: return ListenableWorker.Result.failure()
-        return try {
+        val explicitJobId = inputData.getString(KEY_JOB_ID)
+        if (explicitJobId != null) {
+            runJobGuarded(explicitJobId, scheduleRemainingOnCancel = false)
+            return ListenableWorker.Result.success()
+        }
+        drainPendingJobs()
+        return ListenableWorker.Result.success()
+    }
+
+    private suspend fun drainPendingJobs() {
+        while (true) {
+            currentCoroutineContext().ensureActive()
+            val next = jobsDao.getAll().firstOrNull { it.status in TranscriptionRepository.PENDING_STATUSES } ?: return
+            runJobGuarded(next.id, scheduleRemainingOnCancel = true)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun runJobGuarded(jobId: String, scheduleRemainingOnCancel: Boolean) {
+        resetJobTelemetry()
+        try {
             runPipeline(jobId)
-            ListenableWorker.Result.success()
         } catch (cancellation: CancellationException) {
-            handleCancellation(jobId)
+            handleCancellation(jobId, scheduleRemainingOnCancel)
             throw cancellation
         } catch (error: Exception) {
             fail(jobId, error)
-            ListenableWorker.Result.failure()
         }
+    }
+
+    private fun resetJobTelemetry() {
+        stage = Stage.PROBE
+        chunkIndex = null
+        chunkCount = null
+        durationSeconds = 0
     }
 
     private suspend fun runPipeline(jobId: String) {
         val queued = jobsDao.getById(jobId) ?: return
         if (queued.status == TranscriptionJobStatus.CANCELLED) return
-        durationSeconds = queued.durationSeconds
-        promote(queued, TranscriptionStages.CHECKING)
+        val claimed = updateJob(jobId) { it.copy(workId = id.toString()) }
+        durationSeconds = claimed.durationSeconds
+        promote(claimed, TranscriptionStages.CHECKING)
 
-        val probed = probeIfNeeded(queued)
+        val probed = probeIfNeeded(claimed)
         val chunks = ensureChunks(probed)
         val config = configStore.snapshot()
         val completed = transcribe(probed, chunks, config)
-        val current = jobsDao.getById(jobId) ?: return
+        val current = requireActiveJob(jobId)
         val markdown = formatTranscript(current, chunks, completed, config)
         handoff(current, markdown)
     }
@@ -119,10 +149,10 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
                 progressStage = TranscriptionStages.CHECKING,
                 progressPercent = null
             )
-        } ?: return job
+        }
         promote(probing, TranscriptionStages.CHECKING)
 
-        val metadata = extractor.probe(probing.sourceUrl)
+        val metadata = extractor.probe(probing.sourceUrl, probing.id)
         durationSeconds = metadata.durationSeconds
         val probed = updateJob(job.id) { current ->
             current.copy(
@@ -132,7 +162,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
                 durationSeconds = metadata.durationSeconds,
                 chaptersJson = encodeChapters(metadata.chapters)
             )
-        } ?: return probing
+        }
         promote(probed, TranscriptionStages.CHECKING)
         return probed
     }
@@ -153,7 +183,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
                 progressStage = TranscriptionStages.downloading(0),
                 progressPercent = 0
             )
-        } ?: return stored
+        }
         promote(current, TranscriptionStages.downloading(0), 0)
         val raw = downloadWithProgress(current, workDir)
 
@@ -164,11 +194,14 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
                 progressStage = TranscriptionStages.PREPARING,
                 progressPercent = null
             )
-        } ?: current
+        }
         promote(current, TranscriptionStages.PREPARING)
 
         val specs = extractor.normalizeAndSplit(raw, workDir, current.durationSeconds)
-        updateJob(job.id) { it.copy(chunksJson = encodeChunks(specs)) }
+        // Regenerating chunks invalidates any previous per-chunk checkpoint.
+        updateJob(job.id) {
+            it.copy(chunksJson = encodeChunks(specs), completedChunksJson = "")
+        }
         return specs
     }
 
@@ -176,13 +209,13 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         val progress = Channel<Int>(Channel.CONFLATED)
         val updater = launch {
             for (percent in progress) {
-                updateJob(job.id) {
+                val updated = updateJobOrNull(job.id) {
                     it.copy(
                         progressStage = TranscriptionStages.downloading(percent),
                         progressPercent = percent
                     )
-                }
-                promote(job, TranscriptionStages.downloading(percent), percent)
+                } ?: break
+                promote(updated, TranscriptionStages.downloading(percent), percent)
             }
         }
         try {
@@ -204,7 +237,8 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         chunks: List<AudioChunkSpec>,
         config: AudioTranscriptionConfig
     ): Map<String, List<TranscriptSegment>> {
-        var completed = decodeCompleted(job.completedChunksJson)
+        val latest = requireActiveJob(job.id)
+        var completed = decodeCompleted(latest.completedChunksJson)
         val ordered = chunks.sortedBy { it.index }
         if (completed.keys.containsAll(ordered.map { it.index.toString() })) return completed
 
@@ -217,20 +251,20 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
                 progressStage = TranscriptionStages.transcribing(done, ordered.size),
                 progressPercent = null
             )
-        } ?: return completed
+        }
         promote(current, TranscriptionStages.transcribing(done, ordered.size))
 
         for (chunk in ordered) {
+            requireActiveJob(job.id)
             val key = chunk.index.toString()
             if (completed.containsKey(key)) continue
             chunkIndex = chunk.index
             val prompt = promptBefore(chunk.index, completed)
-            val transcript = client.transcribeChunk(
+            val transcript = client.transcribeChunkFile(
                 config = config,
-                audio = readChunk(chunk),
+                audioFile = File(chunk.filePath),
                 chunkDurationSec = chunk.durationSeconds,
-                prompt = prompt,
-                fileName = File(chunk.filePath).name
+                prompt = prompt
             )
             val shifted = transcript.segments.map { segment ->
                 TranscriptSegment(
@@ -247,14 +281,10 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
                     completedChunksJson = encodeCompleted(completed),
                     progressStage = stageText
                 )
-            } ?: current
+            }
             promote(current, stageText)
         }
         return completed
-    }
-
-    private suspend fun readChunk(chunk: AudioChunkSpec): ByteArray = withContext(Dispatchers.IO) {
-        File(chunk.filePath).readBytes()
     }
 
     /** The last part of the previous chunk, which keeps names and sentences continuous. */
@@ -279,7 +309,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         stage = Stage.HANDOFF
         val formatting = updateJob(job.id) {
             it.copy(progressStage = TranscriptionStages.FORMATTING, progressPercent = null)
-        } ?: job
+        }
         promote(formatting, TranscriptionStages.FORMATTING)
 
         val segments = chunks.sortedBy { it.index }.flatMap { chunk ->
@@ -310,16 +340,31 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
                 progressPercent = null,
                 error = ""
             )
-        } ?: job
+        }
         promote(uploading, TranscriptionStages.UPLOADING)
 
         val title = uploading.title.ifBlank { uploading.videoId }
-        database.withTransaction {
-            articleRepository.handoffAudioTranscript(markdown, title, uploading.sourceUrl, uploading.author)
+        val prepared = articleRepository.prepareAudioHandoff(
+            text = markdown,
+            title = title,
+            url = uploading.sourceUrl,
+            author = uploading.author
+        )
+        val committed = database.withTransaction {
+            val active = jobsDao.getById(uploading.id)
+            if (active == null || active.status == TranscriptionJobStatus.CANCELLED) {
+                return@withTransaction false
+            }
+            articleRepository.insertAudioHandoff(prepared)
             jobsDao.deleteById(uploading.id)
+            true
         }
-        outboxWriter.scheduleDrain()
-        if (networkMonitor.isOnline.value) syncQuietly()
+        if (!committed) throw CancellationException("Job was cancelled before handoff")
+
+        articleRepository.afterAudioHandoff(prepared)
+        if (prepared is PreparedAudioHandoff.Server && networkMonitor.isOnline.value) {
+            syncQuietly()
+        }
         deleteWorkDir(uploading.id)
     }
 
@@ -339,15 +384,57 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     // Cancellation and failure
     // ---------------------------------------------------------------------
 
-    private suspend fun handleCancellation(jobId: String) = withContext(NonCancellable) {
+    private suspend fun handleCancellation(jobId: String, scheduleRemaining: Boolean) = withContext(NonCancellable) {
         runCatching { extractor.cancelProcess(jobId) }
+        val cancelledByUser = stopReason == WorkInfo.STOP_REASON_CANCELLED_BY_APP
         val job = runCatching { jobsDao.getById(jobId) }.getOrNull()
-        if (job == null || job.status == TranscriptionJobStatus.CANCELLED) deleteWorkDir(jobId)
+        val isUserStopped = cancelledByUser || job == null || job.status == TranscriptionJobStatus.CANCELLED
+        if (cancelledByUser && job != null && job.status != TranscriptionJobStatus.CANCELLED) {
+            runCatching {
+                if (job.status == TranscriptionJobStatus.QUEUED) {
+                    jobsDao.deleteById(jobId)
+                } else {
+                    jobsDao.upsert(
+                        job.copy(
+                            status = TranscriptionJobStatus.CANCELLED,
+                            progressStage = "",
+                            progressPercent = null,
+                            updatedAt = nowIsoTimestamp()
+                        )
+                    )
+                }
+            }
+        }
+        if (isUserStopped) {
+            deleteWorkDir(jobId)
+            if (scheduleRemaining) {
+                scheduleRemainingPendingJobs()
+            }
+        }
+    }
+
+    private suspend fun scheduleRemainingPendingJobs() {
+        val remaining = runCatching {
+            jobsDao.getAll().any { it.status in TranscriptionRepository.PENDING_STATUSES }
+        }.getOrDefault(false)
+        if (!remaining) return
+        val wifiOnly = runCatching { configStore.snapshot().wifiOnly }.getOrDefault(false)
+        runCatching {
+            WorkManager.getInstance(applicationContext).enqueueUniqueWork(
+                TranscriptionRepository.QUEUE_NAME,
+                ExistingWorkPolicy.KEEP,
+                TranscriptionRepository.drainWorkRequest(wifiOnly)
+            )
+        }
     }
 
     private suspend fun fail(jobId: String, error: Throwable) {
-        reportFailure(error)
         val job = jobsDao.getById(jobId) ?: return
+        if (job.status == TranscriptionJobStatus.CANCELLED) {
+            deleteWorkDir(jobId)
+            return
+        }
+        reportFailure(error)
         jobsDao.upsert(
             job.copy(
                 status = TranscriptionJobStatus.FAILED,
@@ -374,7 +461,8 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
             durationBucket()?.let { put(KEY_DURATION_BUCKET, it) }
             put(KEY_EXCEPTION_CLASS, error.javaClass.simpleName)
         }
-        runCatching { telemetry.captureException(error, TelemetryArea.AUDIO, attributes) }
+        val safeError = IllegalStateException("${error.javaClass.simpleName} at ${stage.tag}")
+        runCatching { telemetry.captureException(safeError, TelemetryArea.AUDIO, attributes) }
     }
 
     private fun httpStatusOf(error: Throwable): Int? = when (error) {
@@ -398,11 +486,31 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     // Shared helpers
     // ---------------------------------------------------------------------
 
+    private suspend fun requireActiveJob(jobId: String): TranscriptionJobEntity {
+        currentCoroutineContext().ensureActive()
+        val current = jobsDao.getById(jobId) ?: throw CancellationException("Job was removed")
+        if (current.status == TranscriptionJobStatus.CANCELLED) {
+            throw CancellationException("Job was cancelled")
+        }
+        return current
+    }
+
     private suspend fun updateJob(
+        jobId: String,
+        transform: (TranscriptionJobEntity) -> TranscriptionJobEntity
+    ): TranscriptionJobEntity {
+        val current = requireActiveJob(jobId)
+        val updated = transform(current).copy(updatedAt = nowIsoTimestamp())
+        jobsDao.upsert(updated)
+        return updated
+    }
+
+    private suspend fun updateJobOrNull(
         jobId: String,
         transform: (TranscriptionJobEntity) -> TranscriptionJobEntity
     ): TranscriptionJobEntity? {
         val current = jobsDao.getById(jobId) ?: return null
+        if (current.status == TranscriptionJobStatus.CANCELLED) return null
         val updated = transform(current).copy(updatedAt = nowIsoTimestamp())
         jobsDao.upsert(updated)
         return updated

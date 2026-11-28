@@ -56,7 +56,7 @@ sealed class AudioExtractionException(message: String, cause: Throwable? = null)
         AudioExtractionException("Not enough free space, $requiredBytes bytes required")
 
     /** yt-dlp finished without producing an audio file. */
-    object DownloadFailed : AudioExtractionException("No audio file was downloaded")
+    object DownloadFailed : AudioExtractionException("Audio download failed")
 
     /** The probe output could not be parsed. */
     class ProbeFailed(reason: String, cause: Throwable? = null) :

@@ -468,6 +468,11 @@ internal fun buildLibraryState(
     } else {
         emptyList()
     }
+    val visibleTranscriptionJobs = if (effectiveFilter == LibraryFilter.ALL || effectiveFilter == LibraryFilter.AUDIO) {
+        transcriptionJobs
+    } else {
+        emptyList()
+    }
     val threshold = snapshot.syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD
     val budget = markdownBudgetStatus(budgetSnapshot(snapshot.syncState, local, markdownUsage), threshold)
     return LibraryUiState(
@@ -477,7 +482,7 @@ internal fun buildLibraryState(
         filter = effectiveFilter,
         hasDiscussions = hasDiscussions,
         hasAudio = hasAudio,
-        transcriptionJobs = transcriptionJobs,
+        transcriptionJobs = visibleTranscriptionJobs,
         isAudioConfigured = isAudioConfigured,
         initialLoading = false,
         syncStatus = snapshot.syncStatus,

@@ -241,12 +241,14 @@ private fun ArticleMetaRow(article: ArticleMeta, isEnriched: Boolean, isCachedOf
             Box(modifier = Modifier.semantics { contentDescription = discussionDescription }) {
                 MessagesGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
             }
+            Spacer(Modifier.width(8.dp))
         }
         if (isAudio(article)) {
             val audioDescription = stringResource(R.string.article_audio_transcript)
             Box(modifier = Modifier.semantics { contentDescription = audioDescription }) {
                 HeadphonesGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
             }
+            Spacer(Modifier.width(8.dp))
         }
         if (article.sourceDomain.isNotBlank()) {
             SourceDomain(domain = article.sourceDomain, sourceUrl = article.sourceUrl)

@@ -1,18 +1,15 @@
 package ru.tinyops.deepreader.data.repo
 
 import android.content.Context
-import androidx.work.BackoffPolicy
 import androidx.work.Constraints
 import androidx.work.ExistingWorkPolicy
 import androidx.work.NetworkType
 import androidx.work.OneTimeWorkRequest
 import androidx.work.OneTimeWorkRequestBuilder
 import androidx.work.WorkManager
-import androidx.work.workDataOf
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.util.UUID
-import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
@@ -31,13 +28,20 @@ import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
 import ru.tinyops.deepreader.data.work.TranscriptionStages
 import ru.tinyops.deepreader.data.work.YoutubeTranscriptionWorker
 
+/** Cancels queued transcriptions and wipes their temporary audio on destructive resets. */
+fun interface TranscriptionQueueCleaner {
+    suspend fun cancelAllAndClear()
+}
+
 /**
  * Queues, observes, and cancels YouTube transcriptions.
  *
- * The job row is written before the worker is enqueued, so the library always
- * has a record of a queued video and a failed enqueue can be rolled back. Audio
- * files live under `cacheDir/youtube_audio/<jobId>` and are removed with the
- * job, on startup for stale ids, and on demand from the storage settings.
+ * The job row is written before the serial drain worker is scheduled, so the
+ * library always has a record of a queued video and a failed schedule can be
+ * rolled back. A single unique drain worker processes queued rows one by one,
+ * so a failure or cancellation on one video never strands subsequent videos.
+ * Audio files live under `cacheDir/youtube_audio/<jobId>` and are removed with
+ * the job, on startup for stale ids, and on demand from the storage settings.
  */
 @Suppress("TooManyFunctions")
 @Singleton
@@ -46,14 +50,14 @@ class TranscriptionRepository @Inject constructor(
     private val database: DeepReaderDatabase,
     private val extractor: YoutubeAudioExtractor,
     private val audioConfigStore: EncryptedAudioConfigStore
-) {
+) : TranscriptionQueueCleaner {
     private val jobsDao get() = database.transcriptionJobDao()
 
     /** Every queued, running, failed, and cancelled job, newest first. */
     val jobs: Flow<List<TranscriptionJobEntity>> = jobsDao.observeAll()
 
     /**
-     * Validates [rawUrl], stores a queued job, and puts it on the serial queue.
+     * Validates [rawUrl], stores a queued job, and schedules the serial queue.
      *
      * The queue runs one video at a time, so concurrent downloads never compete
      * for memory and thermals.
@@ -67,7 +71,6 @@ class TranscriptionRepository @Inject constructor(
         }
         val config = audioConfigStore.snapshot()
         val jobId = UlidGenerator.next()
-        val request = workRequest(jobId, wifiOnly = config.wifiOnly)
         val now = nowIsoTimestamp()
         jobsDao.upsert(
             TranscriptionJobEntity(
@@ -84,13 +87,13 @@ class TranscriptionRepository @Inject constructor(
                 chaptersJson = "",
                 chunksJson = "",
                 completedChunksJson = "",
-                workId = request.id.toString(),
+                workId = "",
                 createdAt = now,
                 updatedAt = now
             )
         )
         return try {
-            enqueue(request)
+            scheduleQueue(wifiOnly = config.wifiOnly)
             Result.success(jobId)
         } catch (error: IllegalStateException) {
             jobsDao.deleteById(jobId)
@@ -101,67 +104,83 @@ class TranscriptionRepository @Inject constructor(
     /**
      * Stops a running job and drops its audio.
      *
-     * A job that never started is removed outright; a running one becomes
-     * [TranscriptionJobStatus.CANCELLED] so the card can explain what happened.
+     * A job that never started is removed outright without interrupting an
+     * active run; a running one becomes [TranscriptionJobStatus.CANCELLED] so
+     * the card can explain what happened, and any remaining queued videos keep
+     * running on a fresh worker.
      */
     suspend fun cancel(jobId: String) {
         val job = jobsDao.getById(jobId) ?: return
         if (job.status == TranscriptionJobStatus.QUEUED) {
             jobsDao.deleteById(jobId)
-        } else {
-            jobsDao.upsert(
-                job.copy(
-                    status = TranscriptionJobStatus.CANCELLED,
-                    progressStage = "",
-                    progressPercent = null,
-                    updatedAt = nowIsoTimestamp()
-                )
-            )
+            deleteWorkDir(jobId)
+            return
         }
+        if (job.status !in RUNNING_STATUSES) return
+        jobsDao.upsert(
+            job.copy(
+                status = TranscriptionJobStatus.CANCELLED,
+                progressStage = "",
+                progressPercent = null,
+                updatedAt = nowIsoTimestamp()
+            )
+        )
         cancelWork(job.workId)
         extractor.cancelProcess(jobId)
         deleteWorkDir(jobId)
+        scheduleIfPending()
     }
 
     /**
-     * Requeues a failed job, keeping the chunks that already transcribed.
+     * Requeues a failed or cancelled job, keeping the chunks that already
+     * transcribed.
      *
      * The chunk manifest and the completed checkpoint stay in Room, so the
      * worker skips the download, FFmpeg, and every finished Whisper request.
      */
     suspend fun retry(jobId: String) {
         val job = jobsDao.getById(jobId) ?: return
-        cancelWork(job.workId)
+        if (job.status != TranscriptionJobStatus.FAILED && job.status != TranscriptionJobStatus.CANCELLED) return
         val config = audioConfigStore.snapshot()
-        val request = workRequest(jobId, wifiOnly = config.wifiOnly)
         jobsDao.upsert(
             job.copy(
                 status = TranscriptionJobStatus.QUEUED,
                 progressStage = TranscriptionStages.QUEUED,
                 progressPercent = null,
                 error = "",
-                workId = request.id.toString(),
+                workId = "",
                 updatedAt = nowIsoTimestamp()
             )
         )
-        enqueue(request)
+        try {
+            scheduleQueue(wifiOnly = config.wifiOnly)
+        } catch (error: IllegalStateException) {
+            jobsDao.upsert(job)
+            throw error
+        }
     }
 
     /** Stops a job if it still runs, removes its audio, and deletes the row. */
     suspend fun dismiss(jobId: String) {
         val job = jobsDao.getById(jobId) ?: return
-        cancelWork(job.workId)
-        extractor.cancelProcess(jobId)
-        deleteWorkDir(jobId)
+        val wasRunning = job.status in RUNNING_STATUSES
         jobsDao.deleteById(jobId)
+        if (wasRunning) {
+            cancelWork(job.workId)
+            extractor.cancelProcess(jobId)
+        }
+        deleteWorkDir(jobId)
+        if (wasRunning) {
+            scheduleIfPending()
+        }
     }
 
     /** Cancels the whole queue and removes every job and cached audio dir. */
-    suspend fun cancelAllAndClear() {
-        workManager().cancelUniqueWork(QUEUE_NAME)
+    override suspend fun cancelAllAndClear() {
         val jobs = jobsDao.getAll()
-        jobs.forEach { extractor.cancelProcess(it.id) }
         jobsDao.clear()
+        workManager().cancelUniqueWork(QUEUE_NAME)
+        jobs.forEach { extractor.cancelProcess(it.id) }
         withContext(Dispatchers.IO) { cacheRoot().deleteRecursively() }
     }
 
@@ -179,33 +198,48 @@ class TranscriptionRepository @Inject constructor(
         cacheRoot().walkBottomUp().filter { it.isFile }.sumOf { it.length() }
     }
 
-    /** Deletes audio of every job that is not running right now. */
+    /**
+     * Deletes audio of every job that is neither queued nor running right now.
+     *
+     * Inactive rows whose files are dropped also have their chunk manifest and
+     * checkpoint cleared so a later retry rebuilds cleanly from scratch.
+     */
     suspend fun clearInactiveAudioCache() = withContext(Dispatchers.IO) {
-        val active = jobsDao.getAll()
-            .filter { it.status in ACTIVE_STATUSES }
+        val all = jobsDao.getAll()
+        val protectedIds = all
+            .filter { it.status in PROTECTED_CACHE_STATUSES }
             .map { it.id }
             .toSet()
         cacheRoot().listFiles { file -> file.isDirectory }
-            ?.filter { it.name !in active }
+            ?.filter { it.name !in protectedIds }
             ?.forEach { it.deleteRecursively() }
+        val cleared = all.filter {
+            it.id !in protectedIds && (it.chunksJson.isNotBlank() || it.completedChunksJson.isNotBlank())
+        }
+        if (cleared.isNotEmpty()) {
+            val now = nowIsoTimestamp()
+            cleared.forEach { job ->
+                jobsDao.upsert(job.copy(chunksJson = "", completedChunksJson = "", updatedAt = now))
+            }
+        }
     }
 
     /** Directory holding the downloaded audio and chunks of [jobId]. */
     fun workDir(jobId: String): File = File(cacheRoot(), jobId)
 
-    private fun workRequest(jobId: String, wifiOnly: Boolean): OneTimeWorkRequest =
-        OneTimeWorkRequestBuilder<YoutubeTranscriptionWorker>()
-            .setConstraints(networkConstraints(wifiOnly))
-            .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, INITIAL_BACKOFF_SECONDS, TimeUnit.SECONDS)
-            .setInputData(workDataOf(YoutubeTranscriptionWorker.KEY_JOB_ID to jobId))
-            .build()
+    private suspend fun scheduleIfPending() {
+        if (jobsDao.getAll().any { it.status in PENDING_STATUSES }) {
+            val config = audioConfigStore.snapshot()
+            runCatching { scheduleQueue(wifiOnly = config.wifiOnly) }
+        }
+    }
 
-    private fun networkConstraints(wifiOnly: Boolean): Constraints = Constraints.Builder()
-        .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
-        .build()
-
-    private fun enqueue(request: OneTimeWorkRequest) {
-        workManager().enqueueUniqueWork(QUEUE_NAME, ExistingWorkPolicy.APPEND_OR_REPLACE, request)
+    private fun scheduleQueue(wifiOnly: Boolean) {
+        workManager().enqueueUniqueWork(
+            QUEUE_NAME,
+            ExistingWorkPolicy.KEEP,
+            drainWorkRequest(wifiOnly)
+        )
     }
 
     private fun cancelWork(workId: String) {
@@ -228,14 +262,29 @@ class TranscriptionRepository @Inject constructor(
         /** Cache directory below `cacheDir` holding per-job audio. */
         const val CACHE_DIR_NAME = "youtube_audio"
 
-        private const val INITIAL_BACKOFF_SECONDS = 30L
-
-        private val ACTIVE_STATUSES = setOf(
+        /** Statuses that represent an actively running pipeline step. */
+        internal val RUNNING_STATUSES = setOf(
             TranscriptionJobStatus.PROBING,
             TranscriptionJobStatus.DOWNLOADING,
             TranscriptionJobStatus.EXTRACTING,
             TranscriptionJobStatus.TRANSCRIBING,
             TranscriptionJobStatus.UPLOADING
         )
+
+        /** Statuses that the drain worker should pick up or resume. */
+        internal val PENDING_STATUSES = RUNNING_STATUSES + TranscriptionJobStatus.QUEUED
+
+        /** Statuses whose cached audio must stay untouched during cache cleanup. */
+        private val PROTECTED_CACHE_STATUSES = PENDING_STATUSES
+
+        /** Builds a drain request with the configured network constraint. */
+        internal fun drainWorkRequest(wifiOnly: Boolean): OneTimeWorkRequest =
+            OneTimeWorkRequestBuilder<YoutubeTranscriptionWorker>()
+                .setConstraints(
+                    Constraints.Builder()
+                        .setRequiredNetworkType(if (wifiOnly) NetworkType.UNMETERED else NetworkType.CONNECTED)
+                        .build()
+                )
+                .build()
     }
 }

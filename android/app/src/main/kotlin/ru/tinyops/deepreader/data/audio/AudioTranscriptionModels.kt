@@ -18,9 +18,10 @@ data class AudioTranscriptSegment(
 /**
  * The transcript of one audio chunk.
  *
- * [segments] is never empty. When a provider returns only text, it holds a
- * single segment spanning the whole chunk. [text] is the provider answer or the
- * joined segments when the answer had no text of its own.
+ * [segments] may be empty for a silent or music-only chunk. When a provider
+ * returns only text, [segments] holds a single segment spanning the whole
+ * chunk. [text] is the provider answer or the joined segments when the answer
+ * had no text of its own.
  */
 data class AudioChunkTranscript(
     val text: String,

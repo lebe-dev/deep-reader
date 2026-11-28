@@ -18,6 +18,7 @@ import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.prefs.AuthState
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.repo.TranscriptionQueueCleaner
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 
 /** A server that answered the probe, and what it says about its first-run state. */
@@ -39,7 +40,8 @@ class AuthRepository @Inject constructor(
     private val authStore: EncryptedAuthStore,
     private val database: DeepReaderDatabase,
     private val devicePrefsStore: DevicePrefsStore,
-    private val syncWorkScheduler: SyncWorkScheduler
+    private val syncWorkScheduler: SyncWorkScheduler,
+    private val transcriptionCleaner: TranscriptionQueueCleaner = TranscriptionQueueCleaner { }
 ) {
     val state: Flow<AuthState> = authStore.state
 
@@ -104,6 +106,7 @@ class AuthRepository @Inject constructor(
         if (authStore.snapshot().serverUrl == serverUrl) return
         authStore.clearAll()
         syncWorkScheduler.cancelAllSyncWork()
+        transcriptionCleaner.cancelAllAndClear()
         devicePrefsStore.setLastLoginUsername("")
         withContext(Dispatchers.IO) { database.clearAllTables() }
         authStore.setServerUrl(serverUrl)

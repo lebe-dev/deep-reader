@@ -1,20 +1,30 @@
 package ru.tinyops.deepreader.data.audio
 
+import java.io.File
 import java.io.IOException
 import java.util.Base64
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlin.coroutines.resume
+import kotlin.coroutines.resumeWithException
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.suspendCancellableCoroutine
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonObject
+import okhttp3.Call
+import okhttp3.Callback
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
 import okhttp3.MultipartBody
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody
+import okhttp3.RequestBody.Companion.asRequestBody
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
 import ru.tinyops.deepreader.data.prefs.AudioTranscriptionConfig
@@ -47,7 +57,7 @@ class AudioTranscriptionClient internal constructor(
     ) : this(client, json, { millis -> delay(millis) })
 
     /**
-     * Transcribes one audio chunk.
+     * Transcribes one in-memory audio chunk.
      *
      * @param audio encoded chunk bytes, MP3 by default.
      * @param chunkDurationSec duration of the chunk in seconds; a provider answer
@@ -61,75 +71,111 @@ class AudioTranscriptionClient internal constructor(
         chunkDurationSec: Double,
         prompt: String? = null,
         fileName: String = DEFAULT_FILE_NAME
-    ): AudioChunkTranscript = withContext(Dispatchers.IO) {
-        val endpoint = resolveTranscriptionEndpoint(config.baseUrl)
-        transcribeOnce(config, endpoint, audio, chunkDurationSec, prompt, fileName)
-    }
+    ): AudioChunkTranscript = transcribeSource(
+        config = config,
+        source = AudioSource.Bytes(audio, fileName),
+        chunkDurationSec = chunkDurationSec,
+        prompt = prompt
+    )
+
+    /**
+     * Transcribes one audio chunk stored on disk, streaming multipart uploads
+     * directly from [audioFile] without loading the whole file into memory.
+     */
+    suspend fun transcribeChunkFile(
+        config: AudioTranscriptionConfig,
+        audioFile: File,
+        chunkDurationSec: Double,
+        prompt: String? = null
+    ): AudioChunkTranscript = transcribeSource(
+        config = config,
+        source = AudioSource.DiskFile(audioFile),
+        chunkDurationSec = chunkDurationSec,
+        prompt = prompt
+    )
 
     /**
      * Checks whether the configured provider accepts the key and the model.
      *
      * The request uploads a short silent WAV and runs without retries, so the
-     * settings screen reports the real answer immediately.
+     * settings screen reports the real answer immediately. On OpenRouter, a
+     * multipart rejection falls back once to the inline `input_audio` body.
      */
     @Suppress("SwallowedException")
     suspend fun testConnection(config: AudioTranscriptionConfig): TestConnectionResult = withContext(Dispatchers.IO) {
-        val endpoint = try {
-            resolveTranscriptionEndpoint(config.baseUrl)
+        val wav = SilentWavGenerator.silentWav()
+        val (endpoint, multipartRequest) = try {
+            val resolved = resolveTranscriptionEndpoint(config.baseUrl)
+            val body = MultipartBody.Builder()
+                .setType(MultipartBody.FORM)
+                .addFormDataPart(FIELD_FILE, SILENCE_FILE_NAME, wav.toRequestBody(WAV_MEDIA_TYPE))
+                .addFormDataPart(FIELD_MODEL, config.model.trim())
+                .addFormDataPart(FIELD_RESPONSE_FORMAT, RESPONSE_FORMAT_JSON)
+                .addLanguage(config)
+                .build()
+            val request = Request.Builder()
+                .url(resolved)
+                .withProviderHeaders(config, resolved)
+                .post(body)
+                .build()
+            resolved to request
         } catch (error: AudioTranscriptionError) {
             return@withContext TestConnectionResult.Error(error.message.orEmpty())
         }
-        val body = MultipartBody.Builder()
-            .setType(MultipartBody.FORM)
-            .addFormDataPart(
-                FIELD_FILE,
-                SILENCE_FILE_NAME,
-                SilentWavGenerator.silentWav().toRequestBody(WAV_MEDIA_TYPE)
-            )
-            .addFormDataPart(FIELD_MODEL, config.model.trim())
-            .addFormDataPart(FIELD_RESPONSE_FORMAT, RESPONSE_FORMAT_JSON)
-            .addLanguage(config)
-            .build()
-        val request = Request.Builder()
-            .url(endpoint)
-            .withProviderHeaders(config, endpoint)
-            .post(body)
-            .build()
-        try {
-            client.newCall(request).execute().use { response ->
-                when {
-                    response.isSuccessful -> TestConnectionResult.Ok
-                    response.code == HTTP_UNAUTHORIZED || response.code == HTTP_FORBIDDEN ->
-                        TestConnectionResult.Unauthorized
-                    response.code == HTTP_NOT_FOUND -> TestConnectionResult.ModelNotFound
-                    else -> TestConnectionResult.Error("The provider returned HTTP ${response.code}")
-                }
+
+        val first = runTestCall(multipartRequest)
+        if (first is TestProbeOutcome.Rejected && isOpenRouterEndpoint(endpoint)) {
+            val fallbackRequest = try {
+                Request.Builder()
+                    .url(endpoint)
+                    .withProviderHeaders(config, endpoint)
+                    .post(openRouterBody(config, wav, OPENROUTER_WAV_FORMAT))
+                    .build()
+            } catch (error: AudioTranscriptionError) {
+                return@withContext TestConnectionResult.Error(error.message.orEmpty())
             }
-        } catch (error: IOException) {
-            TestConnectionResult.Unreachable
+            return@withContext runTestCall(fallbackRequest).toResult()
         }
+        first.toResult()
     }
 
-    private suspend fun transcribeOnce(
+    @Suppress("SwallowedException")
+    private suspend fun runTestCall(request: Request): TestProbeOutcome = try {
+        client.newCall(request).awaitResponse().use { response ->
+            val status = response.code
+            when {
+                response.isSuccessful -> TestProbeOutcome.Done(TestConnectionResult.Ok)
+                status == HTTP_UNAUTHORIZED || status == HTTP_FORBIDDEN ->
+                    TestProbeOutcome.Done(TestConnectionResult.Unauthorized)
+                status == HTTP_NOT_FOUND -> TestProbeOutcome.Done(TestConnectionResult.ModelNotFound)
+                isRejectedStatus(status) -> TestProbeOutcome.Rejected(status)
+                else -> TestProbeOutcome.Done(TestConnectionResult.Error("The provider returned HTTP $status"))
+            }
+        }
+    } catch (error: IOException) {
+        currentCoroutineContext().ensureActive()
+        TestProbeOutcome.Done(TestConnectionResult.Unreachable)
+    }
+
+    private suspend fun transcribeSource(
         config: AudioTranscriptionConfig,
-        endpoint: String,
-        audio: ByteArray,
+        source: AudioSource,
         chunkDurationSec: Double,
-        prompt: String?,
-        fileName: String
-    ): AudioChunkTranscript {
+        prompt: String?
+    ): AudioChunkTranscript = withContext(Dispatchers.IO) {
+        val endpoint = resolveTranscriptionEndpoint(config.baseUrl)
         val formats = buildList {
             add(RequestFormat.VERBOSE_MULTIPART)
             add(RequestFormat.SIMPLE_MULTIPART)
-            if (isOpenRouterEndpoint(endpoint) && audio.size <= MAX_INPUT_AUDIO_BYTES) {
+            if (isOpenRouterEndpoint(endpoint) && source.sizeBytes <= MAX_INPUT_AUDIO_BYTES) {
                 add(RequestFormat.OPENROUTER_JSON)
             }
         }
         var lastRejection: AudioTranscriptionError? = null
         for (format in formats) {
-            val outcome = sendWithRetries { buildRequest(format, config, endpoint, audio, fileName, prompt) }
+            val outcome = sendWithRetries { buildRequest(format, config, endpoint, source, prompt) }
             when (outcome) {
-                is Outcome.Success -> return decode(outcome.body, chunkDurationSec)
+                is Outcome.Success -> return@withContext decode(outcome.body, chunkDurationSec)
                 is Outcome.Rejected -> lastRejection = AudioTranscriptionError.ProviderError(
                     outcome.status,
                     "The provider rejected the request with HTTP ${outcome.status}"
@@ -143,6 +189,7 @@ class AudioTranscriptionClient internal constructor(
     private suspend fun sendWithRetries(request: () -> Request): Outcome {
         var retries = 0
         while (true) {
+            currentCoroutineContext().ensureActive()
             val outcome = send(request())
             if (outcome !is Outcome.Transient) {
                 return outcome
@@ -155,9 +202,10 @@ class AudioTranscriptionClient internal constructor(
         }
     }
 
-    private fun send(request: Request): Outcome = try {
-        client.newCall(request).execute().use { response -> classify(response) }
+    private suspend fun send(request: Request): Outcome = try {
+        client.newCall(request).awaitResponse().use { response -> classify(response) }
     } catch (error: IOException) {
+        currentCoroutineContext().ensureActive()
         Outcome.Transient(AudioTranscriptionError.NetworkError(error), null)
     }
 
@@ -183,8 +231,7 @@ class AudioTranscriptionClient internal constructor(
                     retryAfterMillis
                 )
             }
-            status == HTTP_BAD_REQUEST || status == HTTP_UNSUPPORTED_MEDIA_TYPE ||
-                status == HTTP_UNPROCESSABLE_ENTITY -> Outcome.Rejected(status)
+            isRejectedStatus(status) -> Outcome.Rejected(status)
             status >= HTTP_SERVER_ERROR -> Outcome.Transient(
                 AudioTranscriptionError.ProviderError(status, "The provider returned HTTP $status"),
                 null
@@ -192,6 +239,9 @@ class AudioTranscriptionClient internal constructor(
             else -> Outcome.Failure(AudioTranscriptionError.ProviderError(status, "The provider returned HTTP $status"))
         }
     }
+
+    private fun isRejectedStatus(status: Int): Boolean =
+        status == HTTP_BAD_REQUEST || status == HTTP_UNSUPPORTED_MEDIA_TYPE || status == HTTP_UNPROCESSABLE_ENTITY
 
     private fun retryAfterMillis(response: Response): Long? {
         val seconds = response.header(HEADER_RETRY_AFTER)?.trim()?.toLongOrNull() ?: return null
@@ -202,14 +252,13 @@ class AudioTranscriptionClient internal constructor(
         format: RequestFormat,
         config: AudioTranscriptionConfig,
         endpoint: String,
-        audio: ByteArray,
-        fileName: String,
+        source: AudioSource,
         prompt: String?
     ): Request {
         val body = when (format) {
-            RequestFormat.VERBOSE_MULTIPART -> multipartBody(config, audio, fileName, prompt, verbose = true)
-            RequestFormat.SIMPLE_MULTIPART -> multipartBody(config, audio, fileName, prompt, verbose = false)
-            RequestFormat.OPENROUTER_JSON -> openRouterBody(config, audio)
+            RequestFormat.VERBOSE_MULTIPART -> multipartBody(config, source, prompt, verbose = true)
+            RequestFormat.SIMPLE_MULTIPART -> multipartBody(config, source, prompt, verbose = false)
+            RequestFormat.OPENROUTER_JSON -> openRouterBody(config, source.readBytes(), OPENROUTER_AUDIO_FORMAT)
         }
         return Request.Builder()
             .url(endpoint)
@@ -220,14 +269,13 @@ class AudioTranscriptionClient internal constructor(
 
     private fun multipartBody(
         config: AudioTranscriptionConfig,
-        audio: ByteArray,
-        fileName: String,
+        source: AudioSource,
         prompt: String?,
         verbose: Boolean
     ): RequestBody {
         val builder = MultipartBody.Builder()
             .setType(MultipartBody.FORM)
-            .addFormDataPart(FIELD_FILE, fileName, audio.toRequestBody(MP3_MEDIA_TYPE))
+            .addFormDataPart(FIELD_FILE, source.fileName, source.asMp3RequestBody())
             .addFormDataPart(FIELD_MODEL, config.model.trim())
             .addFormDataPart(
                 FIELD_RESPONSE_FORMAT,
@@ -244,29 +292,26 @@ class AudioTranscriptionClient internal constructor(
         return builder.build()
     }
 
-    private fun openRouterBody(config: AudioTranscriptionConfig, audio: ByteArray): RequestBody {
+    private fun openRouterBody(config: AudioTranscriptionConfig, audio: ByteArray, format: String): RequestBody {
         val payload = OpenRouterAudioRequest(
             model = config.model.trim(),
             inputAudio = OpenRouterInputAudio(
                 data = Base64.getEncoder().encodeToString(audio),
-                format = OPENROUTER_AUDIO_FORMAT
+                format = format
             )
         )
         return json.encodeToString(OpenRouterAudioRequest.serializer(), payload).toRequestBody(JSON_MEDIA_TYPE)
     }
 
+    // Raw SerializationException messages can carry response snippets, so they
+    // are never forwarded as causes to callers or telemetry.
+    @Suppress("SwallowedException")
     private fun decode(body: String, chunkDurationSec: Double): AudioChunkTranscript {
-        val response = try {
-            json.decodeFromString(VerboseTranscriptionResponse.serializer(), body)
-        } catch (verboseError: SerializationException) {
-            val plain = try {
-                json.decodeFromString(SimpleTranscriptionResponse.serializer(), body)
-            } catch (plainError: SerializationException) {
-                plainError.addSuppressed(verboseError)
-                throw AudioTranscriptionError.ProviderError(null, MALFORMED_RESPONSE_MESSAGE, plainError)
-            }
-            VerboseTranscriptionResponse(text = plain.text)
-        }
+        val root = runCatching { json.parseToJsonElement(body) as? JsonObject }.getOrNull()
+        val response = root
+            ?.takeIf { "text" in it || "segments" in it }
+            ?.let { decodeTranscriptPayload(body) }
+            ?: throw AudioTranscriptionError.ProviderError(null, MALFORMED_RESPONSE_MESSAGE)
         val text = response.text.trim()
         val segments = response.segments.orEmpty().mapNotNull { segment ->
             val segmentText = segment.text.trim()
@@ -281,23 +326,83 @@ class AudioTranscriptionClient internal constructor(
         } else {
             segments
         }
-        if (resolvedSegments.isEmpty()) {
-            throw AudioTranscriptionError.ProviderError(null, EMPTY_TRANSCRIPT_MESSAGE)
-        }
         return AudioChunkTranscript(
             text = text.ifEmpty { resolvedSegments.joinToString(separator = " ") { it.text } },
             segments = resolvedSegments
         )
     }
+
+    @Suppress("SwallowedException")
+    private fun decodeTranscriptPayload(body: String): VerboseTranscriptionResponse? = try {
+        json.decodeFromString(VerboseTranscriptionResponse.serializer(), body)
+    } catch (verboseError: SerializationException) {
+        try {
+            val plain = json.decodeFromString(SimpleTranscriptionResponse.serializer(), body)
+            VerboseTranscriptionResponse(text = plain.text)
+        } catch (plainError: SerializationException) {
+            null
+        }
+    }
 }
 
-/** Resolves the transcription endpoint from a configured base URL. */
+/** Suspends until [Call] completes and cancels the underlying call when the coroutine cancels. */
+private suspend fun Call.awaitResponse(): Response = suspendCancellableCoroutine { continuation ->
+    continuation.invokeOnCancellation { cancel() }
+    enqueue(
+        object : Callback {
+            override fun onFailure(call: Call, e: IOException) {
+                if (continuation.isActive) {
+                    continuation.resumeWithException(e)
+                }
+            }
+
+            override fun onResponse(call: Call, response: Response) {
+                if (continuation.isActive) {
+                    continuation.resume(response)
+                } else {
+                    response.close()
+                }
+            }
+        }
+    )
+}
+
+/** Audio chunk payload, either in memory or streamed from disk. */
+private sealed interface AudioSource {
+    val fileName: String
+    val sizeBytes: Long
+    fun asMp3RequestBody(): RequestBody
+    fun readBytes(): ByteArray
+
+    class Bytes(private val bytes: ByteArray, override val fileName: String) : AudioSource {
+        override val sizeBytes: Long get() = bytes.size.toLong()
+        override fun asMp3RequestBody(): RequestBody = bytes.toRequestBody(MP3_MEDIA_TYPE)
+        override fun readBytes(): ByteArray = bytes
+    }
+
+    class DiskFile(private val file: File) : AudioSource {
+        override val fileName: String get() = file.name
+        override val sizeBytes: Long get() = file.length()
+        override fun asMp3RequestBody(): RequestBody = file.asRequestBody(MP3_MEDIA_TYPE)
+        override fun readBytes(): ByteArray = file.readBytes()
+    }
+}
+
+/** Resolves and validates the transcription endpoint from a configured base URL. */
 internal fun resolveTranscriptionEndpoint(baseUrl: String): String {
-    val trimmed = baseUrl.trim().trimEnd('/')
+    val trimmed = baseUrl.trim()
     if (trimmed.isEmpty()) {
         throw AudioTranscriptionError.ProviderError(null, "The transcription base URL is empty")
     }
-    return if (trimmed.endsWith(TRANSCRIPTIONS_PATH)) trimmed else trimmed + TRANSCRIPTIONS_PATH
+    val hasWebScheme = trimmed.startsWith("http://", ignoreCase = true) ||
+        trimmed.startsWith("https://", ignoreCase = true)
+    val parsedBase = trimmed
+        .takeIf { hasWebScheme && trimmed.none { ch -> ch.isWhitespace() || ch.isISOControl() } }
+        ?.toHttpUrlOrNull()
+        ?.takeIf { it.host.isNotBlank() }
+        ?: throw AudioTranscriptionError.ProviderError(null, "The transcription base URL is invalid")
+    val normalized = parsedBase.toString().trimEnd('/')
+    return if (normalized.endsWith(TRANSCRIPTIONS_PATH)) normalized else normalized + TRANSCRIPTIONS_PATH
 }
 
 /** Whether [endpoint] points at OpenRouter, which wants its own request shape. */
@@ -309,6 +414,9 @@ internal fun isOpenRouterEndpoint(endpoint: String): Boolean {
 private fun Request.Builder.withProviderHeaders(config: AudioTranscriptionConfig, endpoint: String): Request.Builder {
     val key = config.apiKey.trim()
     if (key.isNotEmpty()) {
+        if (!isValidHeaderValue(key)) {
+            throw AudioTranscriptionError.ProviderError(null, INVALID_API_KEY_MESSAGE)
+        }
         header(HEADER_AUTHORIZATION, "Bearer $key")
     }
     if (isOpenRouterEndpoint(endpoint)) {
@@ -316,6 +424,8 @@ private fun Request.Builder.withProviderHeaders(config: AudioTranscriptionConfig
     }
     return this
 }
+
+private fun isValidHeaderValue(value: String): Boolean = value.all { ch -> ch == '\t' || ch in '\u0020'..'\u007e' }
 
 private fun MultipartBody.Builder.addLanguage(config: AudioTranscriptionConfig): MultipartBody.Builder {
     val language = config.language.trim()
@@ -327,6 +437,17 @@ private fun MultipartBody.Builder.addLanguage(config: AudioTranscriptionConfig):
 
 /** Request shapes tried in order until one is accepted. */
 private enum class RequestFormat { VERBOSE_MULTIPART, SIMPLE_MULTIPART, OPENROUTER_JSON }
+
+/** Outcome of one connection probe request before optional OpenRouter fallback. */
+private sealed interface TestProbeOutcome {
+    data class Done(val result: TestConnectionResult) : TestProbeOutcome
+    data class Rejected(val status: Int) : TestProbeOutcome
+
+    fun toResult(): TestConnectionResult = when (this) {
+        is Done -> result
+        is Rejected -> TestConnectionResult.Error("The provider returned HTTP $status")
+    }
+}
 
 /** One classified provider answer. */
 private sealed interface Outcome {
@@ -345,6 +466,7 @@ private sealed interface Outcome {
 private const val TRANSCRIPTIONS_PATH = "/audio/transcriptions"
 private const val OPENROUTER_HOST = "openrouter.ai"
 private const val OPENROUTER_AUDIO_FORMAT = "mp3"
+private const val OPENROUTER_WAV_FORMAT = "wav"
 private const val APP_TITLE = "Deep Reader"
 private const val DEFAULT_FILE_NAME = "chunk.mp3"
 private const val SILENCE_FILE_NAME = "silence.wav"
@@ -380,8 +502,8 @@ private const val MAX_INPUT_AUDIO_BYTES = 10 * 1024 * 1024
 
 private const val EMPTY_RESPONSE_MESSAGE = "The provider returned an empty response"
 private const val MALFORMED_RESPONSE_MESSAGE = "The provider response could not be read"
-private const val EMPTY_TRANSCRIPT_MESSAGE = "The provider returned an empty transcript"
 private const val REJECTED_MESSAGE = "The provider rejected the transcription request"
+private const val INVALID_API_KEY_MESSAGE = "The API key contains unsupported characters"
 
 private val retryDelaysMillis = longArrayOf(2_000L, 6_000L, 18_000L)
 private val MP3_MEDIA_TYPE = "audio/mpeg".toMediaType()

@@ -10,6 +10,7 @@ import com.yausername.youtubedl_android.YoutubeDLRequest
 import dagger.hilt.android.qualifiers.ApplicationContext
 import java.io.File
 import java.io.IOException
+import java.io.Reader
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
@@ -21,6 +22,7 @@ import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerializationException
 
 /** Result of a one-tap yt-dlp update. */
 sealed interface YtDlpUpdateResult {
@@ -43,7 +45,7 @@ sealed interface YtDlpUpdateResult {
  */
 interface YoutubeAudioExtractor {
     /** Reads video metadata and validates the extraction guards. */
-    suspend fun probe(canonicalUrl: String): VideoProbeMetadata
+    suspend fun probe(canonicalUrl: String, processId: String = ""): VideoProbeMetadata
 
     /** Downloads the smallest sufficient audio stream into [workDir]. */
     suspend fun downloadAudio(
@@ -82,21 +84,25 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
     @Volatile
     private var initialized = false
 
-    override suspend fun probe(canonicalUrl: String): VideoProbeMetadata {
+    @Suppress("SwallowedException")
+    override suspend fun probe(canonicalUrl: String, processId: String): VideoProbeMetadata {
         ensureInitialized()
         val request = YoutubeDLRequest(canonicalUrl).apply {
             addOption("--dump-single-json")
             addOption("--no-playlist")
             addOption("--skip-download")
             addOption("--no-warnings")
+            addOption("--socket-timeout", SOCKET_TIMEOUT_SECONDS)
         }
-        val output = withContext(Dispatchers.IO) {
-            YoutubeDL.getInstance().execute(request).out
-        }
+        val output = executeYoutubeDl(processId, request, onFailure = {
+            AudioExtractionException.ProbeFailed("video information could not be read")
+        })
         val metadata = try {
             YoutubeProbeParser.parse(output)
         } catch (error: IllegalArgumentException) {
-            throw AudioExtractionException.ProbeFailed(error.message ?: "invalid probe output", error)
+            throw AudioExtractionException.ProbeFailed("invalid probe output")
+        } catch (error: SerializationException) {
+            throw AudioExtractionException.ProbeFailed("invalid probe output")
         }
         YoutubeProbeParser.validate(metadata)
         YoutubeProbeParser.requireFreeSpace(metadata.durationSeconds, context.cacheDir.usableSpace)
@@ -123,7 +129,11 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
             }
             var lastPercent = -1
             var lastUpdate = 0L
-            YoutubeDL.getInstance().execute(request, processId) { progress, _, _ ->
+            executeYoutubeDl(
+                processId = processId,
+                request = request,
+                onFailure = { AudioExtractionException.DownloadFailed }
+            ) { progress, _, _ ->
                 val percent = progress.roundToInt().coerceIn(0, 100)
                 val now = SystemClock.elapsedRealtime()
                 if (percent != lastPercent && (now - lastUpdate >= PROGRESS_INTERVAL_MS || percent == 100)) {
@@ -135,7 +145,7 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
             val raw = workDir.listFiles { file ->
                 file.isFile && file.name.startsWith("$RAW_PREFIX.") && !file.name.endsWith(".part")
             }?.maxByOrNull { it.length() }
-            raw ?: throw AudioExtractionException.DownloadFailed
+            raw?.takeIf { it.length() > 0L } ?: throw AudioExtractionException.DownloadFailed
         }
     }
 
@@ -149,17 +159,17 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         removeOldChunks(workDir)
 
         val single = File(workDir, SINGLE_CHUNK_NAME)
-        if (durationSeconds <= SINGLE_CHUNK_MAX_SECONDS) {
+        if (durationSeconds in 1..SINGLE_CHUNK_MAX_SECONDS) {
             transcode(rawAudioFile, single, segmented = false)
-            if (single.length() <= MAX_SINGLE_CHUNK_BYTES) {
+            if (single.length() in 1L..MAX_SINGLE_CHUNK_BYTES) {
                 rawAudioFile.delete()
-                return@withContext listOf(chunkSpec(single))
+                return@withContext listOf(chunkSpec(single, durationSeconds.toDouble()))
             }
             single.delete()
         }
 
         transcode(rawAudioFile, File(workDir, CHUNK_PATTERN_TEMPLATE), segmented = true)
-        val chunks = workDir.listFiles { file -> file.isFile && CHUNK_NAME.matches(file.name) }
+        val chunks = workDir.listFiles { file -> file.isFile && file.length() > 0L && CHUNK_NAME.matches(file.name) }
             ?.sortedBy { it.name }
             .orEmpty()
         if (chunks.isEmpty()) throw AudioExtractionException.TranscodeFailed(-1, "FFmpeg produced no chunks")
@@ -167,7 +177,7 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
             chunks.map { file ->
                 AudioChunkInput(
                     filePath = file.absolutePath,
-                    durationSeconds = measuredDuration(file),
+                    durationSeconds = measuredDuration(file, CHUNK_SECONDS.toDouble()),
                     sizeBytes = file.length()
                 )
             }
@@ -177,6 +187,7 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
     }
 
     override fun cancelProcess(processId: String) {
+        if (processId.isBlank()) return
         YoutubeDL.getInstance().destroyProcessById(processId)
     }
 
@@ -187,6 +198,8 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         withContext(Dispatchers.IO) { YoutubeDL.getInstance().version(context) }
     } catch (error: CancellationException) {
         throw error
+    } catch (error: AudioExtractionException) {
+        null
     } catch (error: YoutubeDLException) {
         null
     }
@@ -208,6 +221,41 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         throw error
     } catch (error: Exception) {
         YtDlpUpdateResult.Failed(error.message ?: "yt-dlp update failed", error)
+    }
+
+    @Suppress("SwallowedException")
+    private suspend fun executeYoutubeDl(
+        processId: String,
+        request: YoutubeDLRequest,
+        onFailure: () -> AudioExtractionException,
+        callback: ((Float, Long, String) -> Unit)? = null
+    ): String = withContext(Dispatchers.IO) {
+        val completion = if (processId.isNotEmpty()) {
+            currentCoroutineContext()[Job]?.invokeOnCompletion { cause ->
+                if (cause != null) cancelProcess(processId)
+            }
+        } else {
+            null
+        }
+        try {
+            val response = when {
+                processId.isEmpty() -> YoutubeDL.getInstance().execute(request)
+                callback != null -> YoutubeDL.getInstance().execute(request, processId, callback)
+                else -> YoutubeDL.getInstance().execute(request, processId)
+            }
+            currentCoroutineContext().ensureActive()
+            response.out
+        } catch (error: YoutubeDL.CanceledException) {
+            throw CancellationException("yt-dlp process was cancelled", error)
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CancellationException("yt-dlp process was interrupted", error)
+        } catch (error: YoutubeDLException) {
+            currentCoroutineContext().ensureActive()
+            throw onFailure()
+        } finally {
+            completion?.dispose()
+        }
     }
 
     private suspend fun ensureInitialized() {
@@ -268,11 +316,15 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
             if (cause != null) process.destroy()
         }
         try {
-            val text = process.inputStream.bufferedReader().use { it.readText() }
+            val tail = process.inputStream.bufferedReader().use { readTail(it, ERROR_TAIL_CHARS) }
             val exitCode = process.waitFor()
+            currentCoroutineContext().ensureActive()
             if (exitCode != 0) {
-                throw AudioExtractionException.TranscodeFailed(exitCode, text.takeLast(ERROR_TAIL_CHARS))
+                throw AudioExtractionException.TranscodeFailed(exitCode, tail)
             }
+        } catch (error: InterruptedException) {
+            Thread.currentThread().interrupt()
+            throw CancellationException("FFmpeg was interrupted", error)
         } catch (error: IOException) {
             currentCoroutineContext().ensureActive()
             throw AudioExtractionException.ExtractorUnavailable(
@@ -283,6 +335,20 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
             completion?.dispose()
             process.destroy()
         }
+    }
+
+    private fun readTail(reader: Reader, maxChars: Int): String {
+        val buffer = CharArray(STREAM_BUFFER_SIZE)
+        val tail = StringBuilder(maxChars * 2)
+        while (true) {
+            val read = reader.read(buffer)
+            if (read < 0) break
+            tail.append(buffer, 0, read)
+            if (tail.length > maxChars * 2) {
+                tail.delete(0, tail.length - maxChars)
+            }
+        }
+        return if (tail.length > maxChars) tail.substring(tail.length - maxChars) else tail.toString()
     }
 
     /**
@@ -316,15 +382,16 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         workDir.listFiles { file -> CHUNK_NAME.matches(file.name) }?.forEach { it.delete() }
     }
 
-    private fun chunkSpec(file: File): AudioChunkSpec = AudioChunkSpec(
+    private fun chunkSpec(file: File, fallbackSeconds: Double): AudioChunkSpec = AudioChunkSpec(
         index = 0,
         filePath = file.absolutePath,
         offsetSeconds = 0.0,
-        durationSeconds = measuredDuration(file),
+        durationSeconds = measuredDuration(file, fallbackSeconds),
         sizeBytes = file.length()
     )
 
-    private fun measuredDuration(file: File): Double {
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+    private fun measuredDuration(file: File, fallbackSeconds: Double): Double {
         val retriever = MediaMetadataRetriever()
         return try {
             retriever.setDataSource(file.absolutePath)
@@ -332,7 +399,12 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
                 .extractMetadata(MediaMetadataRetriever.METADATA_KEY_DURATION)
                 ?.toLongOrNull()
                 ?: 0L
-            if (millis > 0) millis / 1000.0 else CHUNK_SECONDS.toDouble()
+            if (millis > 0) millis / 1000.0 else fallbackSeconds
+        } catch (error: RuntimeException) {
+            if (file.length() <= 0L) {
+                throw AudioExtractionException.TranscodeFailed(-1, "corrupt audio chunk")
+            }
+            fallbackSeconds
         } finally {
             retriever.release()
         }
@@ -357,6 +429,7 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         const val ENV_LD_LIBRARY_PATH = "LD_LIBRARY_PATH"
         val PACKAGE_LIB_DIRS = listOf("packages/python/usr/lib", "packages/ffmpeg/usr/lib")
         const val ERROR_TAIL_CHARS = 2_000
+        const val STREAM_BUFFER_SIZE = 4_096
         val CHUNK_NAME = Regex("""chunk_\d{3}\.mp3""")
     }
 }

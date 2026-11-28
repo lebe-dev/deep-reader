@@ -3,8 +3,10 @@
 package ru.tinyops.deepreader.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
@@ -33,6 +35,7 @@ import java.util.Locale
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.data.prefs.AudioProviderPreset
 import ru.tinyops.deepreader.data.prefs.AudioTranscriptionConfig
+import ru.tinyops.deepreader.data.prefs.sameAudioOrigin
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 
 /** Whisper provider, transcript options, and the bundled yt-dlp version. */
@@ -41,23 +44,28 @@ fun AudioSettingsSection(modifier: Modifier = Modifier, viewModel: AudioSettings
     val state by viewModel.state.collectAsStateWithLifecycle()
     val onEvent = viewModel::onEvent
 
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_audio_title),
-            description = stringResource(R.string.settings_audio_description)
-        )
+    Column(modifier = modifier.fillMaxSize()) {
         state.notice?.let { notice ->
             AudioNoticeBanner(notice = notice, onDismiss = { onEvent(AudioSettingsEvent.DismissNotice) })
         }
-        ProviderCard(state = state, onEvent = onEvent)
-        TranscriptOptionsCard(config = state.config, onEvent = onEvent)
-        ExtractorCard(state = state, onEvent = onEvent)
+        SettingsSectionScaffold(modifier = Modifier.weight(1f)) {
+            SettingsSectionHeader(
+                title = stringResource(R.string.settings_audio_title),
+                description = stringResource(R.string.settings_audio_description)
+            )
+            ProviderCard(state = state, onEvent = onEvent)
+            TranscriptOptionsCard(config = state.config, onEvent = onEvent)
+            ExtractorCard(state = state, onEvent = onEvent)
+        }
     }
 }
 
 @Composable
 private fun ProviderCard(state: AudioSettingsUiState, onEvent: (AudioSettingsEvent) -> Unit) {
     val form = state.form
+    val baseUrlError = form.error == AudioProviderFormError.INVALID_BASE_URL ||
+        (form.error == AudioProviderFormError.REQUIRED_FIELDS && form.baseUrl.isBlank())
+    val modelError = form.error == AudioProviderFormError.REQUIRED_FIELDS && form.model.isBlank()
     SettingsGroupCard(title = stringResource(R.string.settings_audio_provider_title)) {
         SettingsHint(stringResource(R.string.settings_audio_provider_hint))
         PresetChips(form = form, onEvent = onEvent)
@@ -67,7 +75,8 @@ private fun ProviderCard(state: AudioSettingsUiState, onEvent: (AudioSettingsEve
             modifier = Modifier.fillMaxWidth(),
             label = { Text(text = stringResource(R.string.settings_audio_field_base_url)) },
             singleLine = true,
-            isError = form.error == AudioProviderFormError.INVALID_BASE_URL
+            isError = baseUrlError,
+            keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, autoCorrectEnabled = false)
         )
         OutlinedTextField(
             value = form.model,
@@ -75,9 +84,11 @@ private fun ProviderCard(state: AudioSettingsUiState, onEvent: (AudioSettingsEve
             modifier = Modifier.fillMaxWidth(),
             label = { Text(text = stringResource(R.string.settings_audio_field_model)) },
             supportingText = { Text(text = stringResource(R.string.settings_audio_field_model_hint)) },
-            singleLine = true
+            singleLine = true,
+            isError = modelError,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false)
         )
-        ApiKeyField(form = form, config = state.config, onEvent = onEvent)
+        ApiKeyField(form = form, config = state.config, testing = state.testing, onEvent = onEvent)
         form.error?.let { error -> ProviderFormError(error) }
         Row(
             modifier = Modifier.fillMaxWidth(),
@@ -105,6 +116,7 @@ private fun ProviderCard(state: AudioSettingsUiState, onEvent: (AudioSettingsEve
             }
             Button(
                 onClick = { onEvent(AudioSettingsEvent.SaveProvider) },
+                enabled = !state.testing,
                 modifier = Modifier.weight(1f)
             ) {
                 Text(text = stringResource(R.string.settings_action_save))
@@ -128,8 +140,10 @@ private fun PresetChips(form: AudioProviderForm, onEvent: (AudioSettingsEvent) -
 private fun ApiKeyField(
     form: AudioProviderForm,
     config: AudioTranscriptionConfig,
+    testing: Boolean,
     onEvent: (AudioSettingsEvent) -> Unit
 ) {
+    val keepsStoredKey = config.hasKey && sameAudioOrigin(form.baseUrl, config.baseUrl)
     OutlinedTextField(
         value = form.apiKey,
         onValueChange = { onEvent(AudioSettingsEvent.SetApiKey(it)) },
@@ -137,7 +151,7 @@ private fun ApiKeyField(
         label = { Text(text = stringResource(R.string.settings_audio_field_api_key)) },
         placeholder = {
             Text(
-                text = if (config.hasKey) {
+                text = if (keepsStoredKey) {
                     config.keyPreview
                 } else {
                     stringResource(R.string.settings_audio_api_key_placeholder)
@@ -146,11 +160,11 @@ private fun ApiKeyField(
         },
         singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password)
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Password, autoCorrectEnabled = false)
     )
     SettingsHint(
         stringResource(
-            if (config.hasKey) {
+            if (keepsStoredKey) {
                 R.string.settings_audio_api_key_keep
             } else {
                 R.string.settings_audio_api_key_optional
@@ -158,7 +172,7 @@ private fun ApiKeyField(
         )
     )
     if (config.hasKey) {
-        TextButton(onClick = { onEvent(AudioSettingsEvent.ClearApiKey) }) {
+        TextButton(onClick = { onEvent(AudioSettingsEvent.ClearApiKey) }, enabled = !testing) {
             Text(text = stringResource(R.string.settings_audio_action_clear_key))
         }
     }
@@ -220,10 +234,13 @@ private fun LanguageSelector(language: String, onSelect: (String) -> Unit) {
     ) {
         OutlinedTextField(
             value = custom,
-            onValueChange = { value -> custom = value.filter(Char::isLetter).take(2).lowercase(Locale.ROOT) },
+            onValueChange = { value ->
+                custom = value.filter { it in 'a'..'z' || it in 'A'..'Z' }.take(2).lowercase(Locale.ROOT)
+            },
             modifier = Modifier.weight(1f),
             label = { Text(text = stringResource(R.string.settings_audio_language_custom)) },
-            singleLine = true
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false)
         )
         TextButton(onClick = { onSelect(custom) }, enabled = custom.length == 2) {
             Text(text = stringResource(R.string.settings_audio_language_apply))

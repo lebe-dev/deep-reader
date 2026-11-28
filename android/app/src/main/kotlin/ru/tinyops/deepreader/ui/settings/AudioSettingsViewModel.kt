@@ -5,11 +5,13 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import java.util.Locale
 import javax.inject.Inject
+import kotlin.coroutines.cancellation.CancellationException
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import ru.tinyops.deepreader.data.audio.AudioTranscriptionClient
 import ru.tinyops.deepreader.data.audio.TestConnectionResult
 import ru.tinyops.deepreader.data.audio.YoutubeAudioExtractor
@@ -17,6 +19,7 @@ import ru.tinyops.deepreader.data.audio.YtDlpUpdateResult
 import ru.tinyops.deepreader.data.prefs.AudioProviderPreset
 import ru.tinyops.deepreader.data.prefs.AudioTranscriptionConfig
 import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
+import ru.tinyops.deepreader.data.prefs.sameAudioOrigin
 
 /** Provider values being edited; the key stays in memory until it is saved. */
 data class AudioProviderForm(
@@ -123,8 +126,8 @@ class AudioSettingsViewModel @Inject constructor(
     @Suppress("CyclomaticComplexMethod")
     fun onEvent(event: AudioSettingsEvent) {
         when (event) {
-            is AudioSettingsEvent.SetBaseUrl -> updateForm { it.copy(baseUrl = event.value) }
-            is AudioSettingsEvent.SetModel -> updateForm { it.copy(model = event.value) }
+            is AudioSettingsEvent.SetBaseUrl -> updateForm { it.copy(baseUrl = event.value, error = null) }
+            is AudioSettingsEvent.SetModel -> updateForm { it.copy(model = event.value, error = null) }
             is AudioSettingsEvent.SetApiKey -> updateForm { it.copy(apiKey = event.value) }
             is AudioSettingsEvent.ApplyPreset -> applyPreset(event.preset)
             AudioSettingsEvent.SaveProvider -> launchAction { saveProvider() }
@@ -138,13 +141,14 @@ class AudioSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Fills the endpoint and model of [preset], keeping the key that is stored or typed. */
+    /** Fills the endpoint and model of [preset], keeping any typed key in the form. */
     internal fun applyPreset(preset: AudioProviderPreset) {
         updateForm { it.copy(baseUrl = preset.baseUrl, model = preset.model, error = null) }
     }
 
     /** Validates the form and writes base URL, model, and an optionally new key. */
     internal suspend fun saveProvider() {
+        if (_state.value.testing) return
         val form = _state.value.form
         val baseUrl = form.baseUrl.trim()
         val model = form.model.trim()
@@ -158,17 +162,27 @@ class AudioSettingsViewModel @Inject constructor(
         }
         val typedKey = form.apiKey.trim()
         configStore.update { current ->
+            val resolvedKey = when {
+                typedKey.isNotEmpty() -> typedKey
+                sameAudioOrigin(baseUrl, current.baseUrl) -> current.apiKey
+                else -> ""
+            }
             current.copy(
                 baseUrl = baseUrl,
                 model = model,
-                apiKey = if (typedKey.isEmpty()) current.apiKey else typedKey
+                apiKey = resolvedKey
             )
         }
         updateForm { it.copy(baseUrl = baseUrl, model = model, apiKey = "", error = null) }
         _state.update { it.copy(notice = AudioNotice.SettingsSaved) }
     }
 
-    /** Probes the provider with the form values and a stored key when the field is blank. */
+    /**
+     * Probes the provider with the form values.
+     *
+     * A blank key field reuses the stored key only when the base URL still
+     * targets the same origin, so credentials are never sent to another host.
+     */
     internal suspend fun testConnection() {
         if (_state.value.testing) return
         val form = _state.value.form
@@ -183,10 +197,16 @@ class AudioSettingsViewModel @Inject constructor(
             return
         }
         val stored = configStore.snapshot()
+        val typedKey = form.apiKey.trim()
+        val resolvedKey = when {
+            typedKey.isNotEmpty() -> typedKey
+            sameAudioOrigin(baseUrl, stored.baseUrl) -> stored.apiKey
+            else -> ""
+        }
         val config = stored.copy(
             baseUrl = baseUrl,
             model = model,
-            apiKey = form.apiKey.trim().ifEmpty { stored.apiKey }
+            apiKey = resolvedKey
         )
         updateForm { it.copy(error = null) }
         _state.update { it.copy(testing = true) }
@@ -200,6 +220,7 @@ class AudioSettingsViewModel @Inject constructor(
 
     /** Removes the stored key without touching the endpoint or the model. */
     internal suspend fun clearApiKey() {
+        if (_state.value.testing) return
         configStore.clearApiKey()
         updateForm { it.copy(apiKey = "") }
         _state.update { it.copy(notice = AudioNotice.KeyCleared) }
@@ -229,8 +250,15 @@ class AudioSettingsViewModel @Inject constructor(
     }
 
     /** Reads the installed yt-dlp version for the extractor card. */
+    @Suppress("TooGenericExceptionCaught")
     internal suspend fun loadExtractorVersion() {
-        val version = extractor.installedVersion()
+        val version = try {
+            extractor.installedVersion()
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            null
+        }
         _state.update { it.copy(ytDlpVersion = version, ytDlpVersionLoaded = true) }
     }
 
@@ -282,6 +310,7 @@ class AudioSettingsViewModel @Inject constructor(
     }
 
     private fun updateForm(update: (AudioProviderForm) -> AudioProviderForm) {
+        formLoaded = true
         _state.update { current -> current.copy(form = update(current.form)) }
     }
 
@@ -290,8 +319,15 @@ class AudioSettingsViewModel @Inject constructor(
     }
 }
 
-/** Whether [raw] is an http or https address with a non-empty host part. */
-internal fun isAudioBaseUrlValid(raw: String): Boolean = HTTP_URL.matches(raw.trim())
+/** Whether [raw] is a syntactically valid http or https URL with a non-empty host. */
+internal fun isAudioBaseUrlValid(raw: String): Boolean {
+    val trimmed = raw.trim()
+    if (trimmed.isEmpty() || trimmed.any { it.isWhitespace() || it.isISOControl() }) return false
+    val scheme = trimmed.substringBefore("://", missingDelimiterValue = "")
+    if (!scheme.equals("http", ignoreCase = true) && !scheme.equals("https", ignoreCase = true)) return false
+    val parsed = trimmed.toHttpUrlOrNull() ?: return false
+    return parsed.host.isNotBlank()
+}
 
 /** Whether [value] is "auto" or a two-letter ISO-639-1 code. */
 internal fun isAudioLanguageValid(value: String): Boolean = value == AudioTranscriptionConfig.LANGUAGE_AUTO ||
@@ -308,4 +344,3 @@ private fun TestConnectionResult.toNotice(): AudioNotice = when (this) {
 }
 
 private const val ISO_LANGUAGE_CODE_LENGTH = 2
-private val HTTP_URL = Regex("""^https?://\S+$""")

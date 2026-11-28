@@ -582,7 +582,8 @@ class SettingsViewModelTest {
 
 /** Extractor stub: the storage tests only measure and delete cached audio. */
 private class NoopYoutubeAudioExtractor : YoutubeAudioExtractor {
-    override suspend fun probe(canonicalUrl: String): VideoProbeMetadata = error("probe is not used here")
+    override suspend fun probe(canonicalUrl: String, processId: String): VideoProbeMetadata =
+        error("probe is not used here")
 
     override suspend fun downloadAudio(
         canonicalUrl: String,

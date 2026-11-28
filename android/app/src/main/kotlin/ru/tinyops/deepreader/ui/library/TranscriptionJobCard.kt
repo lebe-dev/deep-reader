@@ -11,6 +11,8 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -73,7 +75,10 @@ fun TranscriptionJobCard(job: TranscriptionJobEntity, actions: TranscriptionJobA
     ) {
         Row(verticalAlignment = Alignment.Top) {
             TranscriptionJobTitle(job = job, modifier = Modifier.weight(1f))
-            if (isActive) TranscriptionStageBadge(stage = job.progressStage)
+            if (isActive && job.progressStage.isNotBlank()) {
+                Spacer(Modifier.width(8.dp))
+                TranscriptionStageBadge(stage = job.progressStage)
+            }
         }
         if (isActive) {
             TranscriptionJobProgress(percent = job.progressPercent)
@@ -152,7 +157,11 @@ private fun TranscriptionJobProgress(percent: Int?) {
 private fun TranscriptionStageBadge(stage: String) {
     if (stage.isBlank()) return
     val colors = MaterialTheme.colorScheme
-    Surface(color = colors.secondaryContainer, shape = RoundedCornerShape(6.dp)) {
+    Surface(
+        color = colors.secondaryContainer,
+        shape = RoundedCornerShape(6.dp),
+        modifier = Modifier.widthIn(max = MAX_STAGE_BADGE_WIDTH)
+    ) {
         Row(
             modifier = Modifier.padding(horizontal = 8.dp, vertical = 3.dp),
             verticalAlignment = Alignment.CenterVertically
@@ -199,3 +208,5 @@ private fun TranscriptionOutcome(status: String, error: String) {
         )
     }
 }
+
+private val MAX_STAGE_BADGE_WIDTH = 168.dp

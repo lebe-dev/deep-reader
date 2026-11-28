@@ -21,7 +21,7 @@ internal object TranscriptText {
         "thanks for watching",
         "please subscribe",
         "subscribe to my channel",
-        "subtitles by the amaraorg community"
+        "subtitles by the amara.org community"
     )
 
     /** Single words that are hallucinations when they merely echo an edge. */

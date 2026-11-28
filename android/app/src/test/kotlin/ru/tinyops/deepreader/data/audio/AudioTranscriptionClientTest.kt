@@ -1,5 +1,6 @@
 package ru.tinyops.deepreader.data.audio
 
+import java.io.File
 import java.net.InetAddress
 import java.net.ServerSocket
 import java.nio.ByteBuffer
@@ -11,6 +12,11 @@ import kotlin.test.assertFailsWith
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.async
+import kotlinx.coroutines.cancelAndJoin
+import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.runTest
 import kotlinx.serialization.json.addJsonObject
 import kotlinx.serialization.json.buildJsonObject
@@ -75,6 +81,88 @@ class AudioTranscriptionClientTest {
     @Test
     fun aBlankBaseUrlIsRejected() {
         assertFailsWith<AudioTranscriptionError.ProviderError> { resolveTranscriptionEndpoint("   ") }
+        assertFailsWith<AudioTranscriptionError.ProviderError> { resolveTranscriptionEndpoint("https:///") }
+        assertFailsWith<AudioTranscriptionError.ProviderError> { resolveTranscriptionEndpoint("not-a-url") }
+    }
+
+    @Test
+    fun silentChunkReturnsEmptySegmentsInsteadOfFailing() = runTest {
+        server.enqueue(jsonResponse("""{"text":"","segments":[]}"""))
+
+        val transcript = transcribe(audioConfig())
+
+        assertEquals("", transcript.text)
+        assertTrue(transcript.segments.isEmpty())
+    }
+
+    @Test
+    fun unexpectedJsonObjectFailsWithoutLeakingRawPayload() = runTest {
+        server.enqueue(jsonResponse("""{"status":"error","detail":"secret-transcript-snippet"}"""))
+
+        val error = assertFailsWith<AudioTranscriptionError.ProviderError> { transcribe(audioConfig()) }
+
+        assertNull(error.cause)
+        assertFalse(error.message.orEmpty().contains("secret-transcript-snippet"))
+    }
+
+    @Test
+    fun transcribeChunkFileStreamsFromDisk() = runTest {
+        server.enqueue(verboseResponse())
+        val chunkFile = File.createTempFile("chunk_stream_", ".mp3").apply {
+            writeBytes(audioBytes)
+            deleteOnExit()
+        }
+
+        val transcript = client.transcribeChunkFile(
+            config = audioConfig(),
+            audioFile = chunkFile,
+            chunkDurationSec = CHUNK_DURATION_SEC
+        )
+
+        assertEquals("Hello world. Second part.", transcript.text)
+        val body = nextRequestBody()
+        assertTrue(body.contains("filename=\"${chunkFile.name}\""))
+    }
+
+    @Test
+    fun testConnectionRejectsMalformedUrlAndInvalidKeyWithoutCrashing() = runTest {
+        val urlResult = client.testConnection(audioConfig(baseUrl = "https:///"))
+        assertTrue(urlResult is TestConnectionResult.Error)
+
+        val keyResult = client.testConnection(audioConfig(apiKey = "sk-bad\nheader"))
+        assertTrue(keyResult is TestConnectionResult.Error)
+        assertEquals(0, server.requestCount)
+    }
+
+    @Test
+    fun openRouterConnectionTestFallsBackToInlineAudioOn415() = runTest {
+        server.enqueue(MockResponse().setResponseCode(415))
+        server.enqueue(jsonResponse("""{"text":""}"""))
+
+        val result = client.testConnection(audioConfig(baseUrl = openRouterBaseUrl()))
+
+        assertEquals(TestConnectionResult.Ok, result)
+        assertEquals(2, server.requestCount)
+        nextRequest()
+        val fallback = nextRequest()
+        assertTrue(fallback.getHeader("Content-Type").orEmpty().startsWith("application/json"))
+        val body = fallback.body.readUtf8()
+        assertTrue(body.contains("\"input_audio\""))
+        assertTrue(body.contains("\"format\":\"wav\""))
+    }
+
+    @Test
+    fun coroutineCancellationCancelsInFlightHttpRequest() = runBlocking<Unit> {
+        server.enqueue(MockResponse().setSocketPolicy(SocketPolicy.NO_RESPONSE))
+        val job = async(Dispatchers.IO) {
+            client.transcribeChunk(audioConfig(), audioBytes, CHUNK_DURATION_SEC)
+        }
+        server.takeRequest(TEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+
+        job.cancelAndJoin()
+
+        assertTrue(job.isCancelled)
+        assertFailsWith<CancellationException> { job.await() }
     }
 
     @Test

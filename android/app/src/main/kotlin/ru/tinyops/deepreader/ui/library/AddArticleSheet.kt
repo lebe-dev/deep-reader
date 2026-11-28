@@ -126,7 +126,10 @@ fun AddArticleSheet(
                     if (error != null) error = addSheetError(currentMode, url, value, sourceUrl)
                 },
                 onDone = { submit() },
-                onUseYouTube = { currentMode = AddArticleMode.YOUTUBE },
+                onUseYouTube = {
+                    currentMode = AddArticleMode.YOUTUBE
+                    error = null
+                },
                 onOpenAudioSettings = onOpenAudioSettings
             )
             error?.let { failure ->

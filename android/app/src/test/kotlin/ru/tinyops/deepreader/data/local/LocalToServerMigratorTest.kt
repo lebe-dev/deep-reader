@@ -38,6 +38,7 @@ import ru.tinyops.deepreader.data.db.ThreadCollapseEntity
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.data.repo.TranscriptionQueueCleaner
 import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.SyncHarness
@@ -61,6 +62,7 @@ class LocalToServerMigratorTest {
     private lateinit var scope: CoroutineScope
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var migrator: LocalToServerMigrator
+    private var transcriptionClears = 0
 
     private val database get() = harness.database
     private val serverUrl get() = harness.server.url("/").toString().trimEnd('/')
@@ -447,6 +449,7 @@ class LocalToServerMigratorTest {
         assertEquals(0, database.vocabDao().count())
         assertEquals(0, database.pendingTranslationDao().count())
         assertFalse(database.localLookupDedupeDao().contains("local-1", "word", 0))
+        assertEquals(1, transcriptionClears)
         assertEquals(AppMode.SERVER, harness.authStore.snapshot().mode)
         assertEquals("/api/config", harness.takeRequest().requestUrl?.encodedPath)
     }
@@ -494,7 +497,8 @@ class LocalToServerMigratorTest {
         syncEngine = harness.engine,
         syncWorkScheduler = scheduler,
         localPipelineScheduler = localScheduler,
-        uploads = uploads
+        uploads = uploads,
+        transcriptionCleaner = TranscriptionQueueCleaner { transcriptionClears++ }
     )
 
     private fun LookupEvent.spread(): Int = entryKey.hashCode() and 0x1FFFFFFF

@@ -62,7 +62,7 @@ class EncryptedAudioConfigStoreTest {
         assertEquals(AudioTranscriptionConfig.DEFAULT_LANGUAGE, config.language)
         assertTrue(config.includeTimestamps)
         assertFalse(config.wifiOnly)
-        assertTrue(config.isConfigured)
+        assertFalse(config.isConfigured)
         assertFalse(config.hasKey)
         assertEquals("", config.keyPreview)
     }
@@ -183,7 +183,31 @@ class EncryptedAudioConfigStoreTest {
     fun configWithoutEndpointOrModelIsNotConfigured() {
         assertFalse(AudioTranscriptionConfig(baseUrl = "").isConfigured)
         assertFalse(AudioTranscriptionConfig(model = "  ").isConfigured)
-        assertTrue(AudioTranscriptionConfig().isConfigured)
+        assertFalse(AudioTranscriptionConfig().isConfigured)
+        assertFalse(
+            AudioTranscriptionConfig(
+                baseUrl = AudioProviderPreset.OPENAI.baseUrl,
+                model = AudioProviderPreset.OPENAI.model,
+                apiKey = ""
+            ).isConfigured
+        )
+        assertTrue(AudioTranscriptionConfig(apiKey = "sk-openrouter").isConfigured)
+        assertTrue(
+            AudioTranscriptionConfig(
+                baseUrl = "http://192.168.1.5:8000/v1",
+                model = "whisper-local",
+                apiKey = ""
+            ).isConfigured
+        )
+    }
+
+    @Test
+    fun sameAudioOriginComparesSchemeHostAndPort() {
+        assertTrue(sameAudioOrigin("https://api.openai.com/v1", "https://api.openai.com/v1/audio/transcriptions"))
+        assertFalse(sameAudioOrigin("https://api.openai.com/v1", "https://api.groq.com/openai/v1"))
+        assertFalse(sameAudioOrigin("https://api.openai.com/v1", "http://api.openai.com/v1"))
+        assertFalse(sameAudioOrigin("http://localhost:8000/v1", "http://localhost:9000/v1"))
+        assertFalse(sameAudioOrigin("not-a-url", "https://api.openai.com/v1"))
     }
 
     @Test

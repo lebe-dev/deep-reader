@@ -40,6 +40,7 @@ import ru.tinyops.deepreader.data.db.VocabEntryEntity
 import ru.tinyops.deepreader.data.nowIsoTimestamp
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.data.repo.TranscriptionQueueCleaner
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.work.LocalPipelineScheduler
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
@@ -166,6 +167,7 @@ private fun emptyImportResponse(code: Int): Nothing = throw ApiError.ServerError
  * travel as idempotent lookup events, so a repeated run never double counts.
  * The local library is removed only after every upload step succeeded.
  */
+@Suppress("LongParameterList")
 @Singleton
 class LocalToServerMigrator @Inject constructor(
     private val apiFactory: MigrationApiFactory,
@@ -175,7 +177,8 @@ class LocalToServerMigrator @Inject constructor(
     private val syncEngine: SyncEngine,
     private val syncWorkScheduler: SyncWorkScheduler,
     private val localPipelineScheduler: LocalPipelineScheduler,
-    private val uploads: ArticleUploadStrategy
+    private val uploads: ArticleUploadStrategy,
+    private val transcriptionCleaner: TranscriptionQueueCleaner = TranscriptionQueueCleaner { }
 ) {
     /** Outcome of a migration attempt. [finalized] is false when the switch did not happen. */
     data class Report(
@@ -241,6 +244,7 @@ class LocalToServerMigrator @Inject constructor(
     suspend fun replaceWithServer(session: CandidateSession, onProgress: (String) -> Unit): Report {
         onProgress(FRESH_MESSAGE)
         localPipelineScheduler.cancelAllLocalWork()
+        transcriptionCleaner.cancelAllAndClear()
         syncEngine.runExclusive {
             database.withTransaction {
                 database.localStoreDao().deleteMissingArticles(emptyList())

@@ -10,6 +10,7 @@ import kotlinx.coroutines.withContext
 import kotlinx.coroutines.withTimeoutOrNull
 import ru.tinyops.deepreader.core.ingest.UrlNormalizer
 import ru.tinyops.deepreader.core.model.SettingsDefaults
+import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.ArticleFetchResult
 import ru.tinyops.deepreader.data.api.DeepReaderApi
@@ -203,12 +204,13 @@ class ServerToLocalMigrator @Inject constructor(
     }
 
     private suspend fun localUrlHash(meta: ArticleMetaEntity): String? {
-        if (meta.sourceUrl.isNotBlank()) {
+        if (meta.sourceType != SourceType.AUDIO && meta.sourceUrl.isNotBlank()) {
             return runCatching { UrlNormalizer.urlHash(UrlNormalizer.normalizeUrl(meta.sourceUrl)) }.getOrNull()
         }
         val text = database.articlePayloadDao().getById(meta.id)?.originalText
         if (text.isNullOrBlank()) return null
-        return runCatching { UrlNormalizer.urlHash(TEXT_HASH_PREFIX + text) }.getOrNull()
+        val content = if (meta.sourceType == SourceType.AUDIO) text.trim() else text
+        return runCatching { UrlNormalizer.urlHash(TEXT_HASH_PREFIX + content) }.getOrNull()
     }
 
     /** Ends the server session when reachable, ignoring every failure. */

@@ -166,29 +166,90 @@ class ArticleRepository @Inject constructor(
     /**
      * Hands a finished audio transcript to the library.
      *
-     * In server mode the entry is inserted inside the caller's transaction, so a
-     * worker can remove its job row in the same commit, and the drain is requested
-     * right after. In standalone mode the article is stored locally and the
-     * pipeline is scheduled.
+     * Tokenization and mode lookup run before opening the database transaction
+     * so SQLite locks stay short, and follow-up workers are scheduled only after
+     * the commit lands.
      */
     suspend fun handoffAudioTranscript(text: String, title: String, url: String, author: String) {
-        if (authStore.isLocalMode()) {
-            addLocalText(text, title, url, author, SourceType.AUDIO)
-            return
-        }
+        val prepared = prepareAudioHandoff(text = text, title = title, url = url, author = author)
         database.withTransaction {
-            outboxWriter.insertOnly(
-                OutboxKind.ADD_TEXT,
+            insertAudioHandoff(prepared)
+        }
+        afterAudioHandoff(prepared)
+    }
+
+    /** Prepares mode lookup and tokenization outside any database transaction. */
+    internal suspend fun prepareAudioHandoff(
+        text: String,
+        title: String,
+        url: String,
+        author: String
+    ): PreparedAudioHandoff {
+        val trimmedText = text.trim()
+        val cappedAuthor = capAuthor(author)
+        if (!authStore.isLocalMode()) {
+            return PreparedAudioHandoff.Server(
                 OutboxPayload.AddText(
-                    text = text,
+                    text = trimmedText,
                     title = title,
                     url = url,
-                    author = author,
+                    author = cappedAuthor,
                     sourceType = SourceType.AUDIO
                 )
             )
         }
-        outboxWriter.scheduleDrain()
+        val normalizedUrl = normalizeOptionalUrl(url)
+        val urlHash = UrlNormalizer.urlHash(TEXT_HASH_PREFIX + trimmedText)
+        val tokens = tokenize(trimmedText)
+        val resolvedTitle = title.ifBlank { UrlNormalizer.deriveTitle(trimmedText) }
+        return PreparedAudioHandoff.Local(
+            url = normalizedUrl.orEmpty(),
+            urlHash = urlHash,
+            title = resolvedTitle,
+            text = trimmedText,
+            tokens = tokens,
+            author = cappedAuthor
+        )
+    }
+
+    /** Inserts a prepared audio transcript inside an active caller transaction. */
+    internal suspend fun insertAudioHandoff(prepared: PreparedAudioHandoff) {
+        when (prepared) {
+            is PreparedAudioHandoff.Server -> outboxWriter.insertOnly(OutboxKind.ADD_TEXT, prepared.payload)
+            is PreparedAudioHandoff.Local -> {
+                if (database.articleMetaDao().getByUrlHash(prepared.urlHash) != null) return
+                val articleId = UlidGenerator.next()
+                database.articleMetaDao().upsert(
+                    fetchedLocalArticle(
+                        id = articleId,
+                        url = prepared.url,
+                        urlHash = prepared.urlHash,
+                        title = prepared.title,
+                        tokenCount = prepared.tokens.size,
+                        author = prepared.author,
+                        sourceType = SourceType.AUDIO
+                    )
+                )
+                database.articlePayloadDao().upsert(
+                    fetchedLocalPayload(
+                        id = articleId,
+                        title = prepared.title,
+                        text = prepared.text,
+                        tokens = prepared.tokens,
+                        author = prepared.author,
+                        sourceType = SourceType.AUDIO
+                    )
+                )
+            }
+        }
+    }
+
+    /** Schedules the mode-appropriate background work after the handoff transaction commits. */
+    internal fun afterAudioHandoff(prepared: PreparedAudioHandoff) {
+        when (prepared) {
+            is PreparedAudioHandoff.Server -> outboxWriter.scheduleDrain()
+            is PreparedAudioHandoff.Local -> localPipelineScheduler.schedulePipeline()
+        }
     }
 
     /**
@@ -202,6 +263,7 @@ class ArticleRepository @Inject constructor(
     private suspend fun addLocalText(text: String, title: String, url: String, author: String, sourceType: String) {
         val audio = sourceType == SourceType.AUDIO
         val body = if (audio) text.trim() else text
+        val cappedAuthor = capAuthor(author)
         val normalizedUrl = normalizeOptionalUrl(url)
         val urlHash = if (!audio && normalizedUrl != null) {
             UrlNormalizer.urlHash(normalizedUrl)
@@ -221,12 +283,12 @@ class ArticleRepository @Inject constructor(
                     urlHash = urlHash,
                     title = resolvedTitle,
                     tokenCount = tokens.size,
-                    author = author,
+                    author = cappedAuthor,
                     sourceType = sourceType
                 )
             )
             database.articlePayloadDao().upsert(
-                fetchedLocalPayload(articleId, resolvedTitle, body, tokens, author, sourceType)
+                fetchedLocalPayload(articleId, resolvedTitle, body, tokens, cappedAuthor, sourceType)
             )
         }
         localPipelineScheduler.schedulePipeline()
@@ -553,8 +615,30 @@ class ArticleRepository @Inject constructor(
         EnglishLemmatizer.annotate(Tokenizer.tokenize(text))
     }
 
+    private fun capAuthor(author: String): String {
+        val trimmed = author.trim()
+        if (trimmed.codePointCount(0, trimmed.length) <= MAX_AUTHOR_CODE_POINTS) return trimmed
+        val endOffset = trimmed.offsetByCodePoints(0, MAX_AUTHOR_CODE_POINTS)
+        return trimmed.substring(0, endOffset).trim()
+    }
+
     private companion object {
         const val TEXT_HASH_PREFIX = "text:"
         const val HTTP_NOT_FOUND = 404
+        const val MAX_AUTHOR_CODE_POINTS = 200
     }
+}
+
+/** Pre-tokenized or server-bound audio transcript ready to commit inside a Room transaction. */
+internal sealed interface PreparedAudioHandoff {
+    data class Server(val payload: OutboxPayload.AddText) : PreparedAudioHandoff
+
+    data class Local(
+        val url: String,
+        val urlHash: String,
+        val title: String,
+        val text: String,
+        val tokens: List<Token>,
+        val author: String
+    ) : PreparedAudioHandoff
 }

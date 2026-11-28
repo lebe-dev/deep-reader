@@ -56,14 +56,26 @@ object AuthCiphers {
     private const val MASTER_KEY_URI = "android-keystore://$MASTER_KEY_ALIAS"
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 
-    fun androidKeystore(context: Context): AuthCipher = TinkAuthCipher { aead(context) }
+    private val lock = Any()
+
+    @Volatile
+    private var sharedAead: Aead? = null
+
+    fun androidKeystore(context: Context): AuthCipher = TinkAuthCipher { aead(context.applicationContext) }
 
     /** Cipher for the audio config store, kept separate from the credentials. */
-    fun audioConfig(context: Context): AuthCipher = TinkAuthCipher(AUDIO_CONFIG_ASSOCIATED_DATA) { aead(context) }
+    fun audioConfig(context: Context): AuthCipher =
+        TinkAuthCipher(AUDIO_CONFIG_ASSOCIATED_DATA) { aead(context.applicationContext) }
 
     private fun aead(context: Context): Aead {
-        AeadConfig.register()
-        return keysetHandle(context).getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+        sharedAead?.let { return it }
+        return synchronized(lock) {
+            sharedAead?.let { return@synchronized it }
+            AeadConfig.register()
+            keysetHandle(context)
+                .getPrimitive(RegistryConfiguration.get(), Aead::class.java)
+                .also { sharedAead = it }
+        }
     }
 
     /**

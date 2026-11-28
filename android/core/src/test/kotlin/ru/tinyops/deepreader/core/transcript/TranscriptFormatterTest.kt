@@ -195,7 +195,8 @@ class TranscriptFormatterTest {
         val segments = listOf(
             segment(0.0, 1.0, "[Music]"),
             segment(1.0, 3.0, "Real words."),
-            segment(3.0, 4.0, "Thank you for watching.")
+            segment(3.0, 4.0, "Thank you for watching."),
+            segment(4.0, 5.0, "Subtitles by the Amara.org community")
         )
 
         val markdown = format(segments, includeTimestamps = false)

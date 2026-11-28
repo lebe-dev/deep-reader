@@ -16,7 +16,10 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -87,15 +90,15 @@ private fun RootGraph(
     modifier: Modifier = Modifier
 ) {
     val navController = rememberNavController()
-    val context = LocalContext.current
-    val breadcrumbs = remember(context) {
-        EntryPointAccessors.fromApplication(context.applicationContext, TelemetryEntryPoint::class.java)
-            .breadcrumbs()
+    var settingsRequestCounter by rememberSaveable { mutableLongStateOf(0L) }
+    val openSettingsSection: (String?) -> Unit = { section ->
+        settingsRequestCounter += 1L
+        navController.navigate(SettingsRoute(section = section, requestId = settingsRequestCounter)) {
+            popUpTo<LibraryRoute> { saveState = true }
+            launchSingleTop = true
+        }
     }
-    DisposableEffect(navController) {
-        breadcrumbs.attach(navController)
-        onDispose { breadcrumbs.detach(navController) }
-    }
+    AttachNavigationBreadcrumbs(navController)
     NavHost(
         navController = navController,
         startDestination = start.route(),
@@ -111,12 +114,8 @@ private fun RootGraph(
             ) { padding ->
                 LibraryScreen(
                     onOpenArticle = { articleId -> navController.navigate(ReaderRoute(articleId)) },
-                    onOpenModelSettings = {
-                        navController.navigate(SettingsRoute(SettingsSection.LLM.name)) { launchSingleTop = true }
-                    },
-                    onOpenAudioSettings = {
-                        navController.navigate(SettingsRoute(SettingsSection.AUDIO.name)) { launchSingleTop = true }
-                    },
+                    onOpenModelSettings = { openSettingsSection(SettingsSection.LLM.name) },
+                    onOpenAudioSettings = { openSettingsSection(SettingsSection.AUDIO.name) },
                     modifier = Modifier.padding(padding)
                 )
             }
@@ -141,8 +140,10 @@ private fun RootGraph(
                 theme = theme,
                 onThemeSelected = onThemeSelected
             ) { padding ->
+                val route = entry.toRoute<SettingsRoute>()
                 SettingsScreen(
-                    initialSection = entry.toRoute<SettingsRoute>().section.toSettingsSection(),
+                    initialSection = route.section.toSettingsSection(),
+                    sectionRequestId = route.requestId,
                     modifier = Modifier.padding(padding)
                 )
             }
@@ -160,8 +161,22 @@ private fun RootGraph(
         start = start,
         deepLink = deepLink,
         navController = navController,
+        onOpenSettings = openSettingsSection,
         onDeepLinkConsumed = onDeepLinkConsumed
     )
+}
+
+@Composable
+private fun AttachNavigationBreadcrumbs(navController: NavHostController) {
+    val context = LocalContext.current
+    val breadcrumbs = remember(context) {
+        EntryPointAccessors.fromApplication(context.applicationContext, TelemetryEntryPoint::class.java)
+            .breadcrumbs()
+    }
+    DisposableEffect(navController) {
+        breadcrumbs.attach(navController)
+        onDispose { breadcrumbs.detach(navController) }
+    }
 }
 
 @Composable
@@ -169,6 +184,7 @@ private fun DeepLinkEffect(
     start: AuthDestination,
     deepLink: DeepLink?,
     navController: NavHostController,
+    onOpenSettings: (String?) -> Unit,
     onDeepLinkConsumed: () -> Unit
 ) {
     LaunchedEffect(start, deepLink) {
@@ -178,9 +194,7 @@ private fun DeepLinkEffect(
                 launchSingleTop = true
             }
             DeepLink.Library -> navController.navigateToTopLevel(TopLevelDestination.LIBRARY)
-            is DeepLink.Settings -> navController.navigate(SettingsRoute(deepLink.section)) {
-                launchSingleTop = true
-            }
+            is DeepLink.Settings -> onOpenSettings(deepLink.section)
         }
         onDeepLinkConsumed()
     }

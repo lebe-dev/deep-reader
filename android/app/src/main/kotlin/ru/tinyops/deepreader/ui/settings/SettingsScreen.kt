@@ -12,6 +12,7 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
@@ -38,14 +39,21 @@ import ru.tinyops.deepreader.R
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     initialSection: SettingsSection = SettingsSection.READING,
+    sectionRequestId: Long = 0L,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val modeSwitch by viewModel.modeSwitchState.collectAsStateWithLifecycle()
     val sections = remember(state.mode) { settingsSectionsFor(state.mode) }
     var selectedName by rememberSaveable { mutableStateOf(initialSection.name) }
+    var handledRequestId by rememberSaveable { mutableLongStateOf(sectionRequestId) }
     val selectedIndex = sections.indexOfFirst { it.name == selectedName }.coerceAtLeast(0)
-    LaunchedEffect(initialSection) { selectedName = initialSection.name }
+    LaunchedEffect(initialSection, sectionRequestId) {
+        if (sectionRequestId != handledRequestId) {
+            selectedName = initialSection.name
+            handledRequestId = sectionRequestId
+        }
+    }
     LaunchedEffect(sections) {
         if (sections.none { it.name == selectedName }) selectedName = SettingsSection.READING.name
     }

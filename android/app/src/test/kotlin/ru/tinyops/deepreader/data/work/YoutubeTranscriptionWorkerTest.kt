@@ -4,9 +4,11 @@ import android.content.Context
 import androidx.room.Room
 import androidx.test.core.app.ApplicationProvider
 import androidx.work.ListenableWorker
+import androidx.work.WorkInfo
 import androidx.work.WorkerFactory
 import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.testing.WorkManagerTestInitHelper
 import androidx.work.workDataOf
 import java.io.File
 import java.util.UUID
@@ -102,6 +104,7 @@ class YoutubeTranscriptionWorkerTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        WorkManagerTestInitHelper.initializeTestWorkManager(context)
         database = Room.inMemoryDatabaseBuilder(context, DeepReaderDatabase::class.java)
             .allowMainThreadQueries()
             .build()
@@ -203,6 +206,7 @@ class YoutubeTranscriptionWorkerTest {
         assertTrue(payload.originalText.contains("## Introduction"))
         assertTrue(database.outboxDao().getAll().isEmpty())
         assertEquals(1, localScheduler.pipelineRequests)
+        assertEquals(0, syncScheduler.drainRequests)
         assertNull(database.transcriptionJobDao().getById(JOB_ID))
         assertFalse(workDir(JOB_ID).exists())
     }
@@ -218,7 +222,7 @@ class YoutubeTranscriptionWorkerTest {
         }
         insertJob()
 
-        assertEquals(ListenableWorker.Result.failure(), worker().doWork())
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
 
         val failed = requireNotNull(database.transcriptionJobDao().getById(JOB_ID))
         assertEquals(TranscriptionJobStatus.FAILED, failed.status)
@@ -251,6 +255,112 @@ class YoutubeTranscriptionWorkerTest {
         assertNull(database.transcriptionJobDao().getById(JOB_ID))
         assertEquals(OutboxKind.ADD_TEXT, database.outboxDao().getAll().single().kind)
         assertFalse(workDir(JOB_ID).exists())
+    }
+
+    @Test
+    fun drainModeContinuesToNextQueuedJobWhenTheFirstJobFails() = runBlocking {
+        insertJob(jobId = "job-a", createdAt = "2026-01-01T00:00:00Z")
+        insertJob(jobId = "job-b", createdAt = "2026-01-01T00:01:00Z")
+        repeat(CHUNK_FAILURE_ATTEMPTS) {
+            whisperServer.enqueue(MockResponse().setResponseCode(500))
+        }
+        whisperServer.enqueue(whisperAnswer("Second video transcript."))
+
+        assertEquals(ListenableWorker.Result.success(), drainWorker().doWork())
+
+        assertEquals(TranscriptionJobStatus.FAILED, database.transcriptionJobDao().getById("job-a")?.status)
+        assertNull(database.transcriptionJobDao().getById("job-b"))
+        val outbox = database.outboxDao().getAll().single()
+        val payload = OutboxPayloads.decode(outbox.payloadJson) as OutboxPayload.AddText
+        assertTrue(payload.text.contains("Second video transcript."))
+    }
+
+    @Test
+    fun silentTrailingChunkDoesNotFailMultiChunkTranscription() = runBlocking {
+        extractor.chunkDurations = listOf(5.0, 5.0)
+        extractor.metadata = METADATA.copy(durationSeconds = 10)
+        whisperServer.enqueue(whisperAnswer("Main speech content."))
+        whisperServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody("""{"text":"","segments":[]}""")
+        )
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        assertNull(database.transcriptionJobDao().getById(JOB_ID))
+        val payload = OutboxPayloads.decode(database.outboxDao().getAll().single().payloadJson) as OutboxPayload.AddText
+        assertTrue(payload.text.contains("Main speech content."))
+    }
+
+    @Test
+    fun exceptionAfterCancellationDoesNotOverwriteCancelledWithFailed() = runBlocking {
+        extractor.beforeDownload = { markStatus(JOB_ID, TranscriptionJobStatus.CANCELLED) }
+        extractor.downloadFailure = IllegalStateException("process terminated")
+        workDir(JOB_ID).mkdirs()
+        File(workDir(JOB_ID), "raw.webm").writeText("partial")
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        assertEquals(TranscriptionJobStatus.CANCELLED, database.transcriptionJobDao().getById(JOB_ID)?.status)
+        assertFalse(workDir(JOB_ID).exists())
+        assertTrue(telemetry.captures.isEmpty())
+    }
+
+    @Test
+    fun clearInactiveAudioCacheProtectsQueuedJobsAndResetsClearedCheckpoints() = runBlocking {
+        val queuedId = "queued-${UUID.randomUUID()}"
+        val failedId = "failed-${UUID.randomUUID()}"
+        insertJob(jobId = queuedId)
+        insertJob(jobId = failedId)
+        val failedJob = requireNotNull(database.transcriptionJobDao().getById(failedId))
+        database.transcriptionJobDao().upsert(
+            failedJob.copy(
+                status = TranscriptionJobStatus.FAILED,
+                chunksJson = """[{"index":0,"file_path":"/tmp/chunk_000.mp3",""" +
+                    """"offset_seconds":0.0,"duration_seconds":5.0,"size_bytes":10}]""",
+                completedChunksJson = """{"0":[{"startSec":0.0,"endSec":5.0,"text":"done"}]}"""
+            )
+        )
+        val queuedDir = workDir(queuedId).apply { mkdirs() }
+        File(queuedDir, "chunk_000.mp3").writeText("keep")
+        val failedDir = workDir(failedId).apply { mkdirs() }
+        File(failedDir, "chunk_000.mp3").writeText("drop")
+        val repository = TranscriptionRepository(context, database, extractor, configStore)
+
+        repository.clearInactiveAudioCache()
+
+        assertTrue(queuedDir.exists())
+        assertFalse(failedDir.exists())
+        val updatedFailed = requireNotNull(database.transcriptionJobDao().getById(failedId))
+        assertEquals("", updatedFailed.chunksJson)
+        assertEquals("", updatedFailed.completedChunksJson)
+    }
+
+    @Test
+    fun repositoryCancelsQueuedJobWithoutTouchingRunningJob() = runBlocking {
+        val repository = TranscriptionRepository(context, database, extractor, configStore)
+        val firstId = repository.enqueue(CANONICAL_URL).getOrThrow()
+        val secondId = repository.enqueue(CANONICAL_URL).getOrThrow()
+        markStatus(firstId, TranscriptionJobStatus.DOWNLOADING)
+
+        repository.cancel(secondId)
+
+        assertNull(database.transcriptionJobDao().getById(secondId))
+        assertEquals(TranscriptionJobStatus.DOWNLOADING, database.transcriptionJobDao().getById(firstId)?.status)
+        assertTrue(extractor.cancelledProcessIds.isEmpty())
+
+        repository.cancel(firstId)
+
+        assertEquals(TranscriptionJobStatus.CANCELLED, database.transcriptionJobDao().getById(firstId)?.status)
+        assertEquals(listOf(firstId), extractor.cancelledProcessIds)
+        val workInfos = androidx.work.WorkManager.getInstance(context)
+            .getWorkInfosForUniqueWork(TranscriptionRepository.QUEUE_NAME)
+            .get()
+        assertTrue(workInfos.all { it.state != WorkInfo.State.FAILED })
     }
 
     @Test
@@ -288,40 +398,49 @@ class YoutubeTranscriptionWorkerTest {
         assertTrue(repository.audioCacheBytes() > 0)
     }
 
-    private fun worker(): YoutubeTranscriptionWorker = TestListenableWorkerBuilder<YoutubeTranscriptionWorker>(
-        ApplicationProvider.getApplicationContext()
-    )
-        .setInputData(workDataOf(YoutubeTranscriptionWorker.KEY_JOB_ID to JOB_ID))
-        .setWorkerFactory(
-            object : WorkerFactory() {
-                override fun createWorker(
-                    appContext: Context,
-                    workerClassName: String,
-                    workerParameters: WorkerParameters
-                ): ListenableWorker? = if (workerClassName == YoutubeTranscriptionWorker::class.java.name) {
-                    YoutubeTranscriptionWorker(
-                        appContext,
-                        workerParameters,
-                        database,
-                        extractor,
-                        transcriptionClient,
-                        configStore,
-                        articleRepository,
-                        outboxWriter,
-                        syncEngine,
-                        network,
-                        telemetry,
-                        TranscriptionNotifications(appContext)
-                    )
-                } else {
-                    null
-                }
-            }
-        )
-        .build()
+    private fun worker(): YoutubeTranscriptionWorker =
+        buildWorker(workDataOf(YoutubeTranscriptionWorker.KEY_JOB_ID to JOB_ID))
 
-    private suspend fun insertJob(jobId: String = JOB_ID, title: String = "", durationSeconds: Int = 0) {
-        val now = "2026-01-01T00:00:00Z"
+    private fun drainWorker(): YoutubeTranscriptionWorker = buildWorker(workDataOf())
+
+    private fun buildWorker(data: androidx.work.Data): YoutubeTranscriptionWorker =
+        TestListenableWorkerBuilder<YoutubeTranscriptionWorker>(
+            ApplicationProvider.getApplicationContext()
+        )
+            .setInputData(data)
+            .setWorkerFactory(
+                object : WorkerFactory() {
+                    override fun createWorker(
+                        appContext: Context,
+                        workerClassName: String,
+                        workerParameters: WorkerParameters
+                    ): ListenableWorker? = if (workerClassName == YoutubeTranscriptionWorker::class.java.name) {
+                        YoutubeTranscriptionWorker(
+                            appContext,
+                            workerParameters,
+                            database,
+                            extractor,
+                            transcriptionClient,
+                            configStore,
+                            articleRepository,
+                            syncEngine,
+                            network,
+                            telemetry,
+                            TranscriptionNotifications(appContext)
+                        )
+                    } else {
+                        null
+                    }
+                }
+            )
+            .build()
+
+    private suspend fun insertJob(
+        jobId: String = JOB_ID,
+        title: String = "",
+        durationSeconds: Int = 0,
+        createdAt: String = "2026-01-01T00:00:00Z"
+    ) {
         database.transcriptionJobDao().upsert(
             TranscriptionJobEntity(
                 id = jobId,
@@ -338,8 +457,8 @@ class YoutubeTranscriptionWorkerTest {
                 chunksJson = "",
                 completedChunksJson = "",
                 workId = UUID.randomUUID().toString(),
-                createdAt = now,
-                updatedAt = now
+                createdAt = createdAt,
+                updatedAt = createdAt
             )
         )
     }
@@ -387,7 +506,7 @@ class YoutubeTranscriptionWorkerTest {
         val cancelledProcessIds = mutableListOf<String>()
         val producedChunks = mutableListOf<File>()
 
-        override suspend fun probe(canonicalUrl: String): VideoProbeMetadata {
+        override suspend fun probe(canonicalUrl: String, processId: String): VideoProbeMetadata {
             probeCalls++
             return metadata
         }

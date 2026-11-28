@@ -1,6 +1,7 @@
 package ru.tinyops.deepreader.data.prefs
 
 import kotlinx.serialization.Serializable
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 
 /**
  * Audio transcription provider settings held in the encrypted config store.
@@ -18,7 +19,17 @@ data class AudioTranscriptionConfig(
     val includeTimestamps: Boolean = true,
     val wifiOnly: Boolean = false
 ) {
-    val isConfigured: Boolean get() = baseUrl.isNotBlank() && model.isNotBlank()
+    /**
+     * Whether this config is ready to transcribe without guaranteed auth failure.
+     *
+     * Built-in cloud hosts always require an API key; custom self-hosted
+     * endpoints only need a valid base URL and a model name.
+     */
+    val isConfigured: Boolean
+        get() {
+            if (baseUrl.isBlank() || model.isBlank()) return false
+            return hasKey || !requiresApiKey(baseUrl)
+        }
 
     val hasKey: Boolean get() = apiKey.isNotBlank()
 
@@ -38,7 +49,26 @@ data class AudioTranscriptionConfig(
 
         /** Requests leave the language unset, letting the provider detect it. */
         const val LANGUAGE_AUTO: String = "auto"
+
+        private val KEY_REQUIRED_HOSTS: Set<String> = setOf(
+            "openrouter.ai",
+            "api.openai.com",
+            "api.groq.com"
+        )
+
+        /** Whether [baseUrl] targets a hosted preset that always requires an API key. */
+        fun requiresApiKey(baseUrl: String): Boolean {
+            val host = baseUrl.trim().toHttpUrlOrNull()?.host?.lowercase() ?: return false
+            return KEY_REQUIRED_HOSTS.any { required -> host == required || host.endsWith(".$required") }
+        }
     }
+}
+
+/** Whether two audio base URLs share the same scheme, host, and port. */
+fun sameAudioOrigin(firstBaseUrl: String, secondBaseUrl: String): Boolean {
+    val first = firstBaseUrl.trim().toHttpUrlOrNull() ?: return false
+    val second = secondBaseUrl.trim().toHttpUrlOrNull() ?: return false
+    return first.scheme == second.scheme && first.host == second.host && first.port == second.port
 }
 
 /** Ready-made audio provider presets offered by the settings screen. */

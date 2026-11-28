@@ -67,7 +67,7 @@ import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
  * The list is a reactive projection of Room, so background syncs and optimistic
  * actions update it without a reload. Pull-to-refresh runs the shared sync
  * engine in server mode and wakes the on-device pipeline in standalone mode;
- * adding an article opens [AddArticleSheet] in URL or text mode.
+ * adding an article opens [AddArticleSheet] in URL, text, or YouTube mode.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -80,6 +80,7 @@ fun LibraryScreen(
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var sheetMode by rememberSaveable { mutableStateOf<AddArticleMode?>(null) }
+    val requestNotificationPermission = rememberNotificationPermissionRequest()
     val actions = remember(onOpenArticle, viewModel) {
         ArticleCardActions(
             onOpen = onOpenArticle,
@@ -146,6 +147,7 @@ fun LibraryScreen(
             mode = mode,
             state = state,
             viewModel = viewModel,
+            requestNotificationPermission = requestNotificationPermission,
             onDismiss = { sheetMode = null },
             onOpenAudioSettings = {
                 sheetMode = null
@@ -161,10 +163,10 @@ private fun AddArticleSheetHost(
     mode: AddArticleMode,
     state: LibraryUiState,
     viewModel: LibraryViewModel,
+    requestNotificationPermission: () -> Unit,
     onDismiss: () -> Unit,
     onOpenAudioSettings: () -> Unit
 ) {
-    val requestNotificationPermission = rememberNotificationPermissionRequest()
     AddArticleSheet(
         mode = mode,
         budget = state.budget,

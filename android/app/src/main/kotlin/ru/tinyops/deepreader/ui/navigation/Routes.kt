@@ -29,7 +29,8 @@ data object WordsRoute
 /**
  * The settings hub, optionally opened on one section.
  *
- * [section] is the [SettingsSection] name a caller wants to show first.
+ * [section] is the [SettingsSection] name a caller wants to show first, and
+ * [requestId] distinguishes repeated jumps to the same section.
  */
 @Serializable
-data class SettingsRoute(val section: String? = null)
+data class SettingsRoute(val section: String? = null, val requestId: Long = 0L)
