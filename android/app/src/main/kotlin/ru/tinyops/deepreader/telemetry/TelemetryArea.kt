@@ -8,6 +8,7 @@ enum class TelemetryArea(val tag: String) {
     READER("reader"),
     VOCAB("vocab"),
     AUTH("auth"),
+    AUDIO("audio"),
     UI("ui"),
     WORK("work")
     ;

@@ -10,10 +10,12 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import java.io.File
 import javax.inject.Singleton
+import ru.tinyops.deepreader.data.prefs.AudioTranscriptionConfig
 import ru.tinyops.deepreader.data.prefs.AuthCiphers
 import ru.tinyops.deepreader.data.prefs.AuthState
 import ru.tinyops.deepreader.data.prefs.ProviderSecrets
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedAudioConfigDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedAuthDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 
@@ -43,5 +45,13 @@ object PreferencesModule {
         val file = File(context.filesDir, "auth/provider_secrets.enc")
         file.parentFile?.mkdirs()
         return createEncryptedProviderSecretsDataStore(file, AuthCiphers.androidKeystore(context))
+    }
+
+    @Provides
+    @Singleton
+    fun provideAudioTranscriptionConfig(@ApplicationContext context: Context): DataStore<AudioTranscriptionConfig> {
+        val file = File(context.filesDir, "auth/audio_config.pb")
+        file.parentFile?.mkdirs()
+        return createEncryptedAudioConfigDataStore(file, AuthCiphers.audioConfig(context))
     }
 }
