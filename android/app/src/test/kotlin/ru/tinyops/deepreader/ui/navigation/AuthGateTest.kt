@@ -1,6 +1,7 @@
 package ru.tinyops.deepreader.ui.navigation
 
 import java.io.File
+import java.util.concurrent.TimeUnit
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -22,6 +23,7 @@ import ru.tinyops.deepreader.data.db.OutboxEntity
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
@@ -77,7 +79,42 @@ class AuthGateTest {
 
         gate.refresh()
 
+        assertEquals(AppMode.UNCONFIGURED, harness.authStore.snapshot().mode)
         assertEquals(AuthGateState.Ready(AuthDestination.CONNECT), gate.state.value)
+        assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun localModeWithoutASessionStartsAtTheLibrary() = runBlocking {
+        harness.authStore.clearAll()
+        harness.authStore.setMode(AppMode.LOCAL)
+
+        gate.refresh()
+
+        assertEquals(AuthGateState.Ready(AuthDestination.LIBRARY), gate.state.value)
+    }
+
+    @Test
+    fun localModeNeverSyncsEvenWithAStoredSession() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        networkMonitor.isOnline.value = true
+
+        gate.refresh()
+
+        assertEquals(AuthGateState.Ready(AuthDestination.LIBRARY), gate.state.value)
+        assertNull(harness.server.takeRequest(200, TimeUnit.MILLISECONDS))
+    }
+
+    @Test
+    fun serverModeAfterLocalProbesTheServer() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        harness.authStore.setMode(AppMode.SERVER)
+        harness.authStore.clearSession()
+        harness.enqueue(anonymousConfigJson(initialized = true))
+
+        gate.refresh()
+
+        assertEquals(AuthGateState.Ready(AuthDestination.LOGIN), gate.state.value)
     }
 
     @Test

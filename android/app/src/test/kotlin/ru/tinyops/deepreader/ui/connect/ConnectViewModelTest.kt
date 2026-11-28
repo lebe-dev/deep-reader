@@ -16,8 +16,11 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.CefrLevel
+import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.data.auth.AuthRepository
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
@@ -183,7 +186,53 @@ class ConnectViewModelTest {
         assertTrue(harness.authStore.snapshot().passkeyEnabled)
     }
 
-    private fun viewModel(): ConnectViewModel = ConnectViewModel(repository, harness.authStore)
+    @Test
+    fun connectingSwitchesToServerMode() = runBlocking {
+        harness.authStore.clearAll()
+        harness.enqueue(anonymousConfigJson(initialized = true))
+        val viewModel = viewModel()
+
+        viewModel.onServerUrlChange(savedAddress())
+        viewModel.submit()
+
+        assertEquals(AppMode.SERVER, harness.authStore.snapshot().mode)
+    }
+
+    @Test
+    fun standaloneSeedsDefaultSettingsAndOpensTheLibrary() = runBlocking {
+        harness.authStore.clearAll()
+        val viewModel = viewModel()
+
+        viewModel.enterLocalMode()
+
+        val state = viewModel.state.value
+        assertEquals(AppMode.LOCAL, harness.authStore.snapshot().mode)
+        assertEquals(SettingsDefaults.defaultSettings(), harness.database.syncStateDao().get()?.settings)
+        assertEquals(AuthDestination.LIBRARY, state.destination)
+        assertFalse(state.connecting)
+        assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun standaloneKeepsAStoredSnapshotAndItsCursor() = runBlocking {
+        harness.authStore.clearAll()
+        harness.database.syncStateDao().upsert(
+            SyncStateEntity(
+                cursor = "cursor",
+                settings = SettingsDefaults.defaultSettings().copy(cefrLevel = CefrLevel.C1)
+            )
+        )
+        val viewModel = viewModel()
+
+        viewModel.enterLocalMode()
+
+        val stored = harness.database.syncStateDao().get()
+        assertEquals(CefrLevel.C1, stored?.settings?.cefrLevel)
+        assertEquals("cursor", stored?.cursor)
+        assertEquals(AuthDestination.LIBRARY, viewModel.state.value.destination)
+    }
+
+    private fun viewModel(): ConnectViewModel = ConnectViewModel(repository, harness.authStore, harness.database)
 
     private fun savedAddress(): String = harness.server.url("/").toString().trimEnd('/')
 }

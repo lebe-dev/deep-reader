@@ -44,6 +44,8 @@ import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
 import kotlinx.coroutines.launch
+import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.AuthState
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.share.ShareMode
@@ -60,8 +62,9 @@ import ru.tinyops.deepreader.ui.theme.ThemeVariant
  * Share sheet entry point for ACTION_SEND of `text/plain`.
  *
  * The activity reads the shared text once, shows a compact sheet over the
- * sending app, and queues the item in the outbox before finishing, so the user
- * never waits for the network.
+ * sending app, and stores the item before finishing, so the user never waits
+ * for the network. Local mode writes the article to the device and starts the
+ * on-device pipeline; server mode queues the item in the outbox.
  */
 @AndroidEntryPoint
 class ShareReceiverActivity : ComponentActivity() {
@@ -98,15 +101,14 @@ class ShareReceiverActivity : ComponentActivity() {
             }
         }
         lifecycleScope.launch {
-            val state = authStore.snapshot()
-            val ready = !state.serverUrl.isNullOrBlank() && state.isAuthenticated
-            authCheck = if (ready) AuthCheck.SignedIn else AuthCheck.SignedOut
+            authCheck = authStore.snapshot().toAuthCheck()
         }
     }
 
     private fun save(payload: SharePayload) {
         if (saving) return
         saving = true
+        val local = (authCheck as? AuthCheck.Ready)?.mode == AppMode.LOCAL
         lifecycleScope.launch {
             val queued = runCatching {
                 when (payload.mode) {
@@ -116,6 +118,8 @@ class ShareReceiverActivity : ComponentActivity() {
             }
             val message = when {
                 queued.isFailure -> R.string.share_save_failed
+                local && networkMonitor.isOnline.value -> R.string.share_saved_local
+                local -> R.string.share_saved_local_offline
                 networkMonitor.isOnline.value -> R.string.share_saved_online
                 else -> R.string.share_saved_offline
             }
@@ -133,13 +137,31 @@ class ShareReceiverActivity : ComponentActivity() {
     }
 }
 
-/** Whether the share target can queue an item for this account. */
+/** Whether the share target can store an item, and in which mode. */
 private sealed interface AuthCheck {
     data object Checking : AuthCheck
 
+    /** No mode chosen yet, so the app has to be set up first. */
+    data object NeedsSetup : AuthCheck
+
+    /** A server is configured, but this device holds no session. */
     data object SignedOut : AuthCheck
 
-    data object SignedIn : AuthCheck
+    /** Items are accepted and stored in [mode]. */
+    data class Ready(val mode: AppMode) : AuthCheck
+}
+
+private fun AuthState.toAuthCheck(): AuthCheck {
+    val ready = when (mode) {
+        AppMode.LOCAL -> true
+        AppMode.SERVER -> !serverUrl.isNullOrBlank() && isAuthenticated
+        AppMode.UNCONFIGURED -> false
+    }
+    return when {
+        ready -> AuthCheck.Ready(mode)
+        mode == AppMode.SERVER -> AuthCheck.SignedOut
+        else -> AuthCheck.NeedsSetup
+    }
 }
 
 @Composable
@@ -174,6 +196,7 @@ private fun ShareSheet(
                 when {
                     payload == null -> EmptyPayloadContent(onDismiss = onDismiss)
                     authCheck == AuthCheck.Checking -> CheckingContent()
+                    authCheck == AuthCheck.NeedsSetup -> SetupContent(onOpenApp = onOpenApp, onDismiss = onDismiss)
                     authCheck == AuthCheck.SignedOut -> SignedOutContent(onOpenApp = onOpenApp, onDismiss = onDismiss)
                     else -> ShareEditor(payload = payload, onSave = onSave, onDismiss = onDismiss)
                 }
@@ -250,6 +273,23 @@ private fun ShareEditor(payload: SharePayload, onSave: (SharePayload) -> Unit, o
         ) {
             Text(stringResource(R.string.share_save))
         }
+    }
+}
+
+@Composable
+private fun SetupContent(onOpenApp: () -> Unit, onDismiss: () -> Unit) {
+    SheetHeading(text = stringResource(R.string.share_setup_title))
+    Text(
+        text = stringResource(R.string.share_setup_body),
+        style = MaterialTheme.typography.bodyMedium,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
+    )
+    Spacer(Modifier.height(20.dp))
+    Button(onClick = onOpenApp, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.share_open_app))
+    }
+    TextButton(onClick = onDismiss, modifier = Modifier.fillMaxWidth()) {
+        Text(stringResource(R.string.share_cancel))
     }
 }
 
