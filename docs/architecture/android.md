@@ -15,6 +15,11 @@ flowchart LR
     Pipe --> Chat["ChatCompletionsClient"]
     Trans --> Chat
     Repo --> Img["ArticleImagePrefetcher"]
+    Repo --> TransRepo["TranscriptionRepository"]
+    TransRepo --> TWorker["YoutubeTranscriptionWorker"]
+    TWorker --> Ytdlp["yt-dlp + FFmpeg"]
+    TWorker --> Whisper["AudioTranscriptionClient"]
+    TWorker --> Room
     Sync["SyncEngine"] --> Outbox
     Sync --> Room
     Sync --> API["HTTP API (Retrofit)"]
@@ -22,6 +27,7 @@ flowchart LR
     Core[":core domain"] -.-> VM
     Core -.-> Sync
     Core -.-> Pipe
+    Core -.-> TWorker
 ```
 
 ## Modules
@@ -42,6 +48,7 @@ flowchart LR
 - `core/tokenize/`, `core/lemma/` - byte-offset tokenizer and the bundled English lemmatizer.
 - `core/markdown/`, `core/comments/` - Markdown cleanup and format detection, Hacker News thread rendering, and Markdown image URL discovery.
 - `core/enrich/` - bot-wall detection, chunk splitting, known-vocabulary filtering, normalization guard, enrichment sanitizing and merging, and prompt building.
+- `core/transcript/` - YouTube link parsing and validation, transcript formatting into Markdown chapters and timestamped paragraphs, and escaping that keeps spoken prose from being read as Markdown blocks.
 - `core/pipeline/` - built-in enrichment, summary, normalize, and translate prompts plus the default bot-wall signatures.
 
 The vocabulary normalization test reads `../internal/vocab/testdata/normalize_golden.json`, so Kotlin keys stay identical to the Go and TypeScript implementations.
@@ -64,17 +71,17 @@ The vocabulary normalization test reads `../internal/vocab/testdata/normalize_go
 
 ## Application Shell
 
-`DeepReaderApp` is the Hilt application: it installs Sentry when a DSN is configured, starts `SyncTriggers`, and provides the app-wide Coil image loader.
+`DeepReaderApp` is the Hilt application: it installs Sentry when a DSN is configured, starts `SyncTriggers`, sweeps orphaned transcription cache directories in the background, and provides the app-wide Coil image loader.
 
 `MainActivity` renders edge-to-edge Compose content and reads `deepreader://article/<id>` and `deepreader://library` intents.
 
-Navigation uses typed Compose routes (`ui/navigation/Routes.kt`): Connect, Setup, Login, Library, Reader, Words, and Settings. `SettingsRoute` carries an optional section name, so a hint can open the model settings directly.
+Navigation uses typed Compose routes (`ui/navigation/Routes.kt`): Connect, Setup, Login, Library, Reader, Words, and Settings. `SettingsRoute` carries an optional section name, so a hint can open a specific section. A `deepreader://settings/<section>` link opens the same hub from outside the app, which the library and the share sheet use to send the user straight to the audio provider settings when no Whisper provider is configured.
 
 `AppScaffold` provides a bottom `NavigationBar` on compact widths and a `NavigationRail` on medium and expanded widths, with a top app bar carrying the app mark and the quick theme switcher.
 
 ## Data Layer
 
-Room (`data/db/`, database `deep_reader.db`, schema version 2) stores:
+Room (`data/db/`, database `deep_reader.db`, schema version 3) stores:
 
 | Table | Contents |
 |---|---|
@@ -89,10 +96,13 @@ Room (`data/db/`, database `deep_reader.db`, schema version 2) stores:
 | `markdown_usage` | Daily `markdown.new` conversion budget |
 | `pending_translations` | Saved words and phrases waiting for an on-device translation |
 | `local_lookup_dedupe` | Counted lookup spans, so repeated taps are idempotent |
+| `transcription_jobs` | Queued, running, failed, and cancelled YouTube transcriptions with stage, progress, error, chapters, chunk manifest, and completed chunk checkpoint |
 
-Schema version 2 ships as an explicit `MIGRATION_1_2` (registered in `StorageModule`) that adds the three `articles_meta` columns, the `url_hash` index, and the four standalone tables. It keeps every existing row: the new columns start empty and the new tables are created empty. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.data.db.DeepReaderDatabase/2.json`.
+Room upgrades run through the explicit `MIGRATION_1_2` and `MIGRATION_2_3` registered in `StorageModule`; `MIGRATION_2_3` only creates `transcription_jobs`, so every article row survives. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.data.db.DeepReaderDatabase/3.json`.
 
 `EncryptedAuthStore` keeps the server URL, bearer token, username, passkey flag, and operation mode in a Tink-encrypted (AES-256-GCM) DataStore file outside Room, so clearing the article cache never signs the user out. `EncryptedProviderSecretsStore` keeps the standalone provider API keys in a second encrypted file at `files/auth/provider_secrets.enc`; Room only holds a masked `key_preview` and a `has_key` flag, and the key material never reaches the outbox, a log line, a crash report, or a backup archive.
+
+`EncryptedAudioConfigStore` keeps the audio transcription provider settings in a third Tink-encrypted DataStore file outside Room: base URL, model, API key, language, timestamp toggle, and the Wi-Fi-only option. The config is device-scoped and never synced, so each install points at its own Whisper endpoint; `AudioTranscriptionConfig` masks the key for display, omits it from `toString`, and offers OpenRouter, OpenAI, and Groq presets. Clearing the key keeps the endpoint and preferences, and clearing the article cache leaves the config intact.
 
 `DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, legend dismissal, last login name, background sync interval, image prefetch toggles, and the on-device pipeline settings (`localMarkdownNewEnabled`, `localMarkdownBaseUrl`, `localMarkdownDailyLimit`, `localNormalizeEnabled`, `localChunkTokensDefault`, `localMaxRetries`, `localRequestTimeoutSeconds`). Synced settings live in the `sync_state` snapshot instead; before the first sync delivers one, `SettingsRepository` falls back to `SettingsDefaults.defaultSettings()`, so the settings sections stay editable without a server.
 
@@ -151,6 +161,17 @@ The adapters live in `data/local/` and use the plain OkHttp client, so no Deep R
 - **`ReadabilityExtractor`** fetches the page with a capped body and redirect chain, resolves the canonical URL, and extracts title, byline, language, and prose with `Readability4J` and `Jsoup`.
 - **`ChatCompletionsClient`** resolves the active profile and key on every call, sends `POST {baseUrl}/chat/completions`, and omits the `Authorization` header for keyless local endpoints. It reproduces the server compatibility layer: a one-shot `json_object` fallback when a provider rejects `json_schema`, a one-shot retry without `temperature` (remembered per base URL and model), a bounded response, a capped error body for the raw-response dialog, and retryable versus permanent error classification. `normalize` and `translate` apply the same fail-open and sanitizing rules as the server.
 
+## Audio Transcription
+
+A YouTube link becomes an article through a job queue that runs on the device until the finished transcript is handed to the library.
+
+- **Queue (`TranscriptionRepository`)**: `YouTubeUrl` validates the link and produces the canonical watch URL. A `queued` row is written to `transcription_jobs` before the work is enqueued, so the library always shows the video. Jobs run one at a time under a unique `youtube_transcription_queue` with a connected-network constraint, or an unmetered one when Wi-Fi only is on, and 30-second exponential backoff. Each job works in `cacheDir/youtube_audio/<jobId>`; the directory is removed after success, dismissal, and cancellation, stale directories are swept at startup, and the storage section measures and clears what remains.
+- **Extraction (`YoutubeAudioExtractor`)**: `youtubedl-android` and its bundled FFmpeg are initialized lazily on the IO dispatcher. A probe reads the video metadata, rejects livestreams and videos over four hours, and checks free space for the expected download. The smallest sufficient audio stream is downloaded with progress callbacks and process cancellation, then transcoded to 16 kHz mono 32 kbps MP3 and split into 20-minute chunks whose exact durations are read back through `MediaMetadataRetriever`.
+- **Transcription (`AudioTranscriptionClient`)**: a dedicated OkHttp client without the Deep Reader interceptors sends each chunk as verbose multipart and keeps the segment timestamps. A provider that rejects that shape is retried once with a plain JSON answer, and an OpenRouter endpoint may receive the audio inline as `input_audio`. Rate limits, server errors, and IO failures are retried with exponential backoff and `Retry-After`, then mapped to typed errors; the tail of the previous chunk goes as a continuity prompt.
+- **Run (`YoutubeTranscriptionWorker`)**: the work is promoted to a foreground data-sync notification that shows the title, stage, chunk progress, and a cancel action, and continues as a constrained background job when the system refuses the promotion. Every finished chunk is committed to `transcription_jobs`, so a failure, a cancellation, or a retry resumes at the first unfinished chunk without downloading or transcribing the same audio again.
+- **Formatting (`TranscriptFormatter`)**: chapters become `##` headings, pauses and length decide paragraph breaks, each paragraph starts with a clickable `[MM:SS](https://youtu.be/<id>?t=<sec>)` link, and block markers at line start are escaped so speech stays prose.
+- **Handoff**: the transcript is stored as an `audio` article in Markdown. Server mode writes an `add_text` outbox row carrying the author and `source_type = audio` inside the transaction that deletes the job, then drains; standalone mode stores the article in Room and schedules the pipeline. Both modes then run the regular enrichment stages, so a transcript gets a summary, translations, and vocabulary like any article.
+
 ## Images
 
 `buildArticleImageLoader` wires Coil 3 to the plain OkHttp client with a dedicated persistent disk cache at `filesDir/article_images` (ceiling 250 MB), so Android's shared cache trimming cannot evict offline reading images. Every successful image response is written to the cache regardless of upstream `Cache-Control` headers, and a size interceptor rejects responses larger than 10 MB.
@@ -184,13 +205,21 @@ lookups.json           counted lookup spans
 articles/<id>.json     article metadata, payload, progress, folded branches
 ```
 
-`BackupExporter` streams one article entry at a time, so peak heap follows the largest single body instead of the library size. The archive never contains the session token, the server URL, the account name, or provider API keys; provider profiles come back with `has_key = false` and the UI asks for the keys again. Failure diagnostics, pending translations, the outbox, the sync cursor, and the markdown budget are not archived.
+`BackupExporter` streams one article entry at a time, so peak heap follows the largest single body instead of the library size. The archive never contains the session token, the server URL, the account name, or provider API keys; provider profiles come back with `has_key = false` and the UI asks for the keys again. Failure diagnostics, pending translations, the outbox, the sync cursor, the markdown budget, the audio transcription config, and transcription jobs are not archived.
 
 `BackupImporter` validates the manifest, rejects unknown or unsafe entry names and oversized entries (64 MiB per entry, 4 GiB per archive), and previews the contents before writing. Merge deduplicates articles by `url_hash` (falling back to the stored id), keeps a locally enriched body, fills a missing or lower-coverage one, resolves progress and folded branches by timestamp, and merges vocabulary by entry key with the higher count, the union of surface forms, and the newest detail. Replace clears the library tables and restores the archive inside a single transaction, so a damaged file leaves the previous library untouched.
 
+## Library
+
+The library list mixes articles, pending adds, and transcription jobs: article cards carry their source, reading progress, and status, a discussion thread shows a comment icon, and an audio transcript shows a headphones icon. A `TranscriptionJobCard` reports a queued, running, failed, or cancelled job with its stage, a progress bar, and Cancel, Retry, and Dismiss actions.
+
+The filter group appears once the library holds a comment thread or an audio transcript and offers All, Articles, Discussions, and Audio; an active filter whose last record disappeared falls back to All.
+
+`AddArticleSheet` offers URL, text, and YouTube video modes. A pasted YouTube link in URL mode shows a hint that switches to the video mode; the video mode validates the link through `YouTubeUrl` and queues it with `TranscriptionRepository`. Without a configured Whisper provider, the sheet and the share sheet show a prompt that opens Settings, Audio.
+
 ## Reader
 
-`ReaderFlattener` turns a cached article into the rows of a `LazyColumn`: header, legend, summary, body blocks, glossary, and end-of-article actions. Plain articles are split into paragraphs on blank lines; Markdown articles go through `MarkdownBlocks` and `nestBlocks`; comment threads additionally go through `groupComments`, and folded branches keep only their author line.
+`ReaderFlattener` turns a cached article into the rows of a `LazyColumn`: header, legend, summary, body blocks, glossary, and end-of-article actions. Plain articles are split into paragraphs on blank lines; Markdown articles go through `MarkdownBlocks` and `nestBlocks`; comment threads additionally go through `groupComments`, and folded branches keep only their author line. An audio transcript needs no separate path: its chapters render as headings and its `[MM:SS]` timestamps as ordinary links that open the video at that second.
 
 `TokenText` renders one block as an annotated string and reports taps through `TextLayoutResult` hit testing. It draws dotted and solid word marks with `drawBehind`, highlights the active token, opens links, and exposes accessible custom actions for the marked words and sentence menu. Word popovers, the sentence sheet, the image lightbox, the glossary, and the publish dialog are overlays on top of the list.
 
@@ -207,20 +236,21 @@ Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Basker
 `SettingsScreen` shows a scrollable tab row whose sections follow the operation mode: a standalone install hides the public pages, security, and server tabs. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
 
 - **Model**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a test-connection action and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
+- **Audio**: the Whisper provider (presets, base URL, model, API key, test connection), transcript language, timestamp links, and the Wi-Fi-only option, plus the installed yt-dlp version with a one-tap update. The section appears in both modes because the audio config is device-scoped.
 - **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles in both. Both modes host the mode switch dialogs.
-- **Storage**: cache metrics, the ZIP export and import card, and the maintenance actions. In standalone mode the only cache action is the image cache, because the cached bodies are the library itself.
+- **Storage**: cache metrics (articles, bodies, pending writes, database, images, audio), the ZIP export and import card, and the maintenance actions. In standalone mode the cache action clears the image and audio caches only, because the cached bodies are the library itself; temporary audio of a transcription that is running right now is left untouched.
 
 The library status line follows the mode: server mode shows the sync state, local mode shows processing progress, the offline queue, or a missing-provider hint that opens the model section.
 
 ## Share Sheet
 
-`ShareReceiverActivity` handles `ACTION_SEND` with `text/plain`. `SharePayloadParser` treats a bare link, or a short single-line share such as "Title - Site https://...", as a URL with the remaining text as the title; anything else becomes a text payload with the share subject as the title. The activity shows a compact sheet over the sending app, lets the user switch mode, title, and URL, then stores the item before finishing. In local mode the article lands in Room and starts the on-device pipeline; in server mode it joins the outbox. An unconfigured install gets a setup prompt instead.
+`ShareReceiverActivity` handles `ACTION_SEND` with `text/plain`. `SharePayloadParser` treats a bare link, or a short single-line share such as "Title - Site https://...", as a URL with the remaining text as the title; anything else becomes a text payload with the share subject as the title. A YouTube video link, in either shape, opens the sheet in YouTube mode with the canonical watch URL and is queued for transcription instead of being saved as a page. The activity shows a compact sheet over the sending app, lets the user switch mode, title, and URL, then stores the item before finishing. In local mode the article lands in Room and starts the on-device pipeline; in server mode it joins the outbox, and a transcript follows the same handoff as one produced from the library. Without a configured Whisper provider, YouTube mode is disabled and the sheet points to the audio settings. An unconfigured install gets a setup prompt instead.
 
 ## Telemetry
 
 `SentryInitializer` installs the SDK only when `SENTRY_ANDROID_DSN` produced a build config value; without a DSN the app runs with no telemetry threads or clients. Sessions and default PII are off, traces are not sampled, and `beforeSend` / `beforeBreadcrumb` pass every event through `SentryScrubber`, which removes URLs, credentials, emails, article bodies, prompts, and other sensitive keys and truncates long strings.
 
-Events carry an `area` tag (`api`, `db`, `sync`, `local_pipeline`, `reader`, `vocab`, `auth`, `ui`, `work`). Sync and pipeline failures report counts and payload shape (`kind`, `payload_keys`, `payload_bytes`) rather than payload contents, and navigation breadcrumbs record route patterns without arguments. No logging exists around the provider client, so no key or prompt can reach a log line.
+Events carry an `area` tag (`api`, `db`, `sync`, `reader`, `vocab`, `auth`, `audio`, `ui`, `work`). Sync and pipeline failures report counts and payload shape (`kind`, `payload_keys`, `payload_bytes`) rather than payload contents, and navigation breadcrumbs record route patterns without arguments. A failed transcription reports its stage, HTTP status, chunk index and count, duration bucket, and exception class, never a URL, a title, or a transcript fragment. `SentryScrubber` also drops any value stored under an `audio` or `transcript` key. No logging exists around the provider clients, so no key, prompt, or transcript can reach a log line.
 
 ## Build and Release
 
@@ -230,7 +260,8 @@ Events carry an `area` tag (`api`, `db`, `sync`, `local_pipeline`, `reader`, `vo
 - `SENTRY_ANDROID_DSN` and `SENTRY_ENVIRONMENT` become `BuildConfig` fields.
 - `PASSKEY_RP_ID` becomes the `asset_statements` resource that declares the app's web credentials origin to Android.
 - `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` come from the environment, root `.env`, or `android/keystore.properties`. Without them the release build is signed with the debug key and Gradle prints a warning.
+- Debug builds keep `arm64-v8a` and `x86_64`; release builds ship only `arm64-v8a`, because each set of `youtubedl-android` binaries adds tens of megabytes. `useLegacyPackaging` extracts the native files to disk, which yt-dlp and FFmpeg require.
 
-Release builds enable R8 code and resource shrinking with explicit keep rules in `proguard-rules.pro` for kotlinx.serialization, Retrofit, Room, Hilt workers (including the on-device pipeline and translation workers), Credential Manager exceptions, and Sentry. The signed artifact is `android/app/build/outputs/apk/release/app-release.apk`.
+Release builds enable R8 code and resource shrinking with explicit keep rules in `proguard-rules.pro` for kotlinx.serialization, Retrofit, Room, Hilt workers (including the on-device pipeline, translation, and transcription workers), Credential Manager exceptions, Sentry, and the `youtubedl-android` and FFmpeg packages. The signed artifact is `android/app/build/outputs/apk/release/app-release.apk`.
 
 Passkey sign-in and passkey management use Android Credential Manager (`data/auth/CredentialManagerPasskeyClient.kt`). When the server reports `passkey_enabled: true`, the Login screen offers discoverable passkey sign-in alongside password sign-in, and the Security settings section lists, registers, renames, and revokes passkeys. The build publishes `asset_statements` from `PASSKEY_RP_ID`, and the server side of the association (`PASSKEY_ANDROID_PACKAGE` and `PASSKEY_ANDROID_FINGERPRINTS`) is configured as described in [MOBILE.md](../MOBILE.md).
