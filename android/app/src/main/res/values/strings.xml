@@ -371,4 +371,12 @@
     <string name="settings_mode_result_articles_failed">Articles not uploaded: %1$d.</string>
     <string name="settings_mode_result_vocab_failed">Some saved words were not uploaded.</string>
     <string name="settings_mode_result_failed">The switch did not happen. Nothing was changed on this device.</string>
+
+    <!-- YouTube transcription -->
+    <string name="youtube_transcription_channel_name">YouTube transcription</string>
+    <string name="youtube_transcription_channel_description">Progress of audio downloads and transcription on this device.</string>
+    <string name="youtube_transcription_untitled_video">YouTube video</string>
+    <string name="youtube_transcription_cancel">Cancel</string>
+    <string name="youtube_transcription_invalid_url">Enter a valid YouTube video link</string>
+    <string name="youtube_transcription_failed">Transcription failed</string>
 </resources>
