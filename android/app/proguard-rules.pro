@@ -71,6 +71,17 @@
     <init>(...);
 }
 
+# SLF4J ---------------------------------------------------------------------
+# Readability4J logs through the slf4j-api facade. The facade probes the
+# optional binding by name and falls back to a no-op logger when none is
+# packaged, which is the case here, so the lookup must not fail the build.
+-dontwarn org.slf4j.impl.StaticLoggerBinder
+
+# HTML extraction -----------------------------------------------------------
+# jsoup parses through direct class references, and Readability4J only calls
+# jsoup plus slf4j. Neither library resolves a class name through reflection,
+# so they are shrunk and obfuscated with the rest of the app and need no keeps.
+
 # Credential Manager --------------------------------------------------------
 # Passkey cancellation is recognised by the class simple name and the exception
 # name is reported to Sentry, so it must survive obfuscation.
