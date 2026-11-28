@@ -206,6 +206,19 @@ type Store interface {
 	// ErrDuplicate if URLHash already exists.
 	CreateArticle(ctx context.Context, a *model.Article) error
 
+	// ImportArticle persists a pre-extracted, optionally pre-enriched article
+	// submitted through the import fast path and reports whether a new row was
+	// created. The store assigns the ULID when it inserts.
+	//
+	// Deduplication is by Article.URLHash. An article that already exists is
+	// never overwritten when it is enriched; when it is not enriched and the
+	// import carries an enrichment, it is promoted to enriched with the
+	// imported payload, keeping its id, timestamps and user state (pin,
+	// progress, folded branches). Without an enrichment the existing record is
+	// returned unchanged. The returned metadata reflects the stored row after
+	// the call.
+	ImportArticle(ctx context.Context, imp ArticleImport) (meta model.ArticleMeta, created bool, err error)
+
 	// GetArticleByHash returns the article with the given url_hash, or
 	// ErrNotFound. Used for ingestion dedup.
 	GetArticleByHash(ctx context.Context, urlHash string) (*model.Article, error)
@@ -565,6 +578,26 @@ type Passkey struct {
 	CreatedAt  time.Time
 	// LastUsedAt is nil until the passkey completes its first login.
 	LastUsedAt *time.Time
+}
+
+// ArticleImport carries a pre-extracted, optionally pre-enriched article
+// submitted through the import fast path (Store.ImportArticle). The store
+// assigns the ULID when it inserts a new row and derives the status from
+// Enrichment.
+type ArticleImport struct {
+	// Article holds the metadata and content to store. URLHash must already be
+	// computed with the same rule as the ingestion pipeline. ID is assigned
+	// when empty; Status and UpdatedAt are derived by the store.
+	Article model.Article
+	// Enrichment is nil when the import carries no enrichment, in which case
+	// the article is stored as fetched.
+	Enrichment *model.Enrichment
+	// EnrichmentCoverage is the fraction [0,1] of tokens covered by sentence
+	// ranges, as reported by the importing client.
+	EnrichmentCoverage float64
+	// LemmaVersion is the lemmatizer generation that annotated the tokens. Zero
+	// leaves the article for the startup lemma backfill to annotate.
+	LemmaVersion int
 }
 
 // ContentUpdate carries the extracted content the worker writes back to an

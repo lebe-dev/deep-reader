@@ -312,6 +312,265 @@ func (s *SQLite) CreateArticle(ctx context.Context, a *model.Article) error {
 	return nil
 }
 
+// ImportArticle persists a pre-extracted, optionally pre-enriched article
+// submitted through the import fast path and reports whether it created the
+// row. See [ports.Store.ImportArticle] for the deduplication rules.
+//
+// The work runs in one write transaction: an existing row is either returned
+// untouched (already enriched, or the import carries no enrichment) or promoted
+// in place, so its id, progress and folded branches survive. A new row is
+// inserted with a fresh ULID and, when the import carries an enrichment, its
+// enrichments row is written in the same transaction.
+func (s *SQLite) ImportArticle(ctx context.Context, imp ports.ArticleImport) (model.ArticleMeta, bool, error) {
+	a := imp.Article
+	if a.ID == "" {
+		a.ID = newID()
+	}
+
+	var enrichmentJSON string
+	if imp.Enrichment != nil {
+		raw, err := json.Marshal(imp.Enrichment)
+		if err != nil {
+			return model.ArticleMeta{}, false, fmt.Errorf("store: ImportArticle marshal enrichment: %w", err)
+		}
+		enrichmentJSON = string(raw)
+	}
+	tokensJSON, err := marshalTokensForImport(a.Tokens)
+	if err != nil {
+		return model.ArticleMeta{}, false, fmt.Errorf("store: ImportArticle %w", err)
+	}
+
+	s.wmu.Lock()
+	defer s.wmu.Unlock()
+
+	tx, err := s.write.BeginTx(ctx, nil)
+	if err != nil {
+		return model.ArticleMeta{}, false, fmt.Errorf("store: ImportArticle begin tx: %w", err)
+	}
+	defer tx.Rollback() //nolint:errcheck
+
+	existing, err := lookupArticleForImport(ctx, tx, a.URLHash)
+	if err == nil {
+		// An enriched record is canonical: importing over it must not replace
+		// the server's own enrichment.
+		if existing.status == model.StatusEnriched || imp.Enrichment == nil {
+			meta, err := articleMetaTx(ctx, tx, existing.id)
+			if err != nil {
+				return model.ArticleMeta{}, false, err
+			}
+			return meta, false, nil
+		}
+		meta, err := promoteImportedArticle(ctx, tx, existing, imp, tokensJSON, enrichmentJSON)
+		if err != nil {
+			return model.ArticleMeta{}, false, err
+		}
+		if err := tx.Commit(); err != nil {
+			return model.ArticleMeta{}, false, fmt.Errorf("store: ImportArticle commit: %w", err)
+		}
+		slog.Info("store: imported article promoted to enriched", "article_id", existing.id)
+		return meta, false, nil
+	}
+	if !errors.Is(err, sql.ErrNoRows) {
+		return model.ArticleMeta{}, false, err
+	}
+
+	nowUTC := now()
+	createdAt := a.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = nowUTC
+	}
+	status := model.StatusFetched
+	enrichedAt := time.Time{}
+	if imp.Enrichment != nil {
+		status = model.StatusEnriched
+		enrichedAt = a.EnrichedAt.UTC()
+		if enrichedAt.IsZero() {
+			enrichedAt = nowUTC
+		}
+	}
+	coverage := 0.0
+	if imp.Enrichment != nil {
+		coverage = imp.EnrichmentCoverage
+	}
+	pinned := 0
+	if a.Pinned {
+		pinned = 1
+	}
+
+	const insArticle = `INSERT INTO articles
+        (id, source_url, url_hash, title, author, source_domain, lang,
+         original_text, content_format, source_type, tokens, summary, status,
+         enrichment_version, error, pinned, created_at, enriched_at, updated_at,
+         enrichment_coverage, llm_model, lemma_version)
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+	if _, err := tx.ExecContext(ctx, insArticle,
+		a.ID, a.SourceURL, a.URLHash, a.Title, a.Author, a.SourceDomain, a.Lang,
+		a.OriginalText, contentFormatOrDefault(a.ContentFormat), sourceTypeOrDefault(a.SourceType),
+		tokensJSON, a.Summary, status,
+		a.EnrichmentVersion, "", pinned, fmtTime(createdAt), fmtTime(enrichedAt), fmtTime(nowUTC),
+		coverage, a.LLMModel, imp.LemmaVersion,
+	); err != nil {
+		if isSQLiteUnique(err) {
+			return model.ArticleMeta{}, false, ports.ErrDuplicate
+		}
+		return model.ArticleMeta{}, false, fmt.Errorf("store: ImportArticle insert: %w", err)
+	}
+
+	if imp.Enrichment != nil {
+		if err := upsertEnrichment(ctx, tx, a.ID, enrichmentJSON); err != nil {
+			return model.ArticleMeta{}, false, err
+		}
+	}
+
+	meta, err := articleMetaTx(ctx, tx, a.ID)
+	if err != nil {
+		return model.ArticleMeta{}, false, err
+	}
+	if err := tx.Commit(); err != nil {
+		return model.ArticleMeta{}, false, fmt.Errorf("store: ImportArticle commit: %w", err)
+	}
+	slog.Info("store: imported article created",
+		"article_id", a.ID, "status", status, "token_count", len(a.Tokens))
+	return meta, true, nil
+}
+
+// importExisting is the subset of an articles row the import dedup decision
+// needs, read inside the write transaction.
+type importExisting struct {
+	id           string
+	status       string
+	sourceURL    string
+	title        string
+	author       string
+	sourceDomain string
+	lang         string
+}
+
+// lookupArticleForImport reads the row matching urlHash, or sql.ErrNoRows.
+func lookupArticleForImport(ctx context.Context, tx *sql.Tx, urlHash string) (importExisting, error) {
+	const q = `SELECT id, status, source_url, title, author, source_domain, lang
+               FROM articles WHERE url_hash = ?`
+	var e importExisting
+	if err := tx.QueryRowContext(ctx, q, urlHash).Scan(
+		&e.id, &e.status, &e.sourceURL, &e.title, &e.author, &e.sourceDomain, &e.lang,
+	); err != nil {
+		return importExisting{}, err
+	}
+	return e, nil
+}
+
+// promoteImportedArticle replaces the content of a not-yet-enriched row with
+// the imported payload and marks it enriched. Metadata the import leaves empty
+// keeps the stored value, and user state (id, created_at, pin, progress) is
+// untouched.
+func promoteImportedArticle(
+	ctx context.Context,
+	tx *sql.Tx,
+	existing importExisting,
+	imp ports.ArticleImport,
+	tokensJSON, enrichmentJSON string,
+) (model.ArticleMeta, error) {
+	a := imp.Article
+	nowUTC := now()
+	enrichedAt := a.EnrichedAt.UTC()
+	if enrichedAt.IsZero() {
+		enrichedAt = nowUTC
+	}
+
+	const upd = `UPDATE articles
+                SET source_url=?, title=?, author=?, source_domain=?, lang=?,
+                    original_text=?, content_format=?, source_type=?, tokens=?,
+                    summary=?, status='enriched', enrichment_version=?,
+                    error='', enriched_at=?, enrichment_coverage=?, llm_model=?,
+                    lemma_version=?, raw_llm_response='', progress_stage='', updated_at=?
+                WHERE id=?`
+	if _, err := tx.ExecContext(ctx, upd,
+		nonEmpty(a.SourceURL, existing.sourceURL),
+		nonEmpty(a.Title, existing.title),
+		nonEmpty(a.Author, existing.author),
+		nonEmpty(a.SourceDomain, existing.sourceDomain),
+		nonEmpty(a.Lang, existing.lang),
+		a.OriginalText, contentFormatOrDefault(a.ContentFormat), sourceTypeOrDefault(a.SourceType),
+		tokensJSON, a.Summary, a.EnrichmentVersion,
+		fmtTime(enrichedAt), imp.EnrichmentCoverage, a.LLMModel,
+		imp.LemmaVersion, fmtTime(nowUTC), existing.id,
+	); err != nil {
+		return model.ArticleMeta{}, fmt.Errorf("store: ImportArticle promote: %w", err)
+	}
+
+	if err := upsertEnrichment(ctx, tx, existing.id, enrichmentJSON); err != nil {
+		return model.ArticleMeta{}, err
+	}
+	return articleMetaTx(ctx, tx, existing.id)
+}
+
+// upsertEnrichment writes the enrichment blob for an article, replacing any
+// previous one.
+func upsertEnrichment(ctx context.Context, tx *sql.Tx, articleID, enrichmentJSON string) error {
+	const q = `INSERT INTO enrichments (article_id, enrichment)
+               VALUES (?,?)
+               ON CONFLICT(article_id) DO UPDATE SET enrichment=excluded.enrichment`
+	if _, err := tx.ExecContext(ctx, q, articleID, enrichmentJSON); err != nil {
+		if isSQLiteForeignKey(err) {
+			return ports.ErrNotFound
+		}
+		return fmt.Errorf("store: ImportArticle upsert enrichment: %w", err)
+	}
+	return nil
+}
+
+// articleMetaTx reads the library projection of one article inside tx, in the
+// same shape ListArticleMeta returns (without the publication link).
+func articleMetaTx(ctx context.Context, tx *sql.Tx, id string) (model.ArticleMeta, error) {
+	const q = `SELECT id, source_url, title, author, source_domain, source_type, status, pinned,
+                      created_at, enriched_at, enrichment_version, json_array_length(tokens),
+                      enrichment_coverage, COALESCE(summary, ''), progress_stage, llm_model
+               FROM articles WHERE id = ?`
+	var m model.ArticleMeta
+	var pinned int
+	var createdAtStr, enrichedAtStr string
+	if err := tx.QueryRowContext(ctx, q, id).Scan(
+		&m.ID, &m.SourceURL, &m.Title, &m.Author, &m.SourceDomain, &m.SourceType,
+		&m.Status, &pinned, &createdAtStr, &enrichedAtStr, &m.EnrichmentVersion, &m.TokenCount,
+		&m.EnrichmentCoverage, &m.Summary, &m.ProgressStage, &m.LLMModel,
+	); err != nil {
+		if errors.Is(err, sql.ErrNoRows) {
+			return model.ArticleMeta{}, ports.ErrNotFound
+		}
+		return model.ArticleMeta{}, fmt.Errorf("store: articleMetaTx: %w", err)
+	}
+	m.Pinned = pinned == 1
+	var err error
+	if m.CreatedAt, err = parseTime(createdAtStr); err != nil {
+		return model.ArticleMeta{}, err
+	}
+	if m.EnrichedAt, err = parseTime(enrichedAtStr); err != nil {
+		return model.ArticleMeta{}, err
+	}
+	return m, nil
+}
+
+// marshalTokensForImport encodes the token slice for the tokens column,
+// yielding the empty array for a nil slice so the column never holds "null".
+func marshalTokensForImport(tokens []model.Token) (string, error) {
+	if tokens == nil {
+		return "[]", nil
+	}
+	raw, err := json.Marshal(tokens)
+	if err != nil {
+		return "", fmt.Errorf("store: marshal tokens: %w", err)
+	}
+	return string(raw), nil
+}
+
+// nonEmpty returns value when it is non-empty, otherwise fallback.
+func nonEmpty(value, fallback string) string {
+	if value != "" {
+		return value
+	}
+	return fallback
+}
+
 // GetArticleByHash returns the article with the given url_hash, or
 // [ports.ErrNotFound] if it does not exist.
 func (s *SQLite) GetArticleByHash(ctx context.Context, urlHash string) (*model.Article, error) {

@@ -266,6 +266,14 @@ func (ing *Ingestor) requeue(ctx context.Context, existing *model.Article) (*mod
 	return existing, nil
 }
 
+// DeriveTitle builds a short heading from the first non-empty line of text,
+// truncated to a reasonable length. It returns "Untitled" when nothing usable
+// is present, so callers that accept optional user titles (pasted text, imports)
+// always have a label for the library card.
+func DeriveTitle(text string) string {
+	return deriveTitle(text)
+}
+
 // deriveTitle builds a short heading from the first non-empty line of text,
 // truncated to a reasonable length. Returns "Untitled" if nothing usable.
 func deriveTitle(text string) string {

@@ -211,6 +211,9 @@ const (
 	ContentFormatMarkdown = "markdown"
 )
 
+// ContentFormats is the set of valid Article.ContentFormat values.
+var ContentFormats = []string{ContentFormatPlain, ContentFormatMarkdown}
+
 // Source type values for Article.SourceType / ArticleMeta.SourceType. They tell
 // the library what kind of content the record holds, which drives the card icon
 // and the "articles / discussions" filter. An empty value is treated as
@@ -223,6 +226,9 @@ const (
 	// (Hacker News today; see internal/comments) and rendered as Markdown.
 	SourceTypeComments = "comments"
 )
+
+// SourceTypes is the set of valid Article.SourceType values.
+var SourceTypes = []string{SourceTypeArticle, SourceTypeComments}
 
 // Token is a single deterministic token produced by the tokenizer. Start and
 // End are byte offsets into Article.OriginalText such that
@@ -916,6 +922,54 @@ type AddArticleRequest struct {
 type AddArticleResponse struct {
 	ID     string `json:"id"`
 	Status string `json:"status"`
+}
+
+// MaxImportArticleTextLen bounds OriginalText accepted by
+// POST /api/articles/import. It matches the extractor's HTTP body cap, so an
+// imported article can never be larger than one the server fetched itself.
+const MaxImportArticleTextLen = 10 << 20
+
+// ImportArticleRequest is the POST /api/articles/import body: an article a
+// client already extracted (and optionally enriched) locally, uploaded so
+// moving a library onto a server does not repeat the provider spend.
+//
+// SourceURL is optional. When set it is normalized and hashed exactly like an
+// ingested link; when empty the record is deduplicated by a hash of
+// OriginalText, exactly like pasted text. OriginalText is stored verbatim
+// because the token byte offsets point into it.
+type ImportArticleRequest struct {
+	SourceURL string `json:"source_url"`
+	Title     string `json:"title"`
+	Author    string `json:"author"`
+	Lang      string `json:"lang"`
+	// SourceDomain is the display domain of the article; when empty and
+	// SourceURL is set it is derived from the URL host.
+	SourceDomain string `json:"source_domain"`
+	// SourceType is SourceTypeArticle (the default, also when empty) or
+	// SourceTypeComments.
+	SourceType string `json:"source_type"`
+	// ContentFormat is ContentFormatPlain (the default, also when empty) or
+	// ContentFormatMarkdown.
+	ContentFormat string  `json:"content_format"`
+	OriginalText  string  `json:"original_text"`
+	Tokens        []Token `json:"tokens"`
+	// Enrichment, when present, stores the article as enriched. Without it the
+	// article is stored as fetched so server workers can enrich it later.
+	Enrichment *Enrichment `json:"enrichment,omitempty"`
+	// EnrichmentVersion is the enrichment ruleset version that produced
+	// Enrichment. Zero or less requests the deployment's current version.
+	EnrichmentVersion int `json:"enrichment_version"`
+	// EnrichmentCoverage is the fraction [0,1] of tokens covered by sentence
+	// translations, as computed by the importing client.
+	EnrichmentCoverage float64 `json:"enrichment_coverage"`
+	Summary            string  `json:"summary"`
+	// LLMModel is the provider model that produced the enrichment.
+	LLMModel string `json:"llm_model"`
+	Pinned   bool   `json:"pinned"`
+	// CreatedAt and EnrichedAt are optional RFC3339 timestamps preserved from
+	// the source library. The server clock fills them when absent.
+	CreatedAt  time.Time `json:"created_at"`
+	EnrichedAt time.Time `json:"enriched_at"`
 }
 
 // ReEnrichRequest is the POST /api/articles/:id/reenrich body. Mode selects a

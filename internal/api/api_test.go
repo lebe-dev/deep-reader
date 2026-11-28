@@ -10,6 +10,7 @@ import (
 	"io/fs"
 	"log/slog"
 	"net/http"
+	"path/filepath"
 	"strings"
 	"testing"
 	"testing/fstest"
@@ -19,8 +20,10 @@ import (
 
 	"deep-reader/internal/auth"
 	"deep-reader/internal/config"
+	"deep-reader/internal/ingest"
 	"deep-reader/internal/model"
 	"deep-reader/internal/ports"
+	"deep-reader/internal/store"
 	"deep-reader/internal/version"
 )
 
@@ -275,6 +278,16 @@ func (f *fakeStore) TryConsumeMarkdownUnits(context.Context, int, int) (bool, in
 
 func (f *fakeStore) RefundMarkdownUnits(context.Context, int) error { return nil }
 
+func (f *fakeStore) ImportArticle(_ context.Context, imp ports.ArticleImport) (model.ArticleMeta, bool, error) {
+	return model.ArticleMeta{
+		ID:         imp.Article.ID,
+		SourceURL:  imp.Article.SourceURL,
+		Title:      imp.Article.Title,
+		Status:     imp.Article.Status,
+		TokenCount: len(imp.Article.Tokens),
+	}, true, nil
+}
+
 // ── Publications ──
 
 func (f *fakeStore) ReplacePublication(_ context.Context, p model.Publication) (string, error) {
@@ -520,6 +533,33 @@ func newTestServerCfg(t *testing.T, st ports.Store, ing ports.Ingestor, tweak fu
 	}
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return New(cfg, st, ing, append([]Option{WithStaticFS(testSiteFS()), WithLogger(log)}, opts...)...)
+}
+
+// newTestServerWithStore builds a server over a real SQLite store, so the
+// import endpoint is exercised end to end: persistence, deduplication and the
+// GET payload all go through the database rather than a fake.
+func newTestServerWithStore(t *testing.T) (*Server, *store.SQLite) {
+	t.Helper()
+	cfg := &config.Config{
+		HTTPPort:          8080,
+		LogLevel:          "info",
+		LogFormat:         "json",
+		EnrichmentVersion: 2,
+		DatabasePath:      filepath.Join(t.TempDir(), "api.db"),
+	}
+	st, err := store.NewSQLite(context.Background(), cfg)
+	if err != nil {
+		t.Fatalf("NewSQLite: %v", err)
+	}
+	t.Cleanup(func() { _ = st.Close() })
+	if err := st.CreateUser(context.Background(), "tester", "not-a-real-hash"); err != nil {
+		t.Fatalf("CreateUser: %v", err)
+	}
+	if err := st.CreateSession(context.Background(), auth.HashToken(testToken), time.Now().UTC()); err != nil {
+		t.Fatalf("CreateSession: %v", err)
+	}
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	return New(cfg, st, &fakeIngestor{}, WithStaticFS(testSiteFS()), WithLogger(log)), st
 }
 
 func doReq(t *testing.T, s *Server, method, target string, body any, token string) *http.Response {
@@ -1035,6 +1075,446 @@ func TestAddArticleServerError(t *testing.T) {
 	resp := doReq(t, s, http.MethodPost, "/api/articles", model.AddArticleRequest{URL: "https://example.com/x"}, testToken)
 	if resp.StatusCode != http.StatusInternalServerError {
 		t.Fatalf("status = %d, want 500", resp.StatusCode)
+	}
+}
+
+// importBodyText is the text importPayload tokenizes. The token offsets in
+// importPayload index exactly this string.
+const importBodyText = "Hello world. A second sentence."
+
+// importPayload builds a valid POST /api/articles/import body for an enriched
+// web article.
+func importPayload() model.ImportArticleRequest {
+	return model.ImportArticleRequest{
+		SourceURL:     "https://example.com/story?utm_source=feed#top",
+		Title:         "Story",
+		Author:        "Ann",
+		Lang:          "en",
+		SourceDomain:  "example.com",
+		SourceType:    model.SourceTypeArticle,
+		ContentFormat: model.ContentFormatPlain,
+		OriginalText:  importBodyText,
+		Tokens: []model.Token{
+			{Index: 0, Text: "Hello", Start: 0, End: 5},
+			{Index: 1, Text: "world", Start: 6, End: 11},
+			{Index: 2, Text: "A", Start: 13, End: 14},
+			{Index: 3, Text: "second", Start: 15, End: 21},
+			{Index: 4, Text: "sentence", Start: 22, End: 30},
+		},
+		Enrichment: &model.Enrichment{
+			DifficultWords: []model.DifficultWord{
+				{TokenIndex: 1, Lemma: "world", Translation: "mir", CEFRLevel: model.CEFRB1},
+			},
+			Phrases: []model.Phrase{
+				{StartIndex: 2, EndIndex: 3, Type: model.PhraseTypeTerm, Text: "A second", Translation: "vtoroy"},
+			},
+			Sentences: []model.Sentence{
+				{StartIndex: 0, EndIndex: 1, Translation: "Privet mir"},
+				{StartIndex: 2, EndIndex: 4, Translation: "Vtoroe predlozhenie"},
+			},
+			Glossary: []model.GlossaryItem{{Term: "world", Definition: "the earth"}},
+		},
+		EnrichmentVersion:  2,
+		EnrichmentCoverage: 1,
+		Summary:            "A short summary.",
+		LLMModel:           "phone-model",
+		Pinned:             true,
+	}
+}
+
+// TestImportArticleEnrichedWebArticle imports a pre-enriched article and reads
+// it back through the normal reader payload, proving the text, tokens,
+// enrichment and summary survive without any worker running.
+func TestImportArticleEnrichedWebArticle(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	ctx := context.Background()
+
+	body := importPayload()
+	createdAt := time.Date(2026, 3, 1, 10, 0, 0, 0, time.UTC)
+	enrichedAt := time.Date(2026, 3, 1, 10, 5, 0, 0, time.UTC)
+	body.CreatedAt = createdAt
+	body.EnrichedAt = enrichedAt
+
+	resp := doReq(t, s, http.MethodPost, "/api/articles/import", body, testToken)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	meta := decode[model.ArticleMeta](t, resp)
+	if meta.ID == "" {
+		t.Fatal("response id is empty")
+	}
+	if meta.Status != model.StatusEnriched {
+		t.Errorf("status = %q, want %q", meta.Status, model.StatusEnriched)
+	}
+	if meta.TokenCount != len(body.Tokens) {
+		t.Errorf("token count = %d, want %d", meta.TokenCount, len(body.Tokens))
+	}
+	if meta.Summary != body.Summary || meta.LLMModel != body.LLMModel {
+		t.Errorf("summary/model = %q/%q", meta.Summary, meta.LLMModel)
+	}
+	if meta.EnrichmentVersion != body.EnrichmentVersion {
+		t.Errorf("enrichment version = %d, want %d", meta.EnrichmentVersion, body.EnrichmentVersion)
+	}
+	if meta.EnrichmentCoverage != body.EnrichmentCoverage {
+		t.Errorf("coverage = %v, want %v", meta.EnrichmentCoverage, body.EnrichmentCoverage)
+	}
+	if !meta.Pinned {
+		t.Error("pinned = false, want true")
+	}
+	if !meta.CreatedAt.Equal(createdAt) || !meta.EnrichedAt.Equal(enrichedAt) {
+		t.Errorf("timestamps = %v/%v, want the imported %v/%v", meta.CreatedAt, meta.EnrichedAt, createdAt, enrichedAt)
+	}
+
+	// The stored hash follows the ingestion rule, so a later POST /api/articles
+	// for the same link deduplicates against this import.
+	stored, err := st.GetArticle(ctx, meta.ID)
+	if err != nil {
+		t.Fatalf("GetArticle: %v", err)
+	}
+	wantHash := ingest.URLHash("https://example.com/story")
+	if stored.URLHash != wantHash {
+		t.Errorf("url_hash = %q, want %q", stored.URLHash, wantHash)
+	}
+	if stored.SourceURL != "https://example.com/story" {
+		t.Errorf("source_url = %q, want the normalized URL", stored.SourceURL)
+	}
+
+	read := doReq(t, s, http.MethodGet, "/api/articles/"+meta.ID, nil, testToken)
+	if read.StatusCode != http.StatusOK {
+		t.Fatalf("GET payload status = %d, want 200", read.StatusCode)
+	}
+	payload := decode[model.ArticlePayload](t, read)
+	if payload.OriginalText != body.OriginalText {
+		t.Errorf("original_text = %q", payload.OriginalText)
+	}
+	if len(payload.Tokens) != len(body.Tokens) {
+		t.Errorf("tokens = %d, want %d", len(payload.Tokens), len(body.Tokens))
+	}
+	if payload.Summary != body.Summary {
+		t.Errorf("payload summary = %q", payload.Summary)
+	}
+	if payload.Enrichment == nil {
+		t.Fatal("payload enrichment is nil")
+	}
+	if len(payload.Enrichment.Sentences) != len(body.Enrichment.Sentences) {
+		t.Errorf("sentences = %d, want %d", len(payload.Enrichment.Sentences), len(body.Enrichment.Sentences))
+	}
+
+	// The import rides the normal library listing, so a fresh client sync sees it.
+	cfg := doReq(t, s, http.MethodGet, "/api/config", nil, testToken)
+	if cfg.StatusCode != http.StatusOK {
+		t.Fatalf("config status = %d, want 200", cfg.StatusCode)
+	}
+	got := decode[model.ConfigResponse](t, cfg)
+	if len(got.Articles) != 1 || got.Articles[0].ID != meta.ID {
+		t.Errorf("config articles = %+v, want the imported article", got.Articles)
+	}
+}
+
+// TestImportArticleTextDeduplication imports pasted text twice: the second
+// import is a dedup hit keyed on the text hash POST /api/articles uses.
+func TestImportArticleTextDeduplication(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	ctx := context.Background()
+
+	body := importPayload()
+	body.SourceURL = ""
+	body.SourceDomain = ""
+
+	first := doReq(t, s, http.MethodPost, "/api/articles/import", body, testToken)
+	if first.StatusCode != http.StatusCreated {
+		t.Fatalf("first status = %d, want 201", first.StatusCode)
+	}
+	created := decode[model.ArticleMeta](t, first)
+
+	second := body
+	second.Title = "A different title"
+	second.Enrichment = nil
+	again := doReq(t, s, http.MethodPost, "/api/articles/import", second, testToken)
+	if again.StatusCode != http.StatusOK {
+		t.Fatalf("second status = %d, want 200", again.StatusCode)
+	}
+	deduped := decode[model.ArticleMeta](t, again)
+	if deduped.ID != created.ID {
+		t.Errorf("second id = %q, want %q", deduped.ID, created.ID)
+	}
+	if deduped.Status != model.StatusEnriched {
+		t.Errorf("second status = %q, want the enriched record preserved", deduped.Status)
+	}
+
+	// The text-only hash matches the pasted-text rule, so both entry points
+	// deduplicate against each other.
+	stored, err := st.GetArticle(ctx, created.ID)
+	if err != nil {
+		t.Fatalf("GetArticle: %v", err)
+	}
+	if want := ingest.URLHash("text:" + importBodyText); stored.URLHash != want {
+		t.Errorf("url_hash = %q, want %q", stored.URLHash, want)
+	}
+
+	metas, err := st.ListArticleMeta(ctx, time.Time{})
+	if err != nil {
+		t.Fatalf("ListArticleMeta: %v", err)
+	}
+	if len(metas) != 1 {
+		t.Errorf("library has %d articles, want 1", len(metas))
+	}
+}
+
+// TestImportArticleDuplicateEnrichedURL imports the same link twice: the second
+// call answers 200 with the existing server id and does not duplicate the row.
+func TestImportArticleDuplicateEnrichedURL(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	ctx := context.Background()
+
+	body := importPayload()
+	first := doReq(t, s, http.MethodPost, "/api/articles/import", body, testToken)
+	if first.StatusCode != http.StatusCreated {
+		t.Fatalf("first status = %d, want 201", first.StatusCode)
+	}
+	created := decode[model.ArticleMeta](t, first)
+
+	second := body
+	second.Title = "Overwritten?"
+	second.Summary = "Overwritten summary."
+	again := doReq(t, s, http.MethodPost, "/api/articles/import", second, testToken)
+	if again.StatusCode != http.StatusOK {
+		t.Fatalf("second status = %d, want 200", again.StatusCode)
+	}
+	deduped := decode[model.ArticleMeta](t, again)
+	if deduped.ID != created.ID {
+		t.Errorf("second id = %q, want %q", deduped.ID, created.ID)
+	}
+	if deduped.Title != body.Title || deduped.Summary != body.Summary {
+		t.Errorf("existing record was overwritten: %+v", deduped)
+	}
+
+	metas, err := st.ListArticleMeta(ctx, time.Time{})
+	if err != nil {
+		t.Fatalf("ListArticleMeta: %v", err)
+	}
+	if len(metas) != 1 {
+		t.Errorf("library has %d articles, want 1", len(metas))
+	}
+}
+
+// TestImportArticlePromotesQueuedArticle covers the migration case where the
+// server already queued the link: the import promotes that row instead of
+// inserting a second one.
+func TestImportArticlePromotesQueuedArticle(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	ctx := context.Background()
+
+	normalized, err := ingest.NormalizeURL("https://example.com/story")
+	if err != nil {
+		t.Fatalf("NormalizeURL: %v", err)
+	}
+	queued := &model.Article{
+		ID:                store.NewID(),
+		SourceURL:         normalized,
+		URLHash:           ingest.URLHash(normalized),
+		Title:             "Queued",
+		Status:            model.StatusQueued,
+		EnrichmentVersion: 2,
+		Pinned:            true,
+		CreatedAt:         time.Now().UTC().Add(-time.Hour).Truncate(time.Second),
+		UpdatedAt:         time.Now().UTC().Add(-time.Hour).Truncate(time.Second),
+	}
+	if err := st.CreateArticle(ctx, queued); err != nil {
+		t.Fatalf("CreateArticle: %v", err)
+	}
+
+	resp := doReq(t, s, http.MethodPost, "/api/articles/import", importPayload(), testToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d, want 200 for a promoted article", resp.StatusCode)
+	}
+	meta := decode[model.ArticleMeta](t, resp)
+	if meta.ID != queued.ID {
+		t.Errorf("id = %q, want the queued %q", meta.ID, queued.ID)
+	}
+	if meta.Status != model.StatusEnriched {
+		t.Errorf("status = %q, want %q", meta.Status, model.StatusEnriched)
+	}
+
+	read := doReq(t, s, http.MethodGet, "/api/articles/"+meta.ID, nil, testToken)
+	if read.StatusCode != http.StatusOK {
+		t.Fatalf("GET payload status = %d, want 200", read.StatusCode)
+	}
+	payload := decode[model.ArticlePayload](t, read)
+	if payload.OriginalText != importBodyText || payload.Enrichment == nil {
+		t.Errorf("promoted payload = %q enrichment=%v", payload.OriginalText, payload.Enrichment)
+	}
+}
+
+// TestImportArticleValidation covers the request-shape rejections: every case
+// must answer 400 with a message and store nothing.
+func TestImportArticleValidation(t *testing.T) {
+	outOfBounds := importPayload()
+	outOfBounds.Tokens = append([]model.Token{}, outOfBounds.Tokens...)
+	outOfBounds.Tokens[4].End = len(outOfBounds.OriginalText) + 1
+
+	textMismatch := importPayload()
+	textMismatch.Tokens = append([]model.Token{}, textMismatch.Tokens...)
+	textMismatch.Tokens[0].Text = "Jello"
+
+	overlapping := importPayload()
+	overlapping.Tokens = append([]model.Token{}, overlapping.Tokens...)
+	overlapping.Tokens[1].Start = 0
+	overlapping.Tokens[1].End = 5
+	overlapping.Tokens[1].Text = "Hello"
+
+	badWordIndex := importPayload()
+	badWordIndex.Enrichment = &model.Enrichment{
+		DifficultWords: []model.DifficultWord{{TokenIndex: 99, Translation: "x"}},
+	}
+	badCEFR := importPayload()
+	badCEFR.Enrichment = &model.Enrichment{
+		DifficultWords: []model.DifficultWord{{TokenIndex: 0, Translation: "x", CEFRLevel: "Z9"}},
+	}
+	badPhraseRange := importPayload()
+	badPhraseRange.Enrichment = &model.Enrichment{
+		Phrases: []model.Phrase{{StartIndex: 2, EndIndex: 99, Type: model.PhraseTypeTerm, Text: "x", Translation: "y"}},
+	}
+	badPhraseType := importPayload()
+	badPhraseType.Enrichment = &model.Enrichment{
+		Phrases: []model.Phrase{{StartIndex: 0, EndIndex: 1, Type: "sentence", Text: "Hello world", Translation: "y"}},
+	}
+	badSentence := importPayload()
+	badSentence.Enrichment = &model.Enrichment{
+		Sentences: []model.Sentence{{StartIndex: 3, EndIndex: 1, Translation: "x"}},
+	}
+	badGlossary := importPayload()
+	badGlossary.Enrichment = &model.Enrichment{
+		Glossary: []model.GlossaryItem{{Term: "", Definition: "x"}},
+	}
+
+	cases := []struct {
+		name string
+		body model.ImportArticleRequest
+	}{
+		{"missing text", model.ImportArticleRequest{Tokens: importPayload().Tokens}},
+		{"blank text", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.OriginalText = "   "
+			return b
+		}()},
+		{"missing tokens", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.Tokens = nil
+			return b
+		}()},
+		{"token index gap", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.Tokens = append([]model.Token{}, b.Tokens...)
+			b.Tokens[1].Index = 7
+			return b
+		}()},
+		{"token offset outside text", outOfBounds},
+		{"token text mismatch", textMismatch},
+		{"tokens overlap", overlapping},
+		{"invalid source type", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.SourceType = "video"
+			return b
+		}()},
+		{"invalid content format", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.ContentFormat = "html"
+			return b
+		}()},
+		{"invalid source url", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.SourceURL = "ftp://example.com/story"
+			return b
+		}()},
+		{"negative enrichment version", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.EnrichmentVersion = -1
+			return b
+		}()},
+		{"coverage above one", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.EnrichmentCoverage = 1.5
+			return b
+		}()},
+		{"coverage below zero", func() model.ImportArticleRequest {
+			b := importPayload()
+			b.EnrichmentCoverage = -0.1
+			return b
+		}()},
+		{"word token index outside tokens", badWordIndex},
+		{"invalid cefr level", badCEFR},
+		{"phrase range outside tokens", badPhraseRange},
+		{"invalid phrase type", badPhraseType},
+		{"sentence range inverted", badSentence},
+		{"glossary term missing", badGlossary},
+	}
+
+	s, st := newTestServerWithStore(t)
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			resp := doReq(t, s, http.MethodPost, "/api/articles/import", tc.body, testToken)
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Fatalf("status = %d, want 400", resp.StatusCode)
+			}
+			got := decode[apiError](t, resp)
+			if got.Error == "" {
+				t.Error("expected an error message")
+			}
+		})
+	}
+
+	metas, err := st.ListArticleMeta(context.Background(), time.Time{})
+	if err != nil {
+		t.Fatalf("ListArticleMeta: %v", err)
+	}
+	if len(metas) != 0 {
+		t.Errorf("rejected imports stored %d articles, want 0", len(metas))
+	}
+}
+
+// TestValidateImportArticleRequestTextTooLarge checks the text bound directly:
+// the request body cap sits below it in the transport, so this rule cannot be
+// reached over HTTP.
+func TestValidateImportArticleRequestTextTooLarge(t *testing.T) {
+	body := importPayload()
+	body.OriginalText = strings.Repeat("a", model.MaxImportArticleTextLen+1)
+	body.Tokens = []model.Token{{Index: 0, Text: "a", Start: 0, End: 1}}
+
+	msg, ok := validateImportArticleRequest(body)
+	if ok {
+		t.Fatal("ok = true, want false")
+	}
+	if !strings.Contains(msg, "original_text") {
+		t.Errorf("message = %q, want it to mention original_text", msg)
+	}
+}
+
+// TestImportArticleInvalidJSON covers a body that is not JSON at all.
+func TestImportArticleInvalidJSON(t *testing.T) {
+	s, _ := newTestServerWithStore(t)
+	req, err := http.NewRequest(http.MethodPost, "/api/articles/import", strings.NewReader("{"))
+	if err != nil {
+		t.Fatalf("new request: %v", err)
+	}
+	req.Header.Set("Content-Type", "application/json")
+	req.Header.Set("Authorization", "Bearer "+testToken)
+	resp, err := s.App().Test(req, fiber.TestConfig{Timeout: 5 * time.Second})
+	if err != nil {
+		t.Fatalf("app.Test: %v", err)
+	}
+	if resp.StatusCode != http.StatusBadRequest {
+		t.Fatalf("status = %d, want 400", resp.StatusCode)
+	}
+}
+
+// TestImportArticleRequiresAuth verifies the import route is behind the bearer
+// auth middleware like every other library write.
+func TestImportArticleRequiresAuth(t *testing.T) {
+	s, _ := newTestServerWithStore(t)
+	resp := doReq(t, s, http.MethodPost, "/api/articles/import", importPayload(), "")
+	if resp.StatusCode != http.StatusUnauthorized {
+		t.Fatalf("status = %d, want 401", resp.StatusCode)
 	}
 }
 

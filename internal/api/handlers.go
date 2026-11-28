@@ -5,12 +5,15 @@ import (
 	"errors"
 	"fmt"
 	"log/slog"
+	"net/url"
 	"strings"
 	"time"
 
 	"github.com/gofiber/fiber/v3"
 
 	"deep-reader/internal/config"
+	"deep-reader/internal/ingest"
+	"deep-reader/internal/lemma"
 	"deep-reader/internal/llm"
 	"deep-reader/internal/model"
 	"deep-reader/internal/normalize"
@@ -223,6 +226,145 @@ func (s *Server) addArticle(c fiber.Ctx) error {
 		ID:     article.ID,
 		Status: article.Status,
 	})
+}
+
+// importArticle handles POST /api/articles/import: an article a client already
+// extracted (and optionally enriched) locally. It is the migration fast path
+// that keeps a library moving onto a server from re-spending provider tokens.
+//
+// The article is deduplicated on the same url_hash the ingestion pipeline uses,
+// so importing an article the server already holds is idempotent. A new row is
+// answered 201; a dedup hit (existing article, whether enriched already or
+// promoted with the imported enrichment) is answered 200. Both carry the stored
+// ArticleMeta.
+func (s *Server) importArticle(c fiber.Ctx) error {
+	var req model.ImportArticleRequest
+	if err := c.Bind().Body(&req); err != nil {
+		return sendError(c, fiber.StatusBadRequest, "invalid JSON body")
+	}
+	if msg, ok := validateImportArticleRequest(req); !ok {
+		return sendError(c, fiber.StatusBadRequest, msg)
+	}
+
+	imp, err := buildArticleImport(s.cfg.EnrichmentVersion, req)
+	if err != nil {
+		return sendError(c, fiber.StatusBadRequest, err.Error())
+	}
+
+	meta, created, err := s.store.ImportArticle(c.Context(), imp)
+	if err != nil {
+		return s.serverError(c, "import article", err)
+	}
+
+	status := fiber.StatusOK
+	if created {
+		status = fiber.StatusCreated
+	}
+	s.log.Info("imported article stored",
+		slog.String("article_id", meta.ID),
+		slog.String("status", meta.Status),
+		slog.Bool("created", created),
+		slog.Int("token_count", meta.TokenCount),
+	)
+	return c.Status(status).JSON(meta)
+}
+
+// buildArticleImport turns a validated request into the store input: it
+// normalizes and hashes the optional source URL (or hashes the pasted text like
+// the ingest pipeline does), fills the defaults, and resolves the timestamps.
+func buildArticleImport(currentEnrichmentVersion int, req model.ImportArticleRequest) (ports.ArticleImport, error) {
+	var (
+		sourceURL string
+		urlHash   string
+		domain    = strings.TrimSpace(req.SourceDomain)
+	)
+	if strings.TrimSpace(req.SourceURL) != "" {
+		normalized, err := ingest.NormalizeURL(req.SourceURL)
+		if err != nil {
+			return ports.ArticleImport{}, fmt.Errorf("invalid source_url: %w", err)
+		}
+		sourceURL = normalized
+		urlHash = ingest.URLHash(normalized)
+		if domain == "" {
+			domain = hostOfURL(normalized)
+		}
+	} else {
+		// Text-only imports hash the trimmed text, matching how pasted text is
+		// deduplicated by POST /api/articles; the text itself is stored verbatim
+		// because the token offsets point into it.
+		urlHash = ingest.URLHash("text:" + strings.TrimSpace(req.OriginalText))
+	}
+
+	title := strings.TrimSpace(req.Title)
+	if title == "" {
+		title = ingest.DeriveTitle(req.OriginalText)
+	}
+
+	enrichmentVersion := req.EnrichmentVersion
+	if enrichmentVersion < 1 {
+		enrichmentVersion = currentEnrichmentVersion
+	}
+
+	nowUTC := time.Now().UTC().Truncate(time.Second)
+	createdAt := req.CreatedAt.UTC()
+	if createdAt.IsZero() {
+		createdAt = nowUTC
+	}
+	enrichedAt := req.EnrichedAt.UTC()
+	if req.Enrichment != nil && enrichedAt.IsZero() {
+		enrichedAt = nowUTC
+	}
+
+	status := model.StatusFetched
+	if req.Enrichment != nil {
+		status = model.StatusEnriched
+	}
+
+	// Imported tokens are marked at the current lemmatizer generation only when
+	// the payload carries lemmas; otherwise the startup backfill annotates them.
+	lemmaVersion := 0
+	for _, tok := range req.Tokens {
+		if tok.Lemma != "" {
+			lemmaVersion = lemma.CurrentVersion
+			break
+		}
+	}
+
+	return ports.ArticleImport{
+		Article: model.Article{
+			SourceURL:         sourceURL,
+			URLHash:           urlHash,
+			Title:             title,
+			Author:            strings.TrimSpace(req.Author),
+			SourceDomain:      domain,
+			Lang:              strings.TrimSpace(req.Lang),
+			OriginalText:      req.OriginalText,
+			Tokens:            req.Tokens,
+			ContentFormat:     req.ContentFormat,
+			SourceType:        req.SourceType,
+			Summary:           req.Summary,
+			Status:            status,
+			EnrichmentVersion: enrichmentVersion,
+			LLMModel:          req.LLMModel,
+			Pinned:            req.Pinned,
+			CreatedAt:         createdAt,
+			EnrichedAt:        enrichedAt,
+			UpdatedAt:         nowUTC,
+		},
+		Enrichment:         req.Enrichment,
+		EnrichmentCoverage: req.EnrichmentCoverage,
+		LemmaVersion:       lemmaVersion,
+	}, nil
+}
+
+// hostOfURL returns the host of a normalized URL, or "" when it cannot be
+// parsed.
+func hostOfURL(normalized string) string {
+	u, err := url.Parse(normalized)
+	if err != nil {
+		return ""
+	}
+	return u.Host
 }
 
 // deleteArticle handles DELETE /api/articles/:id, removing it from the library.
