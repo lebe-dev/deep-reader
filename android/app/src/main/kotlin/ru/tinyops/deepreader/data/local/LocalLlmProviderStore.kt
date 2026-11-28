@@ -47,6 +47,12 @@ class LocalLlmProviderStore @Inject constructor(
         return LocalProviderWithKey(entity.toModel(), secrets.getKey(entity.id))
     }
 
+    /** The profile [id] and its decrypted key, or null when it does not exist. */
+    suspend fun providerWithKey(id: String): LocalProviderWithKey? {
+        val entity = dao.getById(id) ?: return null
+        return LocalProviderWithKey(entity.toModel(), secrets.getKey(id))
+    }
+
     /**
      * Stores a new profile, activating it when it is the first one.
      *
