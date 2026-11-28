@@ -28,6 +28,7 @@ import ru.tinyops.deepreader.data.auth.AuthRepository
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.images.articleImageCacheBytes
 import ru.tinyops.deepreader.data.images.articleImageCacheDirectory
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
@@ -53,6 +54,17 @@ enum class SettingsSection {
     STORAGE,
     SERVER
 }
+
+/** Hidden sections that only make sense against a server. */
+internal val ServerOnlySettingsSections = setOf(
+    SettingsSection.PUBLIC_PAGES,
+    SettingsSection.SECURITY,
+    SettingsSection.SERVER
+)
+
+/** The tabs a mode offers; a standalone install hides every server-only one. */
+internal fun settingsSectionsFor(mode: AppMode): List<SettingsSection> =
+    SettingsSection.entries.filterNot { mode == AppMode.LOCAL && it in ServerOnlySettingsSections }
 
 /** On-device cache measurements shown in the storage section. */
 data class StorageMetrics(
@@ -96,6 +108,7 @@ sealed interface SettingsNotice {
     data object ConnectionOk : SettingsNotice
     data object ConnectionFailed : SettingsNotice
     data object CacheCleared : SettingsNotice
+    data object ImageCacheCleared : SettingsNotice
     data object SignedOut : SettingsNotice
     data object ServerSwitched : SettingsNotice
     data class OfflineDownloaded(val count: Int) : SettingsNotice
@@ -117,7 +130,9 @@ data class SettingsUiState(
     val offlineDownload: OfflineDownloadProgress? = null,
     val syncing: Boolean = false,
     val task: SettingsTask? = null,
-    val notice: SettingsNotice? = null
+    val notice: SettingsNotice? = null,
+    /** How the install gets its data; standalone hides the server-only tabs. */
+    val mode: AppMode = AppMode.UNCONFIGURED
 )
 
 /** Every user action the hub and its sections can raise. */
@@ -146,6 +161,8 @@ sealed interface SettingsEvent {
         data object TestConnection : Device
         data object SyncNow : Device
         data class SetBackgroundInterval(val minutes: Int) : Device
+        data class SetPrefetchImages(val enabled: Boolean) : Device
+        data class SetPrefetchImagesWifiOnly(val enabled: Boolean) : Device
     }
 
     sealed interface Public : SettingsEvent {
@@ -391,6 +408,16 @@ class SettingsViewModel @Inject constructor(
         syncWorkScheduler.schedulePeriodicSync()
     }
 
+    /** Enables background image prefetching, which keeps articles readable offline. */
+    internal suspend fun applyPrefetchImages(enabled: Boolean) {
+        devicePrefsStore.setPrefetchImages(enabled)
+    }
+
+    /** Restricts image prefetching to unmetered networks. */
+    internal suspend fun applyPrefetchImagesWifiOnly(enabled: Boolean) {
+        devicePrefsStore.setPrefetchImagesWifiOnly(enabled)
+    }
+
     internal suspend fun refreshStorage() {
         val stats = database.localStoreDao().cacheStats()
         val databaseBytes = withContext(Dispatchers.IO) {
@@ -414,15 +441,21 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
-    /** Drops cached article bodies and images, keeping the outbox and session. */
+    /**
+     * Drops cached article bodies and images in server mode, and only images in
+     * standalone mode, where the cached bodies are the library itself.
+     */
     internal suspend fun clearCache() {
         if (_state.value.task != null) return
+        val local = authStore.snapshot().mode == AppMode.LOCAL
         _state.update { it.copy(task = SettingsTask.CLEAR_CACHE) }
         try {
-            database.localStoreDao().clearCachedPayloads()
+            if (!local) database.localStoreDao().clearCachedPayloads()
             clearImageCache()
             refreshStorage()
-            _state.update { it.copy(notice = SettingsNotice.CacheCleared) }
+            _state.update {
+                it.copy(notice = if (local) SettingsNotice.ImageCacheCleared else SettingsNotice.CacheCleared)
+            }
         } finally {
             _state.update { it.copy(task = null) }
         }
@@ -514,7 +547,7 @@ class SettingsViewModel @Inject constructor(
         }
         viewModelScope.launch {
             authStore.state.collect { auth ->
-                _state.update { it.copy(username = auth.username, serverUrl = auth.serverUrl) }
+                _state.update { it.copy(username = auth.username, serverUrl = auth.serverUrl, mode = auth.mode) }
             }
         }
         viewModelScope.launch {
@@ -563,6 +596,9 @@ class SettingsViewModel @Inject constructor(
             SettingsEvent.Device.SyncNow -> launchAction { syncNow() }
             is SettingsEvent.Device.SetBackgroundInterval ->
                 launchAction { applyBackgroundInterval(event.minutes) }
+            is SettingsEvent.Device.SetPrefetchImages -> launchAction { applyPrefetchImages(event.enabled) }
+            is SettingsEvent.Device.SetPrefetchImagesWifiOnly ->
+                launchAction { applyPrefetchImagesWifiOnly(event.enabled) }
         }
     }
 

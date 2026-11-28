@@ -73,6 +73,7 @@ import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.reader.isHttpUrl
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.components.findActivity
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
@@ -460,10 +461,17 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
     val isRead = state.article.progress?.isRead == true
     val position = state.article.progress?.position ?: 0
     val isEnriched = state.article.payload?.enrichment != null
-    val canPublish = chrome.onPublish != null && isEnriched
+    val local = state.mode == AppMode.LOCAL
+    val missingProvider = local && !state.hasActiveLocalProvider
+    val canPublish = chrome.onPublish != null && isEnriched && !local
     DropdownMenu(expanded = expanded, onDismissRequest = chrome.onDismissMenu) {
         SectionLabel(text = stringResource(R.string.reader_menu_translation))
-        ReEnrichItems(chrome = chrome, canTopUp = canTopUp, offline = !state.online)
+        ReEnrichItems(
+            chrome = chrome,
+            canTopUp = canTopUp,
+            offline = !state.online && !local,
+            missingProvider = missingProvider
+        )
         HorizontalDivider()
         SectionLabel(text = stringResource(R.string.reader_menu_reading))
         ReadingItems(
@@ -475,7 +483,19 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
         if (canPublish) {
             HorizontalDivider()
             DropdownMenuItem(
-                text = { Text(text = stringResource(R.string.reader_publish)) },
+                text = {
+                    Column {
+                        Text(text = stringResource(R.string.reader_publish))
+                        if (!state.online) {
+                            Text(
+                                text = stringResource(R.string.reader_publish_offline),
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant
+                            )
+                        }
+                    }
+                },
+                enabled = state.online,
                 onClick = {
                     chrome.onDismissMenu()
                     chrome.onPublish?.invoke()
@@ -499,22 +519,41 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
 }
 
 @Composable
-private fun ReEnrichItems(chrome: ReaderChromeUi, canTopUp: Boolean, offline: Boolean) {
+private fun ReEnrichItems(chrome: ReaderChromeUi, canTopUp: Boolean, offline: Boolean, missingProvider: Boolean) {
     DropdownMenuItem(
-        text = { Text(text = stringResource(R.string.reader_reenrich_full)) },
-        enabled = !offline,
+        text = {
+            Column {
+                Text(text = stringResource(R.string.reader_reenrich_full))
+                if (missingProvider) ProviderHintLine()
+            }
+        },
+        enabled = !offline && !missingProvider,
         onClick = {
             chrome.onDismissMenu()
             chrome.onReEnrich(ReEnrichMode.FULL)
         }
     )
     DropdownMenuItem(
-        text = { Text(text = stringResource(R.string.reader_reenrich_topup)) },
-        enabled = canTopUp,
+        text = {
+            Column {
+                Text(text = stringResource(R.string.reader_reenrich_topup))
+                if (missingProvider) ProviderHintLine()
+            }
+        },
+        enabled = canTopUp && !missingProvider,
         onClick = {
             chrome.onDismissMenu()
             chrome.onReEnrich(ReEnrichMode.TOPUP)
         }
+    )
+}
+
+@Composable
+private fun ProviderHintLine() {
+    Text(
+        text = stringResource(R.string.reader_reenrich_no_provider),
+        style = MaterialTheme.typography.labelSmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant
     )
 }
 

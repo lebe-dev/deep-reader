@@ -7,6 +7,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.core.model.LlmProvider
@@ -19,9 +20,17 @@ import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.MarkdownUsageDao
+import ru.tinyops.deepreader.data.local.ChatCompletionsClient
+import ru.tinyops.deepreader.data.local.ChatError
+import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.DevicePrefs
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.repo.LlmProviderRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
+import ru.tinyops.deepreader.data.todayUtcDay
 import ru.tinyops.deepreader.ui.components.utf8ByteCount
 
 /** A stage prompt that the LLM section can edit. */
@@ -92,6 +101,9 @@ sealed interface LlmNotice {
     data object ProvidersOffline : LlmNotice
     data object InvalidChunkTokens : LlmNotice
     data object PromptTooLong : LlmNotice
+    data object InvalidLocalValue : LlmNotice
+    data object ProviderTestFailed : LlmNotice
+    data class ProviderTested(val model: String) : LlmNotice
 
     /** Whether the notice reports a rejected or failed action. */
     val isProblem: Boolean
@@ -99,16 +111,20 @@ sealed interface LlmNotice {
             SettingsSaved,
             ProviderSaved,
             ProviderDeleted,
-            ProviderActivated -> false
+            ProviderActivated,
+            is ProviderTested -> false
             ProviderActionFailed,
             ProvidersOffline,
             InvalidChunkTokens,
-            PromptTooLong -> true
+            PromptTooLong,
+            InvalidLocalValue,
+            ProviderTestFailed -> true
         }
 }
 
 /** What the LLM settings section renders. */
 data class LlmSettingsUiState(
+    val mode: AppMode = AppMode.UNCONFIGURED,
     val online: Boolean = true,
     val providers: List<LlmProvider> = emptyList(),
     val providersLoading: Boolean = false,
@@ -116,9 +132,14 @@ data class LlmSettingsUiState(
     val providersOffline: Boolean = false,
     val providersError: Boolean = false,
     val busyProviderId: String? = null,
+    /** The provider currently answering a connection test. */
+    val testingProviderId: String? = null,
     val providerForm: LlmProviderForm? = null,
     val settings: Settings? = null,
     val serverInfo: ServerInfo? = null,
+    val devicePrefs: DevicePrefs = DevicePrefs(),
+    /** Units of the daily markdown.new budget already spent today. */
+    val markdownUnitsUsed: Int = 0,
     val notice: LlmNotice? = null
 )
 
@@ -137,20 +158,27 @@ sealed interface LlmSettingsEvent {
     data object DismissProviderForm : LlmSettingsEvent
     data class ActivateProvider(val id: String) : LlmSettingsEvent
     data class DeleteProvider(val id: String) : LlmSettingsEvent
+    data class TestProvider(val id: String) : LlmSettingsEvent
     data class SetChunkTokens(val raw: String) : LlmSettingsEvent
     data class SetSkipSummary(val enabled: Boolean) : LlmSettingsEvent
     data class SavePrompt(val kind: LlmPromptKind, val value: String) : LlmSettingsEvent
     data class ResetPrompt(val kind: LlmPromptKind) : LlmSettingsEvent
+    data class SetLocalMarkdownNew(val enabled: Boolean) : LlmSettingsEvent
+    data class SetLocalNormalize(val enabled: Boolean) : LlmSettingsEvent
+    data class SetLocalChunkTokens(val raw: String) : LlmSettingsEvent
+    data class SetLocalMaxRetries(val raw: String) : LlmSettingsEvent
+    data class SetLocalRequestTimeout(val raw: String) : LlmSettingsEvent
     data object DismissNotice : LlmSettingsEvent
 }
 
 /**
  * Provider profiles and enrichment settings.
  *
- * Provider profiles are online-only and their API keys are write-only request
- * fields: the list only holds masked previews, and nothing is written to Room,
- * DataStore, or the outbox. Enrichment settings are synced through
- * [SettingsRepository], which merges locally and queues the patch in the outbox.
+ * In server mode provider profiles are online-only and their API keys are
+ * write-only request fields. In standalone mode the list and its edits live in
+ * Room with the keys in the encrypted secrets store, so provider management
+ * works without a connection. Enrichment settings are synced through
+ * [SettingsRepository], which merges locally and queues the patch in server mode.
  */
 @Suppress("TooManyFunctions")
 @HiltViewModel
@@ -158,6 +186,10 @@ class LlmSettingsViewModel @Inject constructor(
     private val providerRepository: LlmProviderRepository,
     private val settingsRepository: SettingsRepository,
     private val networkMonitor: NetworkMonitor,
+    private val authStore: EncryptedAuthStore,
+    private val chatClient: ChatCompletionsClient,
+    private val devicePrefsStore: DevicePrefsStore,
+    private val markdownUsageDao: MarkdownUsageDao,
     database: DeepReaderDatabase
 ) : ViewModel() {
     private val _state = MutableStateFlow(LlmSettingsUiState(online = networkMonitor.isOnline.value))
@@ -167,6 +199,8 @@ class LlmSettingsViewModel @Inject constructor(
         observeSettings()
         observeServerInfo(database)
         observeConnectivity()
+        observeMode()
+        observeDeviceState()
         viewModelScope.launch { refreshProviders() }
     }
 
@@ -187,18 +221,32 @@ class LlmSettingsViewModel @Inject constructor(
             LlmSettingsEvent.DismissProviderForm -> _state.update { it.copy(providerForm = null) }
             is LlmSettingsEvent.ActivateProvider -> launchAction { activateProvider(event.id) }
             is LlmSettingsEvent.DeleteProvider -> launchAction { deleteProvider(event.id) }
+            is LlmSettingsEvent.TestProvider -> launchAction { testProvider(event.id) }
             is LlmSettingsEvent.SetChunkTokens -> launchAction { applyChunkTokens(event.raw) }
             is LlmSettingsEvent.SetSkipSummary -> launchAction { applySkipSummary(event.enabled) }
             is LlmSettingsEvent.SavePrompt -> launchAction { applyPrompt(event.kind, event.value) }
             is LlmSettingsEvent.ResetPrompt -> launchAction { resetPrompt(event.kind) }
+            is LlmSettingsEvent.SetLocalMarkdownNew -> launchAction { applyLocalMarkdownNew(event.enabled) }
+            is LlmSettingsEvent.SetLocalNormalize -> launchAction { applyLocalNormalize(event.enabled) }
+            is LlmSettingsEvent.SetLocalChunkTokens -> launchAction { applyLocalChunkTokens(event.raw) }
+            is LlmSettingsEvent.SetLocalMaxRetries -> launchAction { applyLocalMaxRetries(event.raw) }
+            is LlmSettingsEvent.SetLocalRequestTimeout -> launchAction { applyLocalRequestTimeout(event.raw) }
             LlmSettingsEvent.DismissNotice -> _state.update { it.copy(notice = null) }
         }
     }
 
-    /** Loads the provider list; offline callers get a clean local state instead. */
+    /**
+     * Loads the provider list.
+     *
+     * Standalone mode reads the on-device profiles, so a missing connection is
+     * not an error there. Server mode keeps the list online-only.
+     */
     internal suspend fun refreshProviders() {
+        val mode = authStore.snapshot().mode
+        _state.update { it.copy(mode = mode) }
+        val local = mode == AppMode.LOCAL
         val online = networkMonitor.isOnline.value
-        if (!online) {
+        if (!local && !online) {
             _state.update {
                 it.copy(online = false, providersLoading = false, providersOffline = true, providersError = false)
             }
@@ -206,7 +254,7 @@ class LlmSettingsViewModel @Inject constructor(
         }
         if (_state.value.providersLoading) return
         _state.update {
-            it.copy(online = true, providersLoading = true, providersOffline = false, providersError = false)
+            it.copy(online = online, providersLoading = true, providersOffline = false, providersError = false)
         }
         try {
             val providers = providerRepository.list()
@@ -243,6 +291,7 @@ class LlmSettingsViewModel @Inject constructor(
     }
 
     /** Validates and submits the open provider form. */
+    @Suppress("LongMethod")
     internal suspend fun saveProvider() {
         val form = _state.value.providerForm ?: return
         if (form.saving) return
@@ -257,7 +306,7 @@ class LlmSettingsViewModel @Inject constructor(
             updateForm { it.copy(error = LlmProviderFormError.INVALID_BASE_URL) }
             return
         }
-        if (!networkMonitor.isOnline.value) {
+        if (!isLocal() && !networkMonitor.isOnline.value) {
             updateForm { it.copy(error = LlmProviderFormError.OFFLINE) }
             _state.update { it.copy(notice = LlmNotice.ProvidersOffline) }
             return
@@ -330,7 +379,7 @@ class LlmSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Deletes [id] and reloads the list, since the server may promote another provider. */
+    /** Deletes [id] and reloads the list, since the store may promote another provider. */
     internal suspend fun deleteProvider(id: String) {
         if (_state.value.busyProviderId != null) return
         _state.update { it.copy(busyProviderId = id) }
@@ -354,6 +403,25 @@ class LlmSettingsViewModel @Inject constructor(
         if (deleted) refreshProviders()
     }
 
+    /**
+     * Sends a minimal completion to [id] and reports the answering model.
+     *
+     * The test is a standalone feature: a server install reaches its configured
+     * provider through the server and cannot be probed from the device.
+     */
+    internal suspend fun testProvider(id: String) {
+        if (_state.value.mode != AppMode.LOCAL || _state.value.testingProviderId != null) return
+        _state.update { it.copy(testingProviderId = id) }
+        try {
+            val model = chatClient.testConnection(id)
+            _state.update { it.copy(notice = LlmNotice.ProviderTested(model.ifBlank { id })) }
+        } catch (_: ChatError) {
+            _state.update { it.copy(notice = LlmNotice.ProviderTestFailed) }
+        } finally {
+            _state.update { it.copy(testingProviderId = null) }
+        }
+    }
+
     /** Saves the chunk size; empty means the server default (0). */
     internal suspend fun applyChunkTokens(raw: String) {
         val trimmed = raw.trim()
@@ -366,6 +434,46 @@ class LlmSettingsViewModel @Inject constructor(
         if (next == current.chunkTokens) return
         settingsRepository.update(SettingsPatch(chunkTokens = next))
         notifySaved()
+    }
+
+    /** Enables the markdown.new fallback used by the on-device pipeline. */
+    internal suspend fun applyLocalMarkdownNew(enabled: Boolean) {
+        devicePrefsStore.setLocalMarkdownNewEnabled(enabled)
+    }
+
+    /** Enables content normalization before chunking. */
+    internal suspend fun applyLocalNormalize(enabled: Boolean) {
+        devicePrefsStore.setLocalNormalizeEnabled(enabled)
+    }
+
+    /** Saves the on-device chunk default used when the settings leave it at zero. */
+    internal suspend fun applyLocalChunkTokens(raw: String) {
+        val value = raw.trim().toIntOrNull()
+        if (value == null || value !in SettingsLimits.MIN_CHUNK_TOKENS..SettingsLimits.MAX_CHUNK_TOKENS) {
+            _state.update { it.copy(notice = LlmNotice.InvalidLocalValue) }
+            return
+        }
+        devicePrefsStore.setLocalChunkTokensDefault(value)
+    }
+
+    /** Saves the on-device retry budget. */
+    internal suspend fun applyLocalMaxRetries(raw: String) {
+        val value = raw.trim().toIntOrNull()
+        if (value == null || value !in MIN_LOCAL_RETRIES..MAX_LOCAL_RETRIES) {
+            _state.update { it.copy(notice = LlmNotice.InvalidLocalValue) }
+            return
+        }
+        devicePrefsStore.setLocalMaxRetries(value)
+    }
+
+    /** Saves the on-device request timeout. */
+    internal suspend fun applyLocalRequestTimeout(raw: String) {
+        val value = raw.trim().toIntOrNull()
+        if (value == null || value !in MIN_LOCAL_TIMEOUT_SECONDS..MAX_LOCAL_TIMEOUT_SECONDS) {
+            _state.update { it.copy(notice = LlmNotice.InvalidLocalValue) }
+            return
+        }
+        devicePrefsStore.setLocalRequestTimeoutSeconds(value)
     }
 
     internal suspend fun applySkipSummary(enabled: Boolean) {
@@ -395,6 +503,8 @@ class LlmSettingsViewModel @Inject constructor(
         notifySaved()
     }
 
+    private suspend fun isLocal(): Boolean = authStore.snapshot().mode == AppMode.LOCAL
+
     private fun observeSettings() {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
@@ -421,6 +531,29 @@ class LlmSettingsViewModel @Inject constructor(
         }
     }
 
+    private fun observeMode() {
+        viewModelScope.launch {
+            authStore.mode.distinctUntilChanged().collect { mode ->
+                val changed = _state.value.mode != mode
+                _state.update { it.copy(mode = mode) }
+                if (changed) refreshProviders()
+            }
+        }
+    }
+
+    private fun observeDeviceState() {
+        viewModelScope.launch {
+            devicePrefsStore.prefs.collect { prefs ->
+                _state.update { it.copy(devicePrefs = prefs) }
+            }
+        }
+        viewModelScope.launch {
+            markdownUsageDao.observe(todayUtcDay()).collect { usage ->
+                _state.update { it.copy(markdownUnitsUsed = usage?.unitsUsed ?: 0) }
+            }
+        }
+    }
+
     private fun updateForm(update: (LlmProviderForm) -> LlmProviderForm) {
         _state.update { current ->
             val form = current.providerForm ?: return@update current
@@ -434,6 +567,13 @@ class LlmSettingsViewModel @Inject constructor(
 
     private fun launchAction(action: suspend () -> Unit) {
         viewModelScope.launch { action() }
+    }
+
+    private companion object {
+        const val MIN_LOCAL_RETRIES = 0
+        const val MAX_LOCAL_RETRIES = 10
+        const val MIN_LOCAL_TIMEOUT_SECONDS = 5
+        const val MAX_LOCAL_TIMEOUT_SECONDS = 600
     }
 }
 

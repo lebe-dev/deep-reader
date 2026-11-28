@@ -56,8 +56,11 @@ internal fun WordPopover(
     origin: Offset,
     online: Boolean,
     languageTag: String,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    localMode: Boolean = false,
+    hasActiveLocalProvider: Boolean = true
 ) {
+    val providerHint = providerHintVisible(localMode, hasActiveLocalProvider)
     ReaderAnchoredCard(
         anchor = anchor,
         origin = origin,
@@ -67,14 +70,23 @@ internal fun WordPopover(
         modifier = modifier.semantics { liveRegion = LiveRegionMode.Polite }
     ) {
         when (val content = popover.content) {
-            is PopoverContent.Phrase -> PhrasePopoverContent(content, online, languageTag)
-            is PopoverContent.Word -> WordPopoverContent(content, online, languageTag)
+            is PopoverContent.Phrase -> PhrasePopoverContent(content, online, languageTag, providerHint)
+            is PopoverContent.Word -> WordPopoverContent(content, online, languageTag, providerHint)
         }
     }
 }
 
+/** Standalone installs without a provider explain why a saved term stays untranslated. */
+internal fun providerHintVisible(localMode: Boolean, hasActiveLocalProvider: Boolean): Boolean =
+    localMode && !hasActiveLocalProvider
+
 @Composable
-private fun PhrasePopoverContent(content: PopoverContent.Phrase, online: Boolean, languageTag: String) {
+private fun PhrasePopoverContent(
+    content: PopoverContent.Phrase,
+    online: Boolean,
+    languageTag: String,
+    providerHint: Boolean
+) {
     Column(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -87,7 +99,7 @@ private fun PhrasePopoverContent(content: PopoverContent.Phrase, online: Boolean
             style = MaterialTheme.typography.bodyLarge,
             fontWeight = FontWeight.SemiBold
         )
-        TranslationLine(content.translationOrDefinition, online, languageTag)
+        TranslationLine(content.translationOrDefinition, online, languageTag, providerHint)
         if (content.fromVocab) {
             PopoverBadge(text = stringResource(R.string.reader_popover_my_words))
             SeenCount(content.seenCount)
@@ -96,7 +108,12 @@ private fun PhrasePopoverContent(content: PopoverContent.Phrase, online: Boolean
 }
 
 @Composable
-private fun WordPopoverContent(content: PopoverContent.Word, online: Boolean, languageTag: String) {
+private fun WordPopoverContent(
+    content: PopoverContent.Word,
+    online: Boolean,
+    languageTag: String,
+    providerHint: Boolean
+) {
     Column(
         modifier = Modifier.padding(horizontal = 16.dp, vertical = 12.dp),
         verticalArrangement = Arrangement.spacedBy(6.dp)
@@ -121,7 +138,7 @@ private fun WordPopoverContent(content: PopoverContent.Word, online: Boolean, la
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        TranslationLine(content.translation, online, languageTag)
+        TranslationLine(content.translation, online, languageTag, providerHint)
         if (content.fromGlossary) {
             PopoverBadge(text = stringResource(R.string.reader_popover_glossary), tinted = true)
         }
@@ -134,17 +151,17 @@ private fun WordPopoverContent(content: PopoverContent.Word, online: Boolean, la
 
 /** The translation, or the pending copy that says what is happening next. */
 @Composable
-private fun TranslationLine(translation: String, online: Boolean, languageTag: String) {
+private fun TranslationLine(translation: String, online: Boolean, languageTag: String, providerHint: Boolean) {
     if (translation.isNotBlank()) {
         Text(
             text = localizedText(translation, languageTag),
             style = MaterialTheme.typography.bodyMedium
         )
     } else {
-        val label = if (online) {
-            stringResource(R.string.reader_popover_translating)
-        } else {
-            stringResource(R.string.reader_popover_offline_pending)
+        val label = when {
+            providerHint -> stringResource(R.string.reader_popover_provider_hint)
+            online -> stringResource(R.string.reader_popover_translating)
+            else -> stringResource(R.string.reader_popover_offline_pending)
         }
         Text(
             text = label,

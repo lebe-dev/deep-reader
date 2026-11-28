@@ -10,8 +10,10 @@ import androidx.compose.material3.PrimaryScrollableTabRow
 import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
@@ -25,12 +27,27 @@ import ru.tinyops.deepreader.R
  * The settings hub: a scrollable row of section tabs with the selected section
  * below it. Every section reads the same snapshot, so switching tabs never
  * reloads or loses an unsaved choice.
+ *
+ * The tab list follows the operation mode: a standalone install hides the
+ * public pages, security, and server sections. [initialSection] lets a caller
+ * open a specific tab, for example the model settings behind a missing provider.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
-fun SettingsScreen(modifier: Modifier = Modifier, viewModel: SettingsViewModel = hiltViewModel()) {
+fun SettingsScreen(
+    modifier: Modifier = Modifier,
+    initialSection: SettingsSection = SettingsSection.READING,
+    onSwitchToStandalone: (() -> Unit)? = null,
+    onConnectToServer: (() -> Unit)? = null,
+    viewModel: SettingsViewModel = hiltViewModel()
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var selectedIndex by rememberSaveable { mutableIntStateOf(0) }
+    val sections = remember(state.mode) { settingsSectionsFor(state.mode) }
+    var selectedName by rememberSaveable { mutableStateOf(initialSection.name) }
+    val selectedIndex = sections.indexOfFirst { it.name == selectedName }.coerceAtLeast(0)
+    LaunchedEffect(sections) {
+        if (sections.none { it.name == selectedName }) selectedName = SettingsSection.READING.name
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         Column(
@@ -44,10 +61,10 @@ fun SettingsScreen(modifier: Modifier = Modifier, viewModel: SettingsViewModel =
             )
         }
         PrimaryScrollableTabRow(selectedTabIndex = selectedIndex) {
-            SettingsSection.entries.forEachIndexed { index, section ->
+            sections.forEach { section ->
                 Tab(
-                    selected = index == selectedIndex,
-                    onClick = { selectedIndex = index },
+                    selected = section.name == selectedName,
+                    onClick = { selectedName = section.name },
                     text = { Text(text = stringResource(section.labelRes)) }
                 )
             }
@@ -57,9 +74,11 @@ fun SettingsScreen(modifier: Modifier = Modifier, viewModel: SettingsViewModel =
             SettingsNoticeBanner(notice = notice, onDismiss = { viewModel.onEvent(SettingsEvent.DismissNotice) })
         }
         SettingsSectionContent(
-            section = SettingsSection.entries.getOrElse(selectedIndex) { SettingsSection.READING },
+            section = sections.getOrElse(selectedIndex) { SettingsSection.READING },
             state = state,
             onEvent = viewModel::onEvent,
+            onSwitchToStandalone = onSwitchToStandalone,
+            onConnectToServer = onConnectToServer,
             modifier = Modifier.weight(1f)
         )
     }
@@ -70,6 +89,8 @@ private fun SettingsSectionContent(
     section: SettingsSection,
     state: SettingsUiState,
     onEvent: (SettingsEvent) -> Unit,
+    onSwitchToStandalone: (() -> Unit)?,
+    onConnectToServer: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     when (section) {
@@ -78,7 +99,13 @@ private fun SettingsSectionContent(
         SettingsSection.LLM -> LlmSettingsSection(modifier)
         SettingsSection.PUBLIC_PAGES -> PublicPagesSettingsSection(state, onEvent, modifier)
         SettingsSection.SECURITY -> SecuritySettingsSection(modifier)
-        SettingsSection.DEVICE -> DeviceSettingsSection(state, onEvent, modifier)
+        SettingsSection.DEVICE -> DeviceSettingsSection(
+            state = state,
+            onEvent = onEvent,
+            modifier = modifier,
+            onSwitchToStandalone = onSwitchToStandalone,
+            onConnectToServer = onConnectToServer
+        )
         SettingsSection.STORAGE -> StorageSettingsSection(state, onEvent, modifier)
         SettingsSection.SERVER -> ServerSettingsSection(state, modifier)
     }

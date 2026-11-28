@@ -25,7 +25,11 @@ data class ReaderOverlays(
     val phraseAnchor: Int? = null,
     val highlight: TokenHighlight? = null,
     /** Whether the device is online, which picks the pending translation copy. */
-    val online: Boolean = true
+    val online: Boolean = true,
+    /** The install runs standalone, so server-only actions are hidden. */
+    val localMode: Boolean = false,
+    /** A standalone provider is active and can translate saved terms. */
+    val hasActiveLocalProvider: Boolean = true
 )
 
 /** What the overlay host needs from the screen. */
@@ -65,6 +69,8 @@ internal fun ReaderOverlaysHost(ui: ReaderOverlayUi, modifier: Modifier = Modifi
                 anchor = anchor,
                 origin = origin,
                 online = ui.overlays.online,
+                localMode = ui.overlays.localMode,
+                hasActiveLocalProvider = ui.overlays.hasActiveLocalProvider,
                 languageTag = ui.languageTag
             )
         }
