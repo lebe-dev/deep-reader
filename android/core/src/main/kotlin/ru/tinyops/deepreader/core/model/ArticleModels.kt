@@ -175,6 +175,37 @@ data class AddArticleResponse(
     val status: String
 )
 
+/**
+ * POST /api/articles/import body: an article the client already extracted and
+ * optionally enriched.
+ *
+ * A new row is answered 201, a deduplication hit 200, and both carry the stored
+ * meta. [createdAt] and [enrichedAt] are RFC3339 timestamps preserved from the
+ * client library; they are left out when empty.
+ */
+@Serializable
+data class ImportArticleRequest(
+    @SerialName("source_url") val sourceUrl: String = "",
+    val title: String = "",
+    val author: String = "",
+    val lang: String = "",
+    @SerialName("source_domain") val sourceDomain: String = "",
+    @SerialName("source_type") val sourceType: String = SourceType.ARTICLE,
+    @SerialName("content_format") val contentFormat: String = ContentFormat.PLAIN,
+    @SerialName("original_text") val originalText: String,
+    /** Byte offsets point into [originalText], so the text travels verbatim. */
+    val tokens: List<Token>,
+    /** Presence stores the server row as enriched; absence leaves it to the server. */
+    val enrichment: Enrichment? = null,
+    @SerialName("enrichment_version") val enrichmentVersion: Int = 0,
+    @SerialName("enrichment_coverage") val enrichmentCoverage: Double = 0.0,
+    val summary: String = "",
+    @SerialName("llm_model") val llmModel: String = "",
+    val pinned: Boolean = false,
+    @SerialName("created_at") val createdAt: String = "",
+    @SerialName("enriched_at") val enrichedAt: String? = null
+)
+
 /** POST /api/articles/:id/reenrich body. */
 @Serializable
 data class ReEnrichRequest(

@@ -6,7 +6,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import ru.tinyops.deepreader.data.local.ArticleUploadStrategy
-import ru.tinyops.deepreader.data.local.ServerIngestUploadStrategy
+import ru.tinyops.deepreader.data.local.ImportUploadStrategy
 import ru.tinyops.deepreader.data.work.LocalPipelineScheduler
 import ru.tinyops.deepreader.data.work.WorkManagerLocalPipelineScheduler
 
@@ -20,5 +20,5 @@ abstract class LocalPipelineModule {
 
     @Binds
     @Singleton
-    abstract fun bindArticleUploadStrategy(implementation: ServerIngestUploadStrategy): ArticleUploadStrategy
+    abstract fun bindArticleUploadStrategy(implementation: ImportUploadStrategy): ArticleUploadStrategy
 }

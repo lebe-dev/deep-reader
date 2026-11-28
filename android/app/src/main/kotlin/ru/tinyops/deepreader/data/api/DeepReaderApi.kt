@@ -22,10 +22,12 @@ import retrofit2.http.Query
 import ru.tinyops.deepreader.core.model.AddArticleRequest
 import ru.tinyops.deepreader.core.model.AddArticleResponse
 import ru.tinyops.deepreader.core.model.AddTextRequest
+import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.AuthInfo
 import ru.tinyops.deepreader.core.model.AuthResponse
 import ru.tinyops.deepreader.core.model.ConfigResponse
+import ru.tinyops.deepreader.core.model.ImportArticleRequest
 import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.LlmProviderUpdateRequest
@@ -148,6 +150,18 @@ interface DeepReaderApi {
 
     @POST("api/articles")
     suspend fun addArticleText(@Body request: AddTextRequest): AddArticleResponse
+
+    /**
+     * `POST /api/articles/import`: an article the client already extracted and
+     * optionally enriched, stored without server-side extraction or enrichment.
+     *
+     * The response code tells the outcome: 201 for a new row and 200 for a
+     * deduplication hit, both carrying the stored [ArticleMeta]. A server
+     * without the endpoint answers 404, which the caller treats as "not
+     * available here".
+     */
+    @POST("api/articles/import")
+    suspend fun importArticle(@Body request: ImportArticleRequest): Response<ArticleMeta>
 
     @DELETE("api/articles/{id}")
     suspend fun deleteArticle(@Path("id") id: String)
