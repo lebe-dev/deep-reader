@@ -1,0 +1,663 @@
+package ru.tinyops.deepreader.data.work
+
+import android.app.ForegroundServiceStartNotAllowedException
+import android.content.Context
+import androidx.hilt.work.HiltWorker
+import androidx.room.withTransaction
+import androidx.work.CoroutineWorker
+import androidx.work.ListenableWorker
+import androidx.work.WorkerParameters
+import dagger.assisted.Assisted
+import dagger.assisted.AssistedInject
+import kotlin.coroutines.cancellation.CancellationException
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.withContext
+import org.jsoup.parser.Parser
+import ru.tinyops.deepreader.core.enrich.KnownVocabulary
+import ru.tinyops.deepreader.core.enrich.TokenSpan
+import ru.tinyops.deepreader.core.enrich.botWallSignaturesOrDefault
+import ru.tinyops.deepreader.core.enrich.chunkSpans
+import ru.tinyops.deepreader.core.enrich.detectBotWall
+import ru.tinyops.deepreader.core.enrich.expandSpansToSentences
+import ru.tinyops.deepreader.core.enrich.mergeEnrichment
+import ru.tinyops.deepreader.core.enrich.sanitizeEnrichment
+import ru.tinyops.deepreader.core.enrich.sentenceCoverage
+import ru.tinyops.deepreader.core.enrich.spanCovered
+import ru.tinyops.deepreader.core.enrich.uncoveredSpans
+import ru.tinyops.deepreader.core.ingest.UrlNormalizer
+import ru.tinyops.deepreader.core.lemma.EnglishLemmatizer
+import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.ContentFormat
+import ru.tinyops.deepreader.core.model.Enrichment
+import ru.tinyops.deepreader.core.model.Settings
+import ru.tinyops.deepreader.core.model.SettingsDefaults
+import ru.tinyops.deepreader.core.model.SourceType
+import ru.tinyops.deepreader.core.model.Token
+import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
+import ru.tinyops.deepreader.core.tokenize.Tokenizer
+import ru.tinyops.deepreader.data.db.ArticleMetaEntity
+import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
+import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.toModel
+import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.local.ChatCompletionsClient
+import ru.tinyops.deepreader.data.local.ChatError
+import ru.tinyops.deepreader.data.local.CompletionResult
+import ru.tinyops.deepreader.data.local.ExtractedArticle
+import ru.tinyops.deepreader.data.local.ExtractionError
+import ru.tinyops.deepreader.data.local.LocalExtractorRouter
+import ru.tinyops.deepreader.data.nowIsoTimestamp
+import ru.tinyops.deepreader.data.prefs.DevicePrefs
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.repo.SettingsRepository
+
+/**
+ * Runs the on-device fetch and enrichment pipeline for the queued articles.
+ *
+ * The worker is the local counterpart of the server pipeline: it extracts the
+ * content, cleans it, tokenizes and lemmatizes it, then annotates it chunk by
+ * chunk. Every completed chunk is committed to Room, so a cancelled or
+ * interrupted run resumes from the first unannotated chunk instead of spending
+ * tokens again on the work that already landed.
+ *
+ * The run is promoted to a foreground data-sync service while it works, which
+ * keeps a multi-minute enrichment alive through Doze and background limits.
+ * Foreground promotion is best effort: when the system refuses it, the pipeline
+ * continues as a normal background job.
+ */
+@Suppress("TooManyFunctions", "LargeClass", "LongParameterList")
+@HiltWorker
+class LocalPipelineWorker @AssistedInject constructor(
+    @Assisted appContext: Context,
+    @Assisted params: WorkerParameters,
+    private val database: DeepReaderDatabase,
+    private val extractor: LocalExtractorRouter,
+    private val chat: ChatCompletionsClient,
+    private val settingsRepository: SettingsRepository,
+    private val prefs: DevicePrefsStore,
+    private val imagePrefetcher: ArticleImagePrefetcher,
+    private val scheduler: LocalPipelineScheduler,
+    private val notifications: LocalPipelineNotifications
+) : CoroutineWorker(appContext, params) {
+    override suspend fun doWork(): ListenableWorker.Result = try {
+        processPendingArticles()
+        ListenableWorker.Result.success()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (_: Exception) {
+        // The article states stay resumable, so a retry continues where this run stopped.
+        ListenableWorker.Result.retry()
+    }
+
+    private suspend fun processPendingArticles() {
+        val pending = database.articleMetaDao().getPendingWork()
+        if (pending.isEmpty()) return
+
+        val ordered = pending.sortedWith(
+            compareByDescending<ArticleMetaEntity> { it.pinned }.thenBy { it.createdAt }
+        )
+        for (article in ordered) {
+            if (isStopped) return
+            processArticle(article)
+        }
+        if (!isStopped && database.articleMetaDao().getPendingWork().isNotEmpty()) {
+            scheduler.schedulePipeline()
+        }
+    }
+
+    private suspend fun processArticle(article: ArticleMetaEntity) {
+        val current = database.articleMetaDao().getById(article.id) ?: return
+        when (current.status) {
+            ArticleStatus.QUEUED, ArticleStatus.FETCHING -> runFetchStage(current)
+            ArticleStatus.FETCHED, ArticleStatus.ENRICHING -> runEnrichStage(current)
+            ArticleStatus.TOPUP_QUEUED -> runTopUpStage(current)
+            else -> Unit
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Fetch stage
+    // ---------------------------------------------------------------------
+
+    private suspend fun runFetchStage(article: ArticleMetaEntity) {
+        val settings = currentSettings()
+        val devicePrefs = prefs.current()
+        updateStatus(article.id, ArticleStatus.FETCHING)
+        updateStage(article.id, LocalPipelineStages.FETCHING)
+
+        val extracted = fetchWithRetries(article, devicePrefs.localMaxRetries) ?: return
+        val isComments = extracted.sourceType == SourceType.COMMENTS
+        if (!isComments) {
+            val reason = detectBotWall(
+                extracted.title,
+                extracted.text,
+                botWallSignaturesOrDefault(settings.botWallSignatures)
+            )
+            if (reason.isNotEmpty()) {
+                failArticle(
+                    article.id,
+                    ArticleStatus.BLOCKED,
+                    IllegalStateException("Content blocked by bot-verification or captcha: $reason")
+                )
+                return
+            }
+        }
+
+        val text = if (isComments) {
+            extracted.text
+        } else {
+            Parser.unescapeEntities(extracted.text, false)
+        }
+        val title = if (isComments) {
+            extracted.title
+        } else {
+            Parser.unescapeEntities(extracted.title, false)
+        }
+        val author = Parser.unescapeEntities(extracted.author, false)
+        val normalized = if (isComments || !devicePrefs.localNormalizeEnabled) {
+            text
+        } else {
+            updateStage(article.id, LocalPipelineStages.NORMALIZING)
+            normalizeWithRetries(title, text, settings, devicePrefs.localMaxRetries)
+        }
+
+        val tokens = tokenize(normalized)
+        val canonicalUrl = extracted.canonicalUrl.ifBlank { article.sourceUrl }
+        val saved = saveFetchedContent(article.id, extracted, canonicalUrl, title, author, normalized, tokens)
+        if (!saved) return
+        prefetchImages(normalized, extracted.contentFormat)
+        val fetched = database.articleMetaDao().getById(article.id) ?: return
+        runEnrichStage(fetched)
+    }
+
+    private suspend fun fetchWithRetries(article: ArticleMetaEntity, maxRetries: Int): ExtractedArticle? {
+        var lastError: ExtractionError? = null
+        for (attempt in 0..maxRetries.coerceAtLeast(0)) {
+            ensureActive()
+            if (attempt > 0) delay(backoffMillis(attempt))
+            try {
+                return extractor.extract(article.sourceUrl)
+            } catch (error: ExtractionError) {
+                if (!error.retryable) {
+                    failArticle(article.id, ArticleStatus.FETCH_FAILED, error)
+                    return null
+                }
+                lastError = error
+            }
+        }
+        failArticle(
+            article.id,
+            ArticleStatus.FETCH_FAILED,
+            lastError ?: IllegalStateException("Article could not be fetched")
+        )
+        return null
+    }
+
+    private suspend fun normalizeWithRetries(title: String, text: String, settings: Settings, maxRetries: Int): String {
+        if (text.isBlank()) return text
+        for (attempt in 0..maxRetries.coerceAtLeast(0)) {
+            ensureActive()
+            if (attempt > 0) delay(backoffMillis(attempt))
+            try {
+                return chat.normalize(title, text, settings).value
+            } catch (error: ChatError) {
+                if (!error.retryable) return text
+            }
+        }
+        return text
+    }
+
+    /** Saves the extracted body, returning false when the article was deleted meanwhile. */
+    private suspend fun saveFetchedContent(
+        articleId: String,
+        extracted: ExtractedArticle,
+        canonicalUrl: String,
+        title: String,
+        author: String,
+        text: String,
+        tokens: List<Token>
+    ): Boolean = database.withTransaction {
+        val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction false
+        val version = meta.enrichmentVersion.takeIf { it > 0 } ?: PipelineDefaults.ENRICHMENT_VERSION
+        val existing = database.articlePayloadDao().getById(articleId)
+            ?.takeIf { it.enrichmentVersion == version }
+        val coverage = existing?.enrichmentCoverage ?: 0.0
+        val timestamp = nowIsoTimestamp()
+        database.articleMetaDao().upsert(
+            meta.copy(
+                sourceUrl = canonicalUrl,
+                title = title,
+                author = author,
+                sourceDomain = sourceDomainOf(canonicalUrl),
+                sourceType = extracted.sourceType,
+                status = ArticleStatus.FETCHED,
+                tokenCount = tokens.size,
+                enrichmentVersion = version,
+                enrichmentCoverage = coverage,
+                progressStage = "",
+                error = "",
+                rawResponse = "",
+                urlHash = meta.urlHash.ifBlank { urlHashOf(canonicalUrl) },
+                updatedAt = timestamp
+            )
+        )
+        database.articlePayloadDao().upsert(
+            ArticlePayloadEntity(
+                id = articleId,
+                status = ArticleStatus.FETCHED,
+                title = title,
+                author = author,
+                lang = extracted.lang,
+                originalText = text,
+                contentFormat = extracted.contentFormat,
+                sourceType = extracted.sourceType,
+                summary = meta.summary,
+                tokens = tokens,
+                enrichment = existing?.enrichment,
+                enrichmentVersion = version,
+                enrichmentCoverage = coverage,
+                llmModel = meta.llmModel,
+                progressStage = "",
+                syncedUpdatedAt = ""
+            )
+        )
+        true
+    }
+
+    private suspend fun prefetchImages(text: String, contentFormat: String) {
+        if (contentFormat != ContentFormat.MARKDOWN) return
+        try {
+            imagePrefetcher.prefetchForArticle(text, contentFormat)
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: Exception) {
+            // Prefetching is best effort and never fails article processing.
+        }
+    }
+
+    private suspend fun tokenize(text: String): List<Token> = withContext(Dispatchers.IO) {
+        EnglishLemmatizer.annotate(Tokenizer.tokenize(text))
+    }
+
+    // ---------------------------------------------------------------------
+    // Enrich stage
+    // ---------------------------------------------------------------------
+
+    private suspend fun runEnrichStage(article: ArticleMetaEntity) {
+        val payload = database.articlePayloadDao().getById(article.id)
+        if (payload == null) {
+            restartFromFetch(article)
+            return
+        }
+
+        val settings = currentSettings()
+        val devicePrefs = prefs.current()
+        updateStatus(article.id, ArticleStatus.ENRICHING)
+        val known = loadKnownVocabulary(settings)
+        val summary = ensureSummary(article.id, payload, settings, devicePrefs.localMaxRetries)
+        val existing = payload.enrichment ?: Enrichment()
+        val chunks = chunkSpans(payload.originalText, payload.tokens, chunkTokens(settings, devicePrefs))
+        if (chunks.isEmpty()) {
+            finishEnriched(article.id, existing, summary, lastModel = "", tokenCount = payload.tokens.size)
+            return
+        }
+
+        val outcome = enrichChunks(
+            article = article,
+            payload = payload,
+            summary = summary,
+            chunks = chunks,
+            existing = existing,
+            known = known,
+            settings = settings,
+            maxRetries = devicePrefs.localMaxRetries
+        )
+        val failure = outcome.failure
+        if (failure != null) {
+            failArticle(article.id, ArticleStatus.ENRICH_FAILED, failure)
+            return
+        }
+        finishEnriched(article.id, outcome.enrichment, summary, outcome.model, payload.tokens.size)
+    }
+
+    @Suppress("LongParameterList")
+    private suspend fun enrichChunks(
+        article: ArticleMetaEntity,
+        payload: ArticlePayloadEntity,
+        summary: String,
+        chunks: List<TokenSpan>,
+        existing: Enrichment,
+        known: KnownVocabulary?,
+        settings: Settings,
+        maxRetries: Int
+    ): ChunkOutcome {
+        var running = existing
+        var model = ""
+        var failure: ChatError? = null
+        var done = chunks.count { spanCovered(running, it) }
+        updateStage(article.id, LocalPipelineStages.translating(done, chunks.size))
+
+        for (span in chunks) {
+            if (!spanCovered(running, span)) {
+                ensureActive()
+                val addition = try {
+                    enrichSpansWithRetries(payload, summary, listOf(span), known, settings, maxRetries)
+                } catch (error: ChatError) {
+                    failure = error
+                    null
+                }
+                if (addition != null) {
+                    running = mergeEnrichment(
+                        running,
+                        sanitizeEnrichment(addition.value, payload.tokens, known)
+                    )
+                    model = addition.model
+                    done++
+                    saveProgress(article.id, running, payload.tokens.size)
+                    updateStage(article.id, LocalPipelineStages.translating(done, chunks.size))
+                }
+            }
+        }
+        return ChunkOutcome(running, model, failure)
+    }
+
+    private suspend fun ensureSummary(
+        articleId: String,
+        payload: ArticlePayloadEntity,
+        settings: Settings,
+        maxRetries: Int
+    ): String {
+        if (settings.skipSummary || payload.summary.isNotBlank()) return payload.summary
+        if (payload.originalText.isBlank()) return ""
+        updateStage(articleId, LocalPipelineStages.SUMMARIZING)
+        for (attempt in 0..maxRetries.coerceAtLeast(0)) {
+            ensureActive()
+            if (attempt > 0) delay(backoffMillis(attempt))
+            try {
+                val summary = chat.summarize(payload.title, payload.originalText, settings).value
+                if (summary.isNotBlank()) saveSummary(articleId, summary)
+                return summary
+            } catch (error: ChatError) {
+                if (!error.retryable) return ""
+            }
+        }
+        return ""
+    }
+
+    private suspend fun enrichSpansWithRetries(
+        payload: ArticlePayloadEntity,
+        summary: String,
+        spans: List<TokenSpan>,
+        known: KnownVocabulary?,
+        settings: Settings,
+        maxRetries: Int
+    ): CompletionResult<Enrichment> {
+        var lastError: ChatError? = null
+        for (attempt in 0..maxRetries.coerceAtLeast(0)) {
+            ensureActive()
+            if (attempt > 0) delay(backoffMillis(attempt))
+            try {
+                return chat.enrichSpans(
+                    title = payload.title,
+                    summary = summary,
+                    tokens = payload.tokens,
+                    spans = spans,
+                    settings = settings,
+                    knownTerms = known?.narrowForTokens(tokensInSpans(payload.tokens, spans)).orEmpty(),
+                    enrichmentVersion = PipelineDefaults.ENRICHMENT_VERSION
+                )
+            } catch (error: ChatError) {
+                if (!error.retryable) throw error
+                lastError = error
+            }
+        }
+        throw lastError ?: error("Article could not be enriched")
+    }
+
+    private suspend fun saveProgress(articleId: String, enrichment: Enrichment, tokenCount: Int) {
+        val coverage = sentenceCoverage(enrichment, tokenCount)
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction
+            database.articleMetaDao().upsert(
+                meta.copy(enrichmentCoverage = coverage, updatedAt = nowIsoTimestamp())
+            )
+            val payload = database.articlePayloadDao().getById(articleId) ?: return@withTransaction
+            database.articlePayloadDao().upsert(
+                payload.copy(enrichment = enrichment, enrichmentCoverage = coverage)
+            )
+        }
+    }
+
+    private suspend fun saveSummary(articleId: String, summary: String) {
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction
+            database.articleMetaDao().upsert(meta.copy(summary = summary, updatedAt = nowIsoTimestamp()))
+            val payload = database.articlePayloadDao().getById(articleId) ?: return@withTransaction
+            database.articlePayloadDao().upsert(payload.copy(summary = summary))
+        }
+    }
+
+    private suspend fun finishEnriched(
+        articleId: String,
+        enrichment: Enrichment,
+        summary: String,
+        lastModel: String,
+        tokenCount: Int
+    ) {
+        val coverage = sentenceCoverage(enrichment, tokenCount)
+        val timestamp = nowIsoTimestamp()
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction
+            val model = lastModel.ifBlank { meta.llmModel }
+            val finalSummary = summary.ifBlank { meta.summary }
+            database.articleMetaDao().upsert(
+                meta.copy(
+                    status = ArticleStatus.ENRICHED,
+                    enrichedAt = timestamp,
+                    enrichmentVersion = PipelineDefaults.ENRICHMENT_VERSION,
+                    enrichmentCoverage = coverage,
+                    summary = finalSummary,
+                    llmModel = model,
+                    progressStage = "",
+                    error = "",
+                    rawResponse = "",
+                    updatedAt = timestamp
+                )
+            )
+            val payload = database.articlePayloadDao().getById(articleId) ?: return@withTransaction
+            database.articlePayloadDao().upsert(
+                payload.copy(
+                    status = ArticleStatus.ENRICHED,
+                    summary = finalSummary,
+                    enrichment = enrichment,
+                    enrichmentVersion = PipelineDefaults.ENRICHMENT_VERSION,
+                    enrichmentCoverage = coverage,
+                    llmModel = model,
+                    progressStage = "",
+                    syncedUpdatedAt = timestamp
+                )
+            )
+        }
+    }
+
+    // ---------------------------------------------------------------------
+    // Top-up stage
+    // ---------------------------------------------------------------------
+
+    private suspend fun runTopUpStage(article: ArticleMetaEntity) {
+        val payload = database.articlePayloadDao().getById(article.id)
+        if (payload == null) {
+            restartFromFetch(article)
+            return
+        }
+
+        val settings = currentSettings()
+        val devicePrefs = prefs.current()
+        val existing = payload.enrichment ?: Enrichment()
+        updateStatus(article.id, ArticleStatus.ENRICHING)
+        val gaps = uncoveredSpans(existing, payload.tokens.size)
+        if (gaps.isEmpty()) {
+            finishEnriched(article.id, existing, payload.summary, lastModel = "", tokenCount = payload.tokens.size)
+            return
+        }
+
+        updateStage(article.id, LocalPipelineStages.FILLING_GAPS)
+        val spans = expandSpansToSentences(payload.originalText, payload.tokens, gaps)
+        val known = loadKnownVocabulary(settings)
+        val addition = try {
+            enrichSpansWithRetries(payload, payload.summary, spans, known, settings, devicePrefs.localMaxRetries)
+        } catch (error: ChatError) {
+            failArticle(article.id, ArticleStatus.ENRICH_FAILED, error)
+            return
+        }
+        val merged = mergeEnrichment(existing, sanitizeEnrichment(addition.value, payload.tokens, known))
+        finishEnriched(article.id, merged, payload.summary, addition.model, payload.tokens.size)
+    }
+
+    // ---------------------------------------------------------------------
+    // Shared helpers
+    // ---------------------------------------------------------------------
+
+    /** Sends an article with no stored body back through the fetch stage. */
+    private suspend fun restartFromFetch(article: ArticleMetaEntity) {
+        if (article.sourceUrl.isBlank()) {
+            failArticle(
+                article.id,
+                ArticleStatus.FETCH_FAILED,
+                IllegalStateException("Article content is missing and cannot be fetched again")
+            )
+            return
+        }
+        updateStatus(article.id, ArticleStatus.QUEUED)
+        val queued = database.articleMetaDao().getById(article.id) ?: return
+        runFetchStage(queued)
+    }
+
+    private suspend fun updateStatus(articleId: String, status: String) {
+        val dao = database.articleMetaDao()
+        val meta = dao.getById(articleId) ?: return
+        dao.upsert(meta.copy(status = status, error = "", updatedAt = nowIsoTimestamp()))
+    }
+
+    private suspend fun updateStage(articleId: String, stage: String) {
+        val dao = database.articleMetaDao()
+        val meta = dao.getById(articleId)
+        if (meta != null && meta.progressStage != stage) {
+            dao.upsert(meta.copy(progressStage = stage, updatedAt = nowIsoTimestamp()))
+        }
+        promoteToForeground(stage)
+    }
+
+    private suspend fun failArticle(articleId: String, status: String, error: Throwable) {
+        val message = error.message.orEmpty().ifBlank { error.javaClass.simpleName }
+        val raw = rawResponseOf(error)
+        val timestamp = nowIsoTimestamp()
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction
+            database.articleMetaDao().upsert(
+                meta.copy(
+                    status = status,
+                    error = message,
+                    rawResponse = raw,
+                    progressStage = "",
+                    updatedAt = timestamp
+                )
+            )
+            val payload = database.articlePayloadDao().getById(articleId) ?: return@withTransaction
+            database.articlePayloadDao().upsert(
+                payload.copy(status = status, progressStage = "")
+            )
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun promoteToForeground(stage: String) {
+        try {
+            setForeground(notifications.foregroundInfo(id, stage))
+        } catch (cancellation: CancellationException) {
+            throw cancellation
+        } catch (_: ForegroundServiceStartNotAllowedException) {
+            // The system refuses a foreground start from the background; the
+            // pipeline continues as an ordinary constrained job.
+        } catch (_: Exception) {
+            // A notification that cannot be built must never fail processing.
+        }
+    }
+
+    private suspend fun currentSettings(): Settings = settingsRepository.current() ?: SettingsDefaults.defaultSettings()
+
+    private suspend fun loadKnownVocabulary(settings: Settings): KnownVocabulary? {
+        if (!settings.vocabAssist) return null
+        val entries = database.vocabDao().getAll().map { it.toModel() }
+        return KnownVocabulary(entries, settings.targetLanguage)
+    }
+
+    private suspend fun ensureActive() {
+        if (isStopped) throw CancellationException("Pipeline work was stopped")
+        currentCoroutineContext().ensureActive()
+    }
+
+    private fun chunkTokens(settings: Settings, devicePrefs: DevicePrefs): Int =
+        if (settings.chunkTokens > 0) settings.chunkTokens else devicePrefs.localChunkTokensDefault
+
+    private fun sourceDomainOf(url: String): String = runCatching { UrlNormalizer.hostOf(url) }.getOrDefault("")
+
+    private fun urlHashOf(url: String): String = runCatching {
+        UrlNormalizer.urlHash(UrlNormalizer.normalizeUrl(url))
+    }.getOrDefault("")
+
+    private fun rawResponseOf(error: Throwable): String {
+        val raw = when (error) {
+            is ChatError.ApiError -> error.body
+            is ChatError.DecodeError -> error.raw
+            else -> ""
+        }
+        return truncateRawResponse(raw)
+    }
+
+    private fun truncateRawResponse(raw: String): String {
+        val bytes = raw.toByteArray(Charsets.UTF_8)
+        if (bytes.size <= MAX_RAW_RESPONSE_BYTES) return raw
+        var end = MAX_RAW_RESPONSE_BYTES
+        while (end > 0 && (bytes[end].toInt() and UTF8_CONTINUATION_MASK) == UTF8_CONTINUATION_BYTE) end--
+        return String(bytes, 0, end, Charsets.UTF_8)
+    }
+
+    private fun backoffMillis(attempt: Int): Long {
+        val multiplier = 1L shl (attempt - 1).coerceIn(0, MAX_BACKOFF_SHIFT)
+        return (BASE_BACKOFF_MILLIS * multiplier).coerceAtMost(MAX_BACKOFF_MILLIS)
+    }
+
+    private fun tokensInSpans(tokens: List<Token>, spans: List<TokenSpan>): List<Token> = spans.flatMap { span ->
+        tokens.subList(span.startIndex, span.endIndex + 1)
+    }
+
+    /** The enrichment and model of a run that processed some or all chunks. */
+    private data class ChunkOutcome(
+        val enrichment: Enrichment,
+        val model: String,
+        val failure: ChatError?
+    )
+
+    private companion object {
+        const val BASE_BACKOFF_MILLIS = 2_000L
+        const val MAX_BACKOFF_MILLIS = 60_000L
+        const val MAX_BACKOFF_SHIFT = 5
+        const val MAX_RAW_RESPONSE_BYTES = 64 * 1024
+        const val UTF8_CONTINUATION_MASK = 0xC0
+        const val UTF8_CONTINUATION_BYTE = 0x80
+    }
+}
+
+/** User-facing pipeline stage labels, kept in step with the server pipeline. */
+internal object LocalPipelineStages {
+    const val FETCHING = "Fetching content"
+    const val NORMALIZING = "Cleaning up content"
+    const val SUMMARIZING = "Summarizing"
+    const val FILLING_GAPS = "Filling in missing translation"
+
+    fun translating(done: Int, total: Int): String = "Translating ($done/$total)"
+}
