@@ -68,6 +68,9 @@ class EncryptedAuthStore @Inject constructor(private val dataStore: DataStore<Au
     }
 }
 
+/** Whether the install runs entirely on the device. */
+suspend fun EncryptedAuthStore.isLocalMode(): Boolean = snapshot().mode == AppMode.LOCAL
+
 /** Creates the encrypted credential store at [file]. */
 fun createEncryptedAuthDataStore(
     file: File,

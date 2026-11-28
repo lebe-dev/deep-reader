@@ -30,8 +30,10 @@ import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
+import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.SyncHarness
@@ -66,14 +68,17 @@ class LibraryViewModelTest {
         val repository = ArticleRepository(
             database = harness.database,
             api = harness.api,
-            outboxWriter = OutboxWriter(harness.database, FakeSyncWorkScheduler())
+            outboxWriter = OutboxWriter(harness.database, FakeSyncWorkScheduler()),
+            authStore = harness.authStore,
+            localPipelineScheduler = FakeLocalPipelineScheduler()
         )
         viewModel = LibraryViewModel(
             articles = repository,
             database = harness.database,
             syncStatusMonitor = monitor,
             syncEngine = harness.engine,
-            api = harness.api
+            api = harness.api,
+            authStore = harness.authStore
         )
     }
 
@@ -282,6 +287,50 @@ class LibraryViewModelTest {
 
         harness.server.shutdown()
         assertEquals(RawResponseResult.Offline, viewModel.loadRawResponse("a"))
+    }
+
+    @Test
+    fun readsTheStoredRawFailureBeforeTheServer() = runBlocking {
+        insert("a", createdAt = "2026-01-01T00:00:00Z", status = ArticleStatus.ENRICH_FAILED)
+        harness.database.articleMetaDao().updateRawResponse("a", error = "decode failed", rawResponse = "{broken}")
+
+        val result = viewModel.loadRawResponse("a")
+
+        assertTrue(result is RawResponseResult.Ready)
+        val response = (result as RawResponseResult.Ready).response
+        assertEquals("decode failed", response.error)
+        assertEquals("{broken}", response.raw)
+        assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun cachesTheFetchedRawBodyForLaterOfflineReads() = runBlocking {
+        insert("a", createdAt = "2026-01-01T00:00:00Z", status = ArticleStatus.ENRICH_FAILED)
+        harness.enqueue("""{"id":"a","status":"enrich_failed","error":"decode failed","raw":"{broken}"}""")
+
+        val first = viewModel.loadRawResponse("a")
+        assertTrue(first is RawResponseResult.Ready)
+        assertEquals(1, harness.server.requestCount)
+        assertEquals("{broken}", harness.database.articleMetaDao().getById("a")?.rawResponse)
+
+        harness.server.shutdown()
+
+        val second = viewModel.loadRawResponse("a")
+        assertTrue(second is RawResponseResult.Ready)
+        assertEquals("{broken}", (second as RawResponseResult.Ready).response.raw)
+    }
+
+    @Test
+    fun aLocalFailureOpensWithoutTheNetwork() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        insert("a", createdAt = "2026-01-01T00:00:00Z", status = ArticleStatus.FETCH_FAILED)
+        harness.database.articleMetaDao().updateRawResponse("a", error = "blocked", rawResponse = "")
+
+        val result = viewModel.loadRawResponse("a")
+
+        assertTrue(result is RawResponseResult.Ready)
+        assertEquals("blocked", (result as RawResponseResult.Ready).response.error)
+        assertEquals(0, harness.server.requestCount)
     }
 
     private suspend fun insert(

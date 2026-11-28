@@ -63,7 +63,11 @@ class LlmSettingsViewModelTest {
         harness = SyncHarness(File(tempFolder.root, "llm"))
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         network = FakeNetworkMonitor(online = true)
-        settingsRepository = SettingsRepository(database, OutboxWriter(database, FakeSyncWorkScheduler()))
+        settingsRepository = SettingsRepository(
+            database,
+            OutboxWriter(database, FakeSyncWorkScheduler()),
+            harness.authStore
+        )
         val localStore = LocalLlmProviderStore(
             database.localProviderDao(),
             EncryptedProviderSecretsStore(

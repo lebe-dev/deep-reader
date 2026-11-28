@@ -13,17 +13,25 @@ import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
+import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.work.LocalPipelineScheduler
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 import ru.tinyops.deepreader.di.ApplicationScope
 
 /**
- * Runs a sync when the app comes to the foreground or the network comes back,
- * and reschedules the periodic job when the background interval changes.
+ * Starts the right background work when the app comes to the foreground, the
+ * network comes back, or the operation mode changes, and reschedules the
+ * periodic job when the background interval changes.
+ *
+ * In server mode the trigger runs the shared sync engine. Local mode never
+ * reaches the server: it wakes the on-device pipeline and translation jobs when
+ * room still holds work for them.
  *
  * [start] is called once from the application, so a process without a started
- * trigger set (unit tests) never syncs on its own.
+ * trigger set (unit tests) never runs work on its own.
  */
 @Singleton
 class SyncTriggers @Inject constructor(
@@ -33,6 +41,8 @@ class SyncTriggers @Inject constructor(
     private val authStore: EncryptedAuthStore,
     private val syncWorkScheduler: SyncWorkScheduler,
     private val errorReporter: SyncErrorReporter,
+    private val database: DeepReaderDatabase,
+    private val localPipelineScheduler: LocalPipelineScheduler,
     @param:ApplicationScope private val scope: CoroutineScope
 ) {
     private val started = AtomicBoolean(false)
@@ -52,9 +62,13 @@ class SyncTriggers @Inject constructor(
                 .map { it.backgroundSyncIntervalMinutes }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect {
-                    if (isSignedIn()) syncWorkScheduler.schedulePeriodicSync()
-                }
+                .collect { schedulePeriodicSyncIfServer() }
+        }
+        scope.launch {
+            authStore.mode
+                .distinctUntilChanged()
+                .drop(1)
+                .collect { requestSync() }
         }
         foregroundOwner.lifecycle.addObserver(
             object : DefaultLifecycleObserver {
@@ -65,7 +79,7 @@ class SyncTriggers @Inject constructor(
         )
     }
 
-    /** Asks for a sync; concurrent requests collapse into one run. */
+    /** Asks for a run; concurrent requests collapse into one. */
     fun requestSync() {
         requests.trySend(Unit)
     }
@@ -74,14 +88,45 @@ class SyncTriggers @Inject constructor(
     private suspend fun runRequests() {
         while (true) {
             requests.receive()
-            if (!networkMonitor.isOnline.value) continue
-            try {
-                if (isSignedIn()) syncEngine.sync()
-            } catch (error: CancellationException) {
-                throw error
-            } catch (error: Throwable) {
-                errorReporter.capture(AREA_SYNC, error)
+            if (authStore.snapshot().mode == AppMode.LOCAL) {
+                scheduleLocalWork()
+            } else {
+                runServerSync()
             }
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun scheduleLocalWork() {
+        try {
+            if (database.articleMetaDao().getPendingWork().isNotEmpty()) {
+                localPipelineScheduler.schedulePipeline()
+            }
+            if (database.pendingTranslationDao().count() > 0) {
+                localPipelineScheduler.scheduleTranslation()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            errorReporter.capture(AREA_LOCAL, error)
+        }
+    }
+
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun runServerSync() {
+        if (!networkMonitor.isOnline.value) return
+        try {
+            if (isSignedIn()) syncEngine.sync()
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            errorReporter.capture(AREA_SYNC, error)
+        }
+    }
+
+    private suspend fun schedulePeriodicSyncIfServer() {
+        if (authStore.snapshot().mode == AppMode.SERVER && isSignedIn()) {
+            syncWorkScheduler.schedulePeriodicSync()
         }
     }
 
@@ -92,5 +137,6 @@ class SyncTriggers @Inject constructor(
 
     private companion object {
         const val AREA_SYNC = "sync"
+        const val AREA_LOCAL = "local_pipeline"
     }
 }

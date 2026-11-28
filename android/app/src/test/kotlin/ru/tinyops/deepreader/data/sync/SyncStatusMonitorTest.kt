@@ -42,6 +42,7 @@ class SyncStatusMonitorTest {
     private lateinit var scope: CoroutineScope
     private lateinit var devicePrefs: DevicePrefsStore
     private lateinit var scheduler: FakeSyncWorkScheduler
+    private lateinit var localScheduler: FakeLocalPipelineScheduler
 
     @Before
     fun setUp() {
@@ -52,6 +53,7 @@ class SyncStatusMonitorTest {
             createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"))
         )
         scheduler = FakeSyncWorkScheduler()
+        localScheduler = FakeLocalPipelineScheduler()
     }
 
     @After
@@ -105,6 +107,8 @@ class SyncStatusMonitorTest {
             harness.authStore,
             scheduler,
             harness.reporter,
+            harness.database,
+            localScheduler,
             scope
         )
         val owner = FakeLifecycleOwner()
@@ -128,6 +132,8 @@ class SyncStatusMonitorTest {
             harness.authStore,
             scheduler,
             harness.reporter,
+            harness.database,
+            localScheduler,
             scope
         )
         val owner = FakeLifecycleOwner()
@@ -151,6 +157,8 @@ class SyncStatusMonitorTest {
             harness.authStore,
             scheduler,
             harness.reporter,
+            harness.database,
+            localScheduler,
             scope
         )
         triggers.start(FakeLifecycleOwner())

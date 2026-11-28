@@ -29,6 +29,7 @@ import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.PublishRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.SyncHarness
@@ -56,8 +57,14 @@ class PublishViewModelTest {
         harness = SyncHarness(File(tempFolder.root, "publish"))
         val writer = OutboxWriter(database, FakeSyncWorkScheduler())
         publishRepository = PublishRepository(harness.api)
-        settingsRepository = SettingsRepository(database, writer)
-        articleRepository = ArticleRepository(database, harness.api, writer)
+        settingsRepository = SettingsRepository(database, writer, harness.authStore)
+        articleRepository = ArticleRepository(
+            database,
+            harness.api,
+            writer,
+            harness.authStore,
+            FakeLocalPipelineScheduler()
+        )
         networkMonitor = FakeNetworkMonitor(online = true)
     }
 

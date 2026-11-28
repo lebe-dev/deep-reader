@@ -12,12 +12,16 @@ import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.nowIsoTimestamp
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.isLocalMode
 
 /** The synced settings snapshot and its writes. */
 @Singleton
 class SettingsRepository @Inject constructor(
     private val database: DeepReaderDatabase,
-    private val outboxWriter: OutboxWriter
+    private val outboxWriter: OutboxWriter,
+    private val authStore: EncryptedAuthStore
 ) {
     /**
      * The stored snapshot, or the seeded defaults while the first sync has not
@@ -29,19 +33,29 @@ class SettingsRepository @Inject constructor(
     /** Same fallback as [settings], read once. */
     suspend fun current(): Settings? = database.syncStateDao().get()?.settings ?: SettingsDefaults.defaultSettings()
 
-    /** Applies a partial update locally and queues it for the server. */
+    /**
+     * Applies a partial update locally and, in server mode, queues it for the
+     * server. Local mode has no server to tell, so the row is the only copy and
+     * it gets a fresh modification timestamp.
+     */
     suspend fun update(patch: SettingsPatch) {
+        if (authStore.isLocalMode()) {
+            database.withTransaction { mergeLocally(patch, stampUpdatedAt = true) }
+            return
+        }
         database.withTransaction {
-            mergeLocally(patch)
+            mergeLocally(patch, stampUpdatedAt = false)
             outboxWriter.insertOnly(OutboxKind.SETTINGS, OutboxPayload.Settings(patch = patch))
         }
         outboxWriter.scheduleDrain()
     }
 
-    private suspend fun mergeLocally(patch: SettingsPatch) {
+    private suspend fun mergeLocally(patch: SettingsPatch, stampUpdatedAt: Boolean) {
         val state = database.syncStateDao().get() ?: SyncStateEntity()
         val current = state.settings ?: SettingsDefaults.defaultSettings()
-        database.syncStateDao().upsert(state.copy(settings = current.mergedWith(patch)))
+        val merged = current.mergedWith(patch)
+        val settings = if (stampUpdatedAt) merged.copy(updatedAt = nowIsoTimestamp()) else merged
+        database.syncStateDao().upsert(state.copy(settings = settings))
     }
 }
 

@@ -7,7 +7,11 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.asExecutor
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.advanceUntilIdle
@@ -34,12 +38,16 @@ import ru.tinyops.deepreader.data.db.OutboxEntity
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.VocabEntryEntity
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.repo.OutboxWriter
+import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.repo.VocabRepository
+import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
+import ru.tinyops.deepreader.data.sync.testChatClient
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -57,6 +65,7 @@ class WordsViewModelTest {
     private lateinit var harness: SyncHarness
     private lateinit var repository: VocabRepository
     private lateinit var networkMonitor: FakeNetworkMonitor
+    private lateinit var scope: CoroutineScope
 
     @Before
     fun setUp() {
@@ -69,12 +78,24 @@ class WordsViewModelTest {
             .allowMainThreadQueries()
             .build()
         harness = SyncHarness(File(tempFolder.root, "words"))
-        repository = VocabRepository(database, harness.api, OutboxWriter(database, FakeSyncWorkScheduler()))
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        val writer = OutboxWriter(database, FakeSyncWorkScheduler())
+        val settings = SettingsRepository(database, writer, harness.authStore)
+        repository = VocabRepository(
+            database,
+            harness.api,
+            writer,
+            harness.authStore,
+            settings,
+            testChatClient(database, tempFolder.root, scope),
+            FakeLocalPipelineScheduler()
+        )
         networkMonitor = FakeNetworkMonitor(online = true)
     }
 
     @After
     fun tearDown() {
+        scope.cancel()
         harness.close()
         database.close()
     }
@@ -186,6 +207,20 @@ class WordsViewModelTest {
         assertTrue(rows.getValue("mango").pending)
         // apple now outranks mango on the displayed count.
         assertEquals(listOf("apple", "mango"), viewModel.state.value.rows.map { it.entry.lemma })
+    }
+
+    @Test
+    fun localModeCountsTheStoredRowWithoutPendingLookups() = runTest(dispatcher) {
+        harness.authStore.setMode(AppMode.LOCAL)
+        repository.recordLookup(lookupEvent("apple"))
+        // A queue left over from server mode must not add to the authoritative local count.
+        queueLookup("apple")
+        val viewModel = viewModel()
+
+        val row = viewModel.state.value.rows.single()
+        assertEquals(1, row.entry.count)
+        assertEquals(1, row.count)
+        assertEquals(false, row.pending)
     }
 
     @Test
@@ -347,7 +382,8 @@ class WordsViewModelTest {
         val viewModel = WordsViewModel(
             repository = repository,
             database = database,
-            networkMonitor = networkMonitor
+            networkMonitor = networkMonitor,
+            authStore = harness.authStore
         )
         withTimeout(5_000) { viewModel.state.first { !it.loading } }
         return viewModel

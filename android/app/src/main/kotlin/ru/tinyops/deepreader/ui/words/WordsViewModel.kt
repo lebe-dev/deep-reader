@@ -29,6 +29,8 @@ import ru.tinyops.deepreader.data.db.OutboxEntity
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
+import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.repo.VocabRepository
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
 
@@ -85,7 +87,8 @@ sealed interface WordsEvent {
 class WordsViewModel @Inject constructor(
     private val repository: VocabRepository,
     database: DeepReaderDatabase,
-    networkMonitor: NetworkMonitor
+    networkMonitor: NetworkMonitor,
+    authStore: EncryptedAuthStore
 ) : ViewModel() {
     private val queryInput = MutableStateFlow("")
     private val filterInput = MutableStateFlow(WordsFilter.ALL)
@@ -104,8 +107,11 @@ class WordsViewModel @Inject constructor(
         .map<List<VocabEntry>, List<VocabEntry>?> { it }
         .onStart { emit(null) }
 
-    private val pendingLookups: Flow<Map<String, Int>> = database.outboxDao().observeAll()
-        .map(::pendingLookupCounts)
+    private val pendingLookups: Flow<Map<String, Int>> =
+        combine(database.outboxDao().observeAll(), authStore.mode) { rows, mode ->
+            // Local mode counts every tap in Room, so queued lookups must not add to it.
+            if (mode == AppMode.LOCAL) emptyMap() else pendingLookupCounts(rows)
+        }
 
     private val availableArticleIds: Flow<Set<String>> = database.articleMetaDao().observeAll()
         .map { rows -> rows.mapTo(mutableSetOf()) { it.id } }

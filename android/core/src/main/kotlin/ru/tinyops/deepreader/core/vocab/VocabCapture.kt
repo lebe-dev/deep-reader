@@ -268,11 +268,13 @@ class CaptureSession {
  * Applies a lookup to the local aggregate so other occurrences of the same
  * lemma light up at once.
  *
- * The row mirrors server state, so a new entry starts at count 0 with an empty
- * updatedAt: the pending outbox row supplies the displayed +1, and the next
- * pull replaces the row wholesale.
+ * With [incrementCount] the stored count owns the occurrence and the row is
+ * stamped with the event time, which is what local mode needs because it has no
+ * pending outbox row to add. Without it the row mirrors server state: a new entry
+ * starts at count 0 with an empty updatedAt, the pending outbox row supplies the
+ * displayed +1, and the next pull replaces the row wholesale.
  */
-fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
+fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent, incrementCount: Boolean = false): VocabEntry {
     if (existing != null) {
         val lastSeen = if (TimestampUtils.isNewer(event.occurredAt, existing.lastSeen)) {
             event.occurredAt
@@ -281,6 +283,7 @@ fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
         }
         return existing.copy(
             surfaceForms = VocabCaptureBounds.mergeSurfaceForms(existing.surfaceForms, event.surface),
+            count = if (incrementCount) existing.count + 1 else existing.count,
             lastSeen = lastSeen,
             // An empty translation means pending, not none: never blank a known one.
             latestTranslation = event.translation.ifEmpty { existing.latestTranslation },
@@ -290,6 +293,7 @@ fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
             latestArticleId = event.articleId,
             latestArticleTitle = event.articleTitle,
             latestSource = VocabCaptureBounds.sourceOf(event),
+            updatedAt = if (incrementCount) event.occurredAt else existing.updatedAt,
             deletedAt = null
         )
     }
@@ -300,7 +304,7 @@ fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
         lemma = event.lemma,
         targetLang = event.entryKey.split(':').getOrNull(1) ?: "",
         surfaceForms = listOf(event.surface),
-        count = 0,
+        count = if (incrementCount) 1 else 0,
         firstSeen = event.occurredAt,
         lastSeen = event.occurredAt,
         latestTranslation = event.translation,
@@ -310,7 +314,7 @@ fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
         latestArticleId = event.articleId,
         latestArticleTitle = event.articleTitle,
         latestSource = VocabCaptureBounds.sourceOf(event),
-        updatedAt = ""
+        updatedAt = if (incrementCount) event.occurredAt else ""
     )
 }
 
