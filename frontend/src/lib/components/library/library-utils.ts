@@ -56,9 +56,10 @@ export function sortLibrary(articles: ArticleMeta[], readSet: Set<string>): Arti
 
 /**
  * Which slice of the library the user is looking at. `'all'` is the default;
- * the switch is only offered once the library actually holds a discussion.
+ * the switch is only offered once the library actually holds content of more
+ * than one kind.
  */
-export type LibraryFilter = 'all' | 'articles' | 'discussions';
+export type LibraryFilter = 'all' | 'articles' | 'discussions' | 'audio';
 
 /**
  * Whether the record is a comment thread rather than an article. The field is
@@ -69,9 +70,15 @@ export function isDiscussion(article: ArticleMeta): boolean {
 	return article.source_type === 'comments';
 }
 
+/** Whether the record is a transcript of spoken audio. */
+export function isAudio(article: ArticleMeta): boolean {
+	return article.source_type === 'audio';
+}
+
 /** Apply the library filter. `'all'` returns the input array unchanged. */
 export function filterLibrary(articles: ArticleMeta[], filter: LibraryFilter): ArticleMeta[] {
 	if (filter === 'all') return articles;
 	if (filter === 'discussions') return articles.filter(isDiscussion);
-	return articles.filter((a) => !isDiscussion(a));
+	if (filter === 'audio') return articles.filter(isAudio);
+	return articles.filter((a) => !isDiscussion(a) && !isAudio(a));
 }

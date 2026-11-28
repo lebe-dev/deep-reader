@@ -5,6 +5,7 @@ import {
 	compareLibrary,
 	sortLibrary,
 	isDiscussion,
+	isAudio,
 	filterLibrary,
 	type LibraryFilter
 } from './library-utils';
@@ -141,6 +142,7 @@ describe('isDiscussion', () => {
 	it('is true only for a comment thread', () => {
 		expect(isDiscussion(meta({ id: 'thread', source_type: 'comments' }))).toBe(true);
 		expect(isDiscussion(meta({ id: 'article', source_type: 'article' }))).toBe(false);
+		expect(isDiscussion(meta({ id: 'audio', source_type: 'audio' }))).toBe(false);
 	});
 
 	it('treats a record without the field as an article', () => {
@@ -149,17 +151,31 @@ describe('isDiscussion', () => {
 	});
 });
 
+describe('isAudio', () => {
+	it('is true only for an audio transcript', () => {
+		expect(isAudio(meta({ id: 'audio', source_type: 'audio' }))).toBe(true);
+		expect(isAudio(meta({ id: 'article', source_type: 'article' }))).toBe(false);
+		expect(isAudio(meta({ id: 'thread', source_type: 'comments' }))).toBe(false);
+	});
+
+	it('treats a record without the field as an article', () => {
+		expect(isAudio(meta({ id: 'legacy' }))).toBe(false);
+	});
+});
+
 describe('filterLibrary', () => {
 	const items = [
 		meta({ id: 'legacy' }),
 		meta({ id: 'article', source_type: 'article' }),
-		meta({ id: 'thread', source_type: 'comments' })
+		meta({ id: 'thread', source_type: 'comments' }),
+		meta({ id: 'audio', source_type: 'audio' })
 	];
 
 	const cases: Array<{ filter: LibraryFilter; want: string[] }> = [
-		{ filter: 'all', want: ['legacy', 'article', 'thread'] },
+		{ filter: 'all', want: ['legacy', 'article', 'thread', 'audio'] },
 		{ filter: 'articles', want: ['legacy', 'article'] },
-		{ filter: 'discussions', want: ['thread'] }
+		{ filter: 'discussions', want: ['thread'] },
+		{ filter: 'audio', want: ['audio'] }
 	];
 
 	for (const { filter, want } of cases) {

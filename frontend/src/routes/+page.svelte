@@ -10,6 +10,7 @@
 		sortLibrary,
 		readingProgressPercent,
 		isDiscussion,
+		isAudio,
 		filterLibrary,
 		type LibraryFilter
 	} from '$lib/components/library/library-utils';
@@ -68,21 +69,30 @@
 	});
 
 	// ---------------------------------------------------------------------------
-	// Filter: articles vs. comment threads
+	// Filter: articles vs. comment threads vs. audio transcripts
 	// ---------------------------------------------------------------------------
 
 	let filter = $state<LibraryFilter>('all');
 
-	// The switch only appears once the library actually holds a discussion —
-	// until then it would be three buttons that all show the same list.
+	// A filter tab only appears once the library actually holds that kind of
+	// content; until then it would be a button showing the same list.
 	const hasDiscussions = $derived(articles.some(isDiscussion));
-	const visibleArticles = $derived(filterLibrary(articles, filter));
+	const hasAudio = $derived(articles.some(isAudio));
 
-	const filters: Array<{ value: LibraryFilter; label: string }> = [
-		{ value: 'all', label: 'All' },
-		{ value: 'articles', label: 'Articles' },
-		{ value: 'discussions', label: 'Discussions' }
-	];
+	const filters = $derived.by(() => {
+		const list: Array<{ value: LibraryFilter; label: string }> = [
+			{ value: 'all', label: 'All' },
+			{ value: 'articles', label: 'Articles' }
+		];
+		if (hasDiscussions) list.push({ value: 'discussions', label: 'Discussions' });
+		if (hasAudio) list.push({ value: 'audio', label: 'Audio' });
+		return list;
+	});
+
+	// The active filter can outlive its tab (the last discussion or audio
+	// record was deleted), so fall back to 'all' while the tab is gone.
+	const activeFilter = $derived(filters.some((option) => option.value === filter) ? filter : 'all');
+	const visibleArticles = $derived(filterLibrary(articles, activeFilter));
 
 	// ---------------------------------------------------------------------------
 	// Sync
@@ -142,14 +152,14 @@
 		</div>
 	</div>
 
-	{#if hasDiscussions && !initialLoading}
+	{#if (hasDiscussions || hasAudio) && !initialLoading}
 		<div class="flex items-center gap-1" role="group" aria-label="Filter the library">
 			{#each filters as option (option.value)}
 				<Button
 					size="sm"
-					variant={filter === option.value ? 'secondary' : 'ghost'}
+					variant={activeFilter === option.value ? 'secondary' : 'ghost'}
 					class="h-7 text-xs"
-					aria-pressed={filter === option.value}
+					aria-pressed={activeFilter === option.value}
 					onclick={() => (filter = option.value)}
 				>
 					{option.label}

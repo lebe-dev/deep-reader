@@ -149,11 +149,12 @@ export interface ArticleMeta {
 	source_domain: string;
 	/**
 	 * What kind of content the record holds: `'comments'` for a discussion
-	 * thread pulled from a comment source (Hacker News), `'article'` (the
-	 * default, also when absent — every record that predates the field) for an
-	 * ordinary article or pasted text. Drives the library icon and filter.
+	 * thread pulled from a comment source (Hacker News), `'audio'` for a
+	 * transcript of spoken audio, and `'article'` (the default, also when
+	 * absent, for every record that predates the field) for an ordinary article
+	 * or pasted text. Drives the library icon and filter.
 	 */
-	source_type?: 'article' | 'comments';
+	source_type?: 'article' | 'comments' | 'audio';
 	lang: string;
 	status: Status;
 	/** User flag keeping the article at the top of the library. Synced as metadata. */
@@ -209,8 +210,9 @@ export interface ArticlePayload {
 	 * What kind of content this is (see ArticleMeta.source_type). Only
 	 * `'comments'` gets foldable branches in the reader: a heading in an
 	 * ordinary article is a section, not a comment with replies under it.
+	 * `'audio'` transcripts are plain prose with timestamp links.
 	 */
-	source_type?: 'article' | 'comments';
+	source_type?: 'article' | 'comments' | 'audio';
 	tokens: Token[];
 	/** Short LLM-produced abstract shown in the reader. Empty until summarized. */
 	summary?: string;
