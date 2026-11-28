@@ -4,6 +4,7 @@ import androidx.compose.foundation.Canvas
 import androidx.compose.material3.LocalContentColor
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
@@ -235,5 +236,60 @@ internal fun TrashGlyph(modifier: Modifier = Modifier, color: Color = LocalConte
                 cap = StrokeCap.Round
             )
         }
+    }
+}
+
+/** Headphones with two ear cups: a transcribed audio article. */
+@Composable
+internal fun HeadphonesGlyph(modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.1f
+        val inset = size.minDimension * 0.16f
+        drawArc(
+            color = color,
+            startAngle = 180f,
+            sweepAngle = 180f,
+            useCenter = false,
+            topLeft = Offset(inset, inset),
+            size = Size(size.width - inset * 2f, size.height - inset * 2f),
+            style = Stroke(stroke, cap = StrokeCap.Round)
+        )
+        val cupStroke = stroke * 1.8f
+        drawLine(
+            color = color,
+            start = Offset(inset, size.height * 0.5f),
+            end = Offset(inset, size.height * 0.72f),
+            strokeWidth = cupStroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = color,
+            start = Offset(size.width - inset, size.height * 0.5f),
+            end = Offset(size.width - inset, size.height * 0.72f),
+            strokeWidth = cupStroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** A video frame with a play triangle: adds a YouTube video. */
+@Composable
+internal fun VideoPlayGlyph(modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.09f
+        drawRoundRect(
+            color = color,
+            topLeft = Offset(size.width * 0.08f, size.height * 0.16f),
+            size = Size(size.width * 0.84f, size.height * 0.68f),
+            cornerRadius = CornerRadius(size.minDimension * 0.18f),
+            style = Stroke(stroke)
+        )
+        val triangle = Path().apply {
+            moveTo(size.width * 0.42f, size.height * 0.34f)
+            lineTo(size.width * 0.68f, size.height * 0.5f)
+            lineTo(size.width * 0.42f, size.height * 0.66f)
+            close()
+        }
+        drawPath(triangle, color)
     }
 }

@@ -14,6 +14,7 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import ru.tinyops.deepreader.core.library.LibraryFilter
 import ru.tinyops.deepreader.core.library.filterLibrary
+import ru.tinyops.deepreader.core.library.isAudio
 import ru.tinyops.deepreader.core.library.isDiscussion
 import ru.tinyops.deepreader.core.library.readingProgressPercent
 import ru.tinyops.deepreader.core.library.sortLibrary
@@ -33,13 +34,16 @@ import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.db.TranscriptionJobEntity
 import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.prefs.isLocalMode
 import ru.tinyops.deepreader.data.repo.ArticleRepository
+import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
@@ -80,8 +84,14 @@ data class LibraryUiState(
     /** Size of the unfiltered library, which separates the empty and filtered-empty states. */
     val totalCount: Int = 0,
     val filter: LibraryFilter = LibraryFilter.ALL,
-    /** The filter group only appears once the library holds a comment thread. */
+    /** The filter group only appears once the library holds a comment thread or an audio transcript. */
     val hasDiscussions: Boolean = false,
+    /** The library holds at least one transcribed audio source. */
+    val hasAudio: Boolean = false,
+    /** Transcription jobs in flight or finished with a failure, newest first. */
+    val transcriptionJobs: List<TranscriptionJobEntity> = emptyList(),
+    /** A Whisper provider is configured, so a YouTube link can be transcribed. */
+    val isAudioConfigured: Boolean = false,
     val initialLoading: Boolean = true,
     val syncStatus: SyncStatus = SyncStatus.Offline,
     val lastSyncedAt: String? = null,
@@ -134,7 +144,7 @@ data class BannerDismissal(val day: String, val atRemaining: Int)
  * runs the shared sync engine in server mode and wakes the on-device pipeline in
  * standalone mode; the status strip reads [SyncStatusMonitor] or the local queue.
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 @HiltViewModel
 class LibraryViewModel @Inject constructor(
     private val articles: ArticleRepository,
@@ -145,7 +155,9 @@ class LibraryViewModel @Inject constructor(
     private val authStore: EncryptedAuthStore,
     private val localProviders: LocalLlmProviderStore,
     private val localPipeline: LocalPipelineScheduler,
-    private val devicePrefsStore: DevicePrefsStore
+    private val devicePrefsStore: DevicePrefsStore,
+    private val transcriptionRepository: TranscriptionRepository,
+    private val audioConfigStore: EncryptedAudioConfigStore
 ) : ViewModel() {
     private val filter = MutableStateFlow(LibraryFilter.ALL)
     private val dismissal = MutableStateFlow<BannerDismissal?>(null)
@@ -198,9 +210,17 @@ class LibraryViewModel @Inject constructor(
     val state: StateFlow<LibraryUiState> = combine(
         snapshot,
         local,
-        database.markdownUsageDao().observe(todayUtcDay())
-    ) { snapshot, local, usage ->
-        buildLibraryState(snapshot, local, usage)
+        database.markdownUsageDao().observe(todayUtcDay()),
+        transcriptionRepository.jobs,
+        audioConfigStore.config
+    ) { snapshot, local, usage, jobs, audioConfig ->
+        buildLibraryState(
+            snapshot = snapshot,
+            local = local,
+            markdownUsage = usage,
+            transcriptionJobs = jobs,
+            isAudioConfigured = audioConfig.isConfigured
+        )
     }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), LibraryUiState())
 
     fun selectFilter(selected: LibraryFilter) {
@@ -221,6 +241,23 @@ class LibraryViewModel @Inject constructor(
 
     fun addText(text: String, title: String, url: String) {
         viewModelScope.launch { addTextNow(text, title, url) }
+    }
+
+    /** Validates a YouTube link and queues it for on-device transcription. */
+    fun addYouTube(url: String) {
+        viewModelScope.launch { addYouTubeNow(url) }
+    }
+
+    fun cancelTranscription(jobId: String) {
+        viewModelScope.launch { cancelTranscriptionNow(jobId) }
+    }
+
+    fun retryTranscription(jobId: String) {
+        viewModelScope.launch { retryTranscriptionNow(jobId) }
+    }
+
+    fun dismissTranscription(jobId: String) {
+        viewModelScope.launch { dismissTranscriptionNow(jobId) }
     }
 
     /** Removes a queued add before it reaches the server. */
@@ -319,6 +356,11 @@ class LibraryViewModel @Inject constructor(
         articles.addText(text = body, title = title.trim(), url = url.trim())
     }
 
+    internal suspend fun addYouTubeNow(url: String) {
+        val trimmed = url.trim()
+        if (trimmed.isNotEmpty()) transcriptionRepository.enqueue(trimmed)
+    }
+
     internal suspend fun cancelPendingAddNow(outboxId: Long) = articles.cancelPendingAdd(outboxId)
 
     internal suspend fun setPinnedNow(id: String, pinned: Boolean) = articles.setPinned(id, pinned)
@@ -330,6 +372,12 @@ class LibraryViewModel @Inject constructor(
     internal suspend fun retryNow(id: String) = articles.retry(id)
 
     internal suspend fun deleteArticleNow(id: String) = articles.delete(id)
+
+    internal suspend fun cancelTranscriptionNow(jobId: String) = transcriptionRepository.cancel(jobId)
+
+    internal suspend fun retryTranscriptionNow(jobId: String) = transcriptionRepository.retry(jobId)
+
+    internal suspend fun dismissTranscriptionNow(jobId: String) = transcriptionRepository.dismiss(jobId)
 
     private suspend fun currentBudgetStatus(): MarkdownBudgetStatus {
         val syncState = database.syncStateDao().get()
@@ -392,13 +440,16 @@ internal data class LocalSnapshot(
 internal fun buildLibraryState(
     snapshot: LibrarySnapshot,
     local: LocalSnapshot,
-    markdownUsage: MarkdownUsageEntity?
+    markdownUsage: MarkdownUsageEntity?,
+    transcriptionJobs: List<TranscriptionJobEntity> = emptyList(),
+    isAudioConfigured: Boolean = false
 ): LibraryUiState {
     val readIds = snapshot.progress.filter { it.isRead }.map { it.articleId }.toSet()
     val positionById = snapshot.progress.associate { it.articleId to it.position }
     val sorted = sortLibrary(snapshot.articles, readIds)
     val hasDiscussions = snapshot.articles.any(::isDiscussion)
-    val effectiveFilter = if (hasDiscussions) snapshot.chrome.filter else LibraryFilter.ALL
+    val hasAudio = snapshot.articles.any(::isAudio)
+    val effectiveFilter = effectiveLibraryFilter(snapshot.chrome.filter, hasDiscussions, hasAudio)
     val items = filterLibrary(sorted, effectiveFilter).map { article ->
         val progressPercent = positionById[article.id]?.let { position ->
             readingProgressPercent(position = position, tokenCount = article.tokenCount)
@@ -412,10 +463,10 @@ internal fun buildLibraryState(
             canReadRaw = isCachedOffline && article.status in RawReadableStatuses
         )
     }
-    val pendingItems = if (effectiveFilter == LibraryFilter.DISCUSSIONS) {
-        emptyList()
-    } else {
+    val pendingItems = if (effectiveFilter == LibraryFilter.ALL || effectiveFilter == LibraryFilter.ARTICLES) {
         projectPendingAdds(snapshot.outbox)
+    } else {
+        emptyList()
     }
     val threshold = snapshot.syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD
     val budget = markdownBudgetStatus(budgetSnapshot(snapshot.syncState, local, markdownUsage), threshold)
@@ -425,6 +476,9 @@ internal fun buildLibraryState(
         totalCount = snapshot.articles.size,
         filter = effectiveFilter,
         hasDiscussions = hasDiscussions,
+        hasAudio = hasAudio,
+        transcriptionJobs = transcriptionJobs,
+        isAudioConfigured = isAudioConfigured,
         initialLoading = false,
         syncStatus = snapshot.syncStatus,
         lastSyncedAt = snapshot.syncState?.lastSyncedAt,
@@ -436,6 +490,28 @@ internal fun buildLibraryState(
         localPipelineActive = local.pipelineRunning,
         localQueuedCount = local.queuedCount
     )
+}
+
+/**
+ * Resets a filter whose content type no longer exists, so removing the last
+ * discussion or audio item never leaves the list stuck on an empty tab.
+ */
+internal fun effectiveLibraryFilter(
+    selected: LibraryFilter,
+    hasDiscussions: Boolean,
+    hasAudio: Boolean
+): LibraryFilter = when (selected) {
+    LibraryFilter.DISCUSSIONS -> if (hasDiscussions) selected else LibraryFilter.ALL
+    LibraryFilter.AUDIO -> if (hasAudio) selected else LibraryFilter.ALL
+    else -> selected
+}
+
+/** The filter tabs offered by the filter group, in display order. */
+internal fun availableLibraryFilters(hasDiscussions: Boolean, hasAudio: Boolean): List<LibraryFilter> = buildList {
+    add(LibraryFilter.ALL)
+    add(LibraryFilter.ARTICLES)
+    if (hasDiscussions) add(LibraryFilter.DISCUSSIONS)
+    if (hasAudio) add(LibraryFilter.AUDIO)
 }
 
 /** The server budget in server mode and the Room counter in standalone mode. */

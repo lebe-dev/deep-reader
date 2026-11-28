@@ -40,6 +40,7 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.core.library.isAudio
 import ru.tinyops.deepreader.core.library.isDiscussion
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticleStatus
@@ -241,6 +242,12 @@ private fun ArticleMetaRow(article: ArticleMeta, isEnriched: Boolean, isCachedOf
                 MessagesGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
             }
         }
+        if (isAudio(article)) {
+            val audioDescription = stringResource(R.string.article_audio_transcript)
+            Box(modifier = Modifier.semantics { contentDescription = audioDescription }) {
+                HeadphonesGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
+            }
+        }
         if (article.sourceDomain.isNotBlank()) {
             SourceDomain(domain = article.sourceDomain, sourceUrl = article.sourceUrl)
         }
@@ -283,7 +290,7 @@ private fun ArticleDialogs(
 }
 
 @Composable
-private fun Modifier.processingBorder(shape: RoundedCornerShape): Modifier {
+internal fun Modifier.processingBorder(shape: RoundedCornerShape): Modifier {
     val colors = LocalDeepReaderColors.current
     val gradient = listOf(colors.processingShimmerStart, colors.processingShimmerEnd)
     if (!motionPolicy(LocalReducedMotion.current).shimmer) {

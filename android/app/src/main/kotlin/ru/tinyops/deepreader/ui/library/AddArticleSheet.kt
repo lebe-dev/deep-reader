@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions", "LongParameterList")
+
 package ru.tinyops.deepreader.ui.library
 
 import androidx.compose.foundation.layout.Arrangement
@@ -13,11 +15,13 @@ import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
+import androidx.compose.material3.AssistChip
 import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.ModalBottomSheet
 import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
@@ -35,21 +39,26 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.core.transcript.YouTubeUrl
+import ru.tinyops.deepreader.core.transcript.YouTubeUrlError
+import ru.tinyops.deepreader.core.transcript.YouTubeUrlResult
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetStatus
 
 /** Which input the add sheet is showing. */
 enum class AddArticleMode {
     URL,
-    TEXT
+    TEXT,
+    YOUTUBE
 }
 
 /**
- * Bottom sheet for adding an article URL or pasted text.
+ * Bottom sheet for adding an article URL, pasted text, or a YouTube video.
  *
- * Both modes queue the write through the repository, so adding works offline.
- * The sheet reports the remaining markdown.new budget because the URL path uses
- * it on the server.
+ * Every mode queues the write through the repository, so adding works offline;
+ * a YouTube link starts an on-device transcription job instead. The sheet
+ * reports the remaining markdown.new budget because only the URL path uses it
+ * on the server.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
@@ -58,8 +67,12 @@ fun AddArticleSheet(
     budget: MarkdownBudgetStatus,
     onDismiss: () -> Unit,
     onSubmitUrl: (String) -> Unit,
-    onSubmitText: (text: String, title: String, url: String) -> Unit
+    onSubmitText: (text: String, title: String, url: String) -> Unit,
+    isAudioConfigured: Boolean = true,
+    onSubmitYouTube: (String) -> Unit = {},
+    onOpenAudioSettings: () -> Unit = {}
 ) {
+    var currentMode by rememberSaveable(mode) { mutableStateOf(mode) }
     var url by rememberSaveable(mode) { mutableStateOf("") }
     var text by rememberSaveable(mode) { mutableStateOf("") }
     var title by rememberSaveable(mode) { mutableStateOf("") }
@@ -68,17 +81,16 @@ fun AddArticleSheet(
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun submit() {
-        val failure = if (mode == AddArticleMode.URL) {
-            urlError(url)
-        } else {
-            validateTextInput(text, sourceUrl)
-        }
+        val failure = addSheetError(currentMode, url = url, text = text, sourceUrl = sourceUrl)
         error = failure
         if (failure != null) return
-        if (mode == AddArticleMode.URL) {
-            onSubmitUrl(url.trim())
-        } else {
-            onSubmitText(text.trim(), title.trim(), sourceUrl.trim())
+        when (currentMode) {
+            AddArticleMode.URL -> onSubmitUrl(url.trim())
+            AddArticleMode.TEXT -> onSubmitText(text.trim(), title.trim(), sourceUrl.trim())
+            AddArticleMode.YOUTUBE -> {
+                if (!isAudioConfigured) return
+                onSubmitYouTube(url.trim())
+            }
         }
         onDismiss()
     }
@@ -91,34 +103,32 @@ fun AddArticleSheet(
                 .imePadding()
                 .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
         ) {
-            AddSheetHeader(mode = mode)
-            if (mode == AddArticleMode.URL) {
-                UrlFields(
-                    url = url,
-                    error = error,
-                    onUrlChange = {
-                        url = it
-                        if (error != null) error = urlError(it)
-                    },
-                    onDone = { submit() }
-                )
-            } else {
-                TextFields(
-                    title = title,
-                    sourceUrl = sourceUrl,
-                    text = text,
-                    error = error,
-                    onTitleChange = { title = it },
-                    onSourceUrlChange = {
-                        sourceUrl = it
-                        if (error != null) error = validateTextInput(text, it)
-                    },
-                    onTextChange = {
-                        text = it
-                        if (error != null) error = validateTextInput(it, sourceUrl)
-                    }
-                )
-            }
+            AddSheetHeader(mode = currentMode)
+            AddSheetFields(
+                mode = currentMode,
+                url = url,
+                text = text,
+                title = title,
+                sourceUrl = sourceUrl,
+                error = error,
+                isAudioConfigured = isAudioConfigured,
+                onUrlChange = { value ->
+                    url = value
+                    if (error != null) error = addSheetError(currentMode, value, text, sourceUrl)
+                },
+                onTitleChange = { title = it },
+                onSourceUrlChange = { value ->
+                    sourceUrl = value
+                    if (error != null) error = addSheetError(currentMode, url, text, value)
+                },
+                onTextChange = { value ->
+                    text = value
+                    if (error != null) error = addSheetError(currentMode, url, value, sourceUrl)
+                },
+                onDone = { submit() },
+                onUseYouTube = { currentMode = AddArticleMode.YOUTUBE },
+                onOpenAudioSettings = onOpenAudioSettings
+            )
             error?.let { failure ->
                 Text(
                     text = stringResource(failure.messageRes),
@@ -127,11 +137,11 @@ fun AddArticleSheet(
                     modifier = Modifier.padding(top = 6.dp)
                 )
             }
-            if (mode == AddArticleMode.URL && budget.enabled) {
+            if (currentMode == AddArticleMode.URL && budget.enabled) {
                 BudgetLine(budget = budget)
             }
             AddSheetFooter(
-                canSubmit = canSubmit(mode, url, text),
+                canSubmit = canSubmit(currentMode, url, text, isAudioConfigured),
                 onCancel = onDismiss,
                 onSubmit = { submit() }
             )
@@ -139,13 +149,60 @@ fun AddArticleSheet(
     }
 }
 
+/** The mode-specific input fields of the sheet. */
+@Composable
+private fun AddSheetFields(
+    mode: AddArticleMode,
+    url: String,
+    text: String,
+    title: String,
+    sourceUrl: String,
+    error: AddArticleError?,
+    isAudioConfigured: Boolean,
+    onUrlChange: (String) -> Unit,
+    onTitleChange: (String) -> Unit,
+    onSourceUrlChange: (String) -> Unit,
+    onTextChange: (String) -> Unit,
+    onDone: () -> Unit,
+    onUseYouTube: () -> Unit,
+    onOpenAudioSettings: () -> Unit
+) {
+    when (mode) {
+        AddArticleMode.URL -> {
+            UrlFields(url = url, error = error, onUrlChange = onUrlChange, onDone = onDone)
+            if (detectsYouTubeLink(url)) {
+                YouTubeHintChip(onUseYouTube = onUseYouTube)
+            }
+        }
+        AddArticleMode.TEXT -> TextFields(
+            title = title,
+            sourceUrl = sourceUrl,
+            text = text,
+            error = error,
+            onTitleChange = onTitleChange,
+            onSourceUrlChange = onSourceUrlChange,
+            onTextChange = onTextChange
+        )
+        AddArticleMode.YOUTUBE -> {
+            YouTubeFields(url = url, error = error, onUrlChange = onUrlChange, onDone = onDone)
+            if (!isAudioConfigured) {
+                AudioConfigNotice(onOpenAudioSettings = onOpenAudioSettings)
+            }
+        }
+    }
+}
+
 @Composable
 private fun AddSheetHeader(mode: AddArticleMode) {
-    val titleRes = if (mode == AddArticleMode.URL) R.string.add_article_title else R.string.add_text_title
-    val descriptionRes = if (mode == AddArticleMode.URL) {
-        R.string.add_article_description
-    } else {
-        R.string.add_text_description
+    val titleRes = when (mode) {
+        AddArticleMode.URL -> R.string.add_article_title
+        AddArticleMode.TEXT -> R.string.add_text_title
+        AddArticleMode.YOUTUBE -> R.string.add_youtube_title
+    }
+    val descriptionRes = when (mode) {
+        AddArticleMode.URL -> R.string.add_article_description
+        AddArticleMode.TEXT -> R.string.add_text_description
+        AddArticleMode.YOUTUBE -> R.string.add_youtube_description
     }
     Text(text = stringResource(titleRes), style = MaterialTheme.typography.headlineSmall)
     Text(
@@ -169,6 +226,55 @@ private fun UrlFields(url: String, error: AddArticleError?, onUrlChange: (String
         keyboardActions = KeyboardActions(onDone = { onDone() }),
         modifier = Modifier.fillMaxWidth()
     )
+}
+
+@Composable
+private fun YouTubeFields(url: String, error: AddArticleError?, onUrlChange: (String) -> Unit, onDone: () -> Unit) {
+    OutlinedTextField(
+        value = url,
+        onValueChange = onUrlChange,
+        label = { Text(stringResource(R.string.add_youtube_url_label)) },
+        placeholder = { Text(stringResource(R.string.add_youtube_url_placeholder)) },
+        singleLine = true,
+        isError = error != null,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
+        modifier = Modifier.fillMaxWidth()
+    )
+}
+
+/** Non-blocking hint that switches a pasted YouTube link to transcription. */
+@Composable
+private fun YouTubeHintChip(onUseYouTube: () -> Unit) {
+    AssistChip(
+        onClick = onUseYouTube,
+        label = { Text(stringResource(R.string.add_youtube_detected)) },
+        leadingIcon = { VideoPlayGlyph(modifier = Modifier.size(16.dp)) },
+        modifier = Modifier.padding(top = 8.dp)
+    )
+}
+
+/** Inline notice that a transcription provider is missing, with a settings action. */
+@Composable
+private fun AudioConfigNotice(onOpenAudioSettings: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = MaterialTheme.shapes.medium,
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(top = 12.dp)
+    ) {
+        Column(modifier = Modifier.padding(horizontal = 12.dp, vertical = 10.dp)) {
+            Text(
+                text = stringResource(R.string.add_youtube_not_configured),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            TextButton(onClick = onOpenAudioSettings) {
+                Text(stringResource(R.string.add_youtube_open_settings))
+            }
+        }
+    }
 }
 
 @Composable
@@ -263,12 +369,45 @@ internal enum class AddArticleError(val messageRes: Int) {
     UrlRequired(R.string.add_error_url_required),
     InvalidUrl(R.string.add_error_url_invalid),
     InvalidScheme(R.string.add_error_url_scheme),
-    TextRequired(R.string.add_error_text_required)
+    TextRequired(R.string.add_error_text_required),
+    YouTubeRequired(R.string.add_youtube_error_required),
+    YouTubeHost(R.string.add_youtube_error_host),
+    YouTubeNoVideo(R.string.add_youtube_error_no_video),
+    YouTubeInvalid(R.string.add_youtube_error_invalid)
 }
 
 /** Whether the submit button can run with the current input. */
-internal fun canSubmit(mode: AddArticleMode, url: String, text: String): Boolean =
-    if (mode == AddArticleMode.URL) url.isNotBlank() else text.isNotBlank()
+internal fun canSubmit(mode: AddArticleMode, url: String, text: String, isAudioConfigured: Boolean = true): Boolean =
+    when (mode) {
+        AddArticleMode.URL -> url.isNotBlank()
+        AddArticleMode.TEXT -> text.isNotBlank()
+        AddArticleMode.YOUTUBE -> isAudioConfigured && url.isNotBlank()
+    }
+
+/** The validation failure of the current mode, or null when the input can be submitted. */
+internal fun addSheetError(mode: AddArticleMode, url: String, text: String, sourceUrl: String): AddArticleError? =
+    when (mode) {
+        AddArticleMode.URL -> urlError(url)
+        AddArticleMode.TEXT -> validateTextInput(text = text, sourceUrl = sourceUrl)
+        AddArticleMode.YOUTUBE -> youTubeUrlError(url)
+    }
+
+/** Whether the typed text already points at a single YouTube video. */
+internal fun detectsYouTubeLink(value: String): Boolean = YouTubeUrl.parse(value) != null
+
+/** Validates a YouTube link field; returns null when a transcription can start. */
+internal fun youTubeUrlError(value: String): AddArticleError? {
+    val trimmed = value.trim()
+    if (trimmed.isEmpty()) return AddArticleError.YouTubeRequired
+    return when (val result = YouTubeUrl.validate(trimmed)) {
+        is YouTubeUrlResult.Valid -> null
+        is YouTubeUrlResult.Invalid -> when (result.error) {
+            YouTubeUrlError.NOT_HTTP_URL, YouTubeUrlError.INVALID_VIDEO_ID -> AddArticleError.YouTubeInvalid
+            YouTubeUrlError.NOT_YOUTUBE_HOST -> AddArticleError.YouTubeHost
+            YouTubeUrlError.MISSING_VIDEO_ID -> AddArticleError.YouTubeNoVideo
+        }
+    }
+}
 
 /** Validates the text mode fields; returns the first problem or null. */
 internal fun validateTextInput(text: String, sourceUrl: String): AddArticleError? {

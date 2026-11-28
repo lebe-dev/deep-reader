@@ -96,6 +96,25 @@
     <string name="library_empty_body">Add an article URL to get started.</string>
     <string name="library_empty_filtered">Nothing here yet. Try another filter.</string>
 
+    <!-- Library: YouTube transcription -->
+    <string name="library_add_youtube">YouTube video</string>
+    <string name="library_filter_audio">Audio</string>
+    <string name="library_transcription_progress">Transcription progress</string>
+    <string name="library_transcription_dismiss">Dismiss</string>
+    <string name="library_transcription_cancelled">Transcription cancelled</string>
+    <string name="article_audio_transcript">Audio transcript</string>
+    <string name="add_youtube_title">Add YouTube video</string>
+    <string name="add_youtube_description">Paste a YouTube link. Its audio is transcribed on this device and added to the library.</string>
+    <string name="add_youtube_url_label">YouTube link</string>
+    <string name="add_youtube_url_placeholder">https://www.youtube.com/watch?v=...</string>
+    <string name="add_youtube_detected">YouTube link detected - transcribe audio instead?</string>
+    <string name="add_youtube_not_configured">Audio transcription needs a provider. Add an endpoint and a model in Audio settings first.</string>
+    <string name="add_youtube_open_settings">Open audio settings</string>
+    <string name="add_youtube_error_required">Enter a YouTube link.</string>
+    <string name="add_youtube_error_host">This is not a YouTube link.</string>
+    <string name="add_youtube_error_no_video">Open a single video, not a playlist or a channel.</string>
+    <string name="add_youtube_error_invalid">Enter a valid YouTube video link.</string>
+
     <string name="article_untitled">Untitled</string>
     <string name="article_actions">Article actions</string>
     <string name="article_pin">Pin to top</string>
