@@ -140,38 +140,93 @@ class ArticleRepository @Inject constructor(
         localPipelineScheduler.schedulePipeline()
     }
 
-    suspend fun addText(text: String, title: String, url: String = "") {
+    suspend fun addText(
+        text: String,
+        title: String,
+        url: String = "",
+        author: String = "",
+        sourceType: String = SourceType.ARTICLE
+    ) {
         if (authStore.isLocalMode()) {
-            addLocalText(text, title, url)
+            addLocalText(text, title, url, author, sourceType)
             return
         }
-        outboxWriter.enqueue(OutboxKind.ADD_TEXT, OutboxPayload.AddText(text = text, title = title, url = url))
+        outboxWriter.enqueue(
+            OutboxKind.ADD_TEXT,
+            OutboxPayload.AddText(
+                text = text,
+                title = title,
+                url = url,
+                author = author,
+                sourceType = sourceType
+            )
+        )
     }
 
     /**
-     * Stores pasted text as a readable article and starts the pipeline.
+     * Hands a finished audio transcript to the library.
+     *
+     * In server mode the entry is inserted inside the caller's transaction, so a
+     * worker can remove its job row in the same commit, and the drain is requested
+     * right after. In standalone mode the article is stored locally and the
+     * pipeline is scheduled.
+     */
+    suspend fun handoffAudioTranscript(text: String, title: String, url: String, author: String) {
+        if (authStore.isLocalMode()) {
+            addLocalText(text, title, url, author, SourceType.AUDIO)
+            return
+        }
+        database.withTransaction {
+            outboxWriter.insertOnly(
+                OutboxKind.ADD_TEXT,
+                OutboxPayload.AddText(
+                    text = text,
+                    title = title,
+                    url = url,
+                    author = author,
+                    sourceType = SourceType.AUDIO
+                )
+            )
+        }
+        outboxWriter.scheduleDrain()
+    }
+
+    /**
+     * Stores text as a readable article and starts the pipeline.
      *
      * The body is tokenized and lemmatized here, so the reader can open the
-     * article as raw text immediately while enrichment runs.
+     * article as raw text immediately while enrichment runs. A transcript is
+     * deduplicated by its own text, matching the server-side hash, and is always
+     * stored as Markdown.
      */
-    private suspend fun addLocalText(text: String, title: String, url: String) {
+    private suspend fun addLocalText(text: String, title: String, url: String, author: String, sourceType: String) {
+        val audio = sourceType == SourceType.AUDIO
+        val body = if (audio) text.trim() else text
         val normalizedUrl = normalizeOptionalUrl(url)
-        val urlHash = if (normalizedUrl != null) {
+        val urlHash = if (!audio && normalizedUrl != null) {
             UrlNormalizer.urlHash(normalizedUrl)
         } else {
-            UrlNormalizer.urlHash(TEXT_HASH_PREFIX + text)
+            UrlNormalizer.urlHash(TEXT_HASH_PREFIX + body)
         }
         if (database.articleMetaDao().getByUrlHash(urlHash) != null) return
 
-        val tokens = tokenize(text)
-        val resolvedTitle = title.ifBlank { UrlNormalizer.deriveTitle(text) }
+        val tokens = tokenize(body)
+        val resolvedTitle = title.ifBlank { UrlNormalizer.deriveTitle(body) }
         val articleId = UlidGenerator.next()
         database.withTransaction {
             database.articleMetaDao().upsert(
-                fetchedLocalArticle(articleId, normalizedUrl.orEmpty(), urlHash, resolvedTitle, tokens.size)
+                fetchedLocalArticle(
+                    id = articleId,
+                    url = normalizedUrl.orEmpty(),
+                    urlHash = urlHash,
+                    title = resolvedTitle,
+                    tokenCount = tokens.size,
+                    author = author,
+                    sourceType = sourceType
+                )
             )
             database.articlePayloadDao().upsert(
-                fetchedLocalPayload(articleId, resolvedTitle, text, tokens)
+                fetchedLocalPayload(articleId, resolvedTitle, body, tokens, author, sourceType)
             )
         }
         localPipelineScheduler.schedulePipeline()
@@ -415,16 +470,18 @@ class ArticleRepository @Inject constructor(
         url: String,
         urlHash: String,
         title: String,
-        tokenCount: Int
+        tokenCount: Int,
+        author: String = "",
+        sourceType: String = SourceType.ARTICLE
     ): ArticleMetaEntity {
         val now = nowIsoTimestamp()
         return ArticleMetaEntity(
             id = id,
             sourceUrl = url,
             title = title,
-            author = "",
+            author = author,
             sourceDomain = if (url.isEmpty()) "" else UrlNormalizer.hostOf(url),
-            sourceType = SourceType.ARTICLE,
+            sourceType = sourceType,
             status = ArticleStatus.FETCHED,
             pinned = true,
             createdAt = now,
@@ -447,16 +504,18 @@ class ArticleRepository @Inject constructor(
         id: String,
         title: String,
         text: String,
-        tokens: List<Token>
+        tokens: List<Token>,
+        author: String = "",
+        sourceType: String = SourceType.ARTICLE
     ): ArticlePayloadEntity = ArticlePayloadEntity(
         id = id,
         status = ArticleStatus.FETCHED,
         title = title,
-        author = "",
+        author = author,
         lang = "",
         originalText = text,
-        contentFormat = detectFormat(text),
-        sourceType = SourceType.ARTICLE,
+        contentFormat = if (sourceType == SourceType.AUDIO) ContentFormat.MARKDOWN else detectFormat(text),
+        sourceType = sourceType,
         summary = "",
         tokens = tokens,
         enrichment = null,

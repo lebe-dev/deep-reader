@@ -25,11 +25,11 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 
 /**
- * Replays the shipped version 1 schema and verifies the migration to version 2.
+ * Replays the shipped version 1 schema and verifies the migration path.
  *
  * The database is built from the exported schema so the fixture cannot drift
- * from what existing installs actually contain, and the migrated file is
- * compared against the exported version 2 schema.
+ * from what existing installs actually contain, and the upgraded file is
+ * compared against the current exported schema.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -114,7 +114,7 @@ class Migration1To2Test {
     }
 
     @Test
-    fun migratedFileMatchesExportedVersion2Schema() {
+    fun migratedFileMatchesExportedSchema() {
         val file = File(tempFolder.root, "deep_reader.db")
         seedVersion1Database(file)
 
@@ -125,7 +125,7 @@ class Migration1To2Test {
             database.close()
         }
 
-        assertSchema(file, version = 2)
+        assertSchema(file, version = CURRENT_VERSION)
     }
 
     private fun seedVersion1Database(file: File) {
@@ -197,7 +197,7 @@ class Migration1To2Test {
         DeepReaderDatabase::class.java,
         file.absolutePath
     )
-        .addMigrations(MIGRATION_1_2)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
         .allowMainThreadQueries()
         .build()
 
@@ -307,5 +307,6 @@ class Migration1To2Test {
         const val DATABASE_CLASS = "ru.tinyops.deepreader.data.db.DeepReaderDatabase"
         const val TIMESTAMP = "2026-01-02T00:00:00Z"
         const val DAY = "2026-01-02"
+        const val CURRENT_VERSION = 3
     }
 }

@@ -22,9 +22,10 @@ import androidx.room.TypeConverters
         LocalProviderEntity::class,
         MarkdownUsageEntity::class,
         PendingTranslationEntity::class,
-        LocalLookupDedupeEntity::class
+        LocalLookupDedupeEntity::class,
+        TranscriptionJobEntity::class
     ],
-    version = 2,
+    version = 3,
     exportSchema = true
 )
 @TypeConverters(StorageTypeConverters::class)
@@ -53,6 +54,8 @@ abstract class DeepReaderDatabase : RoomDatabase() {
     abstract fun pendingTranslationDao(): PendingTranslationDao
 
     abstract fun localLookupDedupeDao(): LocalLookupDedupeDao
+
+    abstract fun transcriptionJobDao(): TranscriptionJobDao
 
     companion object {
         /** On-device database file name. */

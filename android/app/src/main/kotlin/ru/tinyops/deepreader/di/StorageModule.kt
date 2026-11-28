@@ -16,12 +16,14 @@ import ru.tinyops.deepreader.data.db.LocalLookupDedupeDao
 import ru.tinyops.deepreader.data.db.LocalProviderDao
 import ru.tinyops.deepreader.data.db.LocalStoreDao
 import ru.tinyops.deepreader.data.db.MIGRATION_1_2
+import ru.tinyops.deepreader.data.db.MIGRATION_2_3
 import ru.tinyops.deepreader.data.db.MarkdownUsageDao
 import ru.tinyops.deepreader.data.db.OutboxDao
 import ru.tinyops.deepreader.data.db.PendingTranslationDao
 import ru.tinyops.deepreader.data.db.ProgressDao
 import ru.tinyops.deepreader.data.db.SyncStateDao
 import ru.tinyops.deepreader.data.db.ThreadCollapseDao
+import ru.tinyops.deepreader.data.db.TranscriptionJobDao
 import ru.tinyops.deepreader.data.db.VocabDao
 
 /** The local cache database and its DAOs. */
@@ -33,7 +35,7 @@ object StorageModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): DeepReaderDatabase =
         Room.databaseBuilder(context, DeepReaderDatabase::class.java, DeepReaderDatabase.NAME)
-            .addMigrations(MIGRATION_1_2)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
             .build()
 
     @Provides
@@ -73,6 +75,9 @@ object StorageModule {
     @Provides
     fun provideLocalLookupDedupeDao(database: DeepReaderDatabase): LocalLookupDedupeDao =
         database.localLookupDedupeDao()
+
+    @Provides
+    fun provideTranscriptionJobDao(database: DeepReaderDatabase): TranscriptionJobDao = database.transcriptionJobDao()
 
     @Provides
     @Singleton
