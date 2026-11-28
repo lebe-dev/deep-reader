@@ -1,5 +1,6 @@
 package ru.tinyops.deepreader.ui.auth
 
+import android.app.Activity
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
@@ -12,6 +13,9 @@ import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.auth.AuthRepository
+import ru.tinyops.deepreader.data.auth.PasskeyCeremonyClient
+import ru.tinyops.deepreader.data.auth.PasskeyError
+import ru.tinyops.deepreader.data.auth.PasskeyLoginResult
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 
@@ -39,20 +43,25 @@ sealed interface LoginError {
     data object Failed : LoginError
     data object PasskeyNotAccepted : LoginError
     data object PasskeyFailed : LoginError
+    data object PasskeyUnsupported : LoginError
+    data object PasskeyNoCredential : LoginError
+    data object PasskeyConfiguration : LoginError
 }
 
 /**
- * Password sign in to the saved server.
+ * Password and passkey sign in to the saved server.
  *
- * The username is prefilled from the last successful login. Passkey sign in is
- * driven from the screen: this view model only tracks its progress and errors,
- * so the credential client can be wired without changing the form.
+ * The username is prefilled from the last successful login. Passkey sign in runs
+ * through Credential Manager and reports progress and failures back to the same
+ * form, so the password path stays available throughout.
  */
+@Suppress("TooManyFunctions")
 @HiltViewModel
 class LoginViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val devicePrefsStore: DevicePrefsStore,
-    private val authStore: EncryptedAuthStore
+    private val authStore: EncryptedAuthStore,
+    private val passkeyClient: PasskeyCeremonyClient
 ) : ViewModel() {
     private val _state = MutableStateFlow(LoginUiState())
     val state: StateFlow<LoginUiState> = _state.asStateFlow()
@@ -72,6 +81,15 @@ class LoginViewModel @Inject constructor(
 
     fun signIn() {
         viewModelScope.launch { submit() }
+    }
+
+    /** Starts a discoverable passkey ceremony in the hosting activity. */
+    fun signInWithPasskey(activity: Activity) {
+        if (_state.value.busy) return
+        viewModelScope.launch {
+            onPasskeyStarted()
+            applyPasskeyResult(passkeyClient.signIn(activity))
+        }
     }
 
     /** Prefills the last username, the signed out account name as fallback. */
@@ -100,6 +118,16 @@ class LoginViewModel @Inject constructor(
         }
     }
 
+    /** Applies the outcome of a passkey ceremony to the form state. */
+    internal fun applyPasskeyResult(result: PasskeyLoginResult) {
+        when (result) {
+            is PasskeyLoginResult.Success ->
+                _state.update { it.copy(passkeyInProgress = false, signedIn = true, password = "") }
+            PasskeyLoginResult.Cancelled -> onPasskeyCancelled()
+            is PasskeyLoginResult.Failure -> onPasskeyFailed(result.error.toLoginError())
+        }
+    }
+
     /** Called by the passkey client before the platform prompt opens. */
     fun onPasskeyStarted() {
         _state.update { it.copy(passkeyInProgress = true, error = null) }
@@ -121,4 +149,14 @@ class LoginViewModel @Inject constructor(
         is ApiError.ClientError -> LoginError.InvalidCredentials
         is ApiError.ServerError -> LoginError.Failed
     }
+}
+
+/** Map a ceremony failure to the Login form error. */
+internal fun PasskeyError.toLoginError(): LoginError = when (this) {
+    PasskeyError.UNSUPPORTED -> LoginError.PasskeyUnsupported
+    PasskeyError.NO_CREDENTIAL -> LoginError.PasskeyNoCredential
+    PasskeyError.CONFIGURATION -> LoginError.PasskeyConfiguration
+    PasskeyError.OFFLINE -> LoginError.Offline
+    PasskeyError.REJECTED -> LoginError.PasskeyNotAccepted
+    PasskeyError.DUPLICATE, PasskeyError.SERVER -> LoginError.PasskeyFailed
 }

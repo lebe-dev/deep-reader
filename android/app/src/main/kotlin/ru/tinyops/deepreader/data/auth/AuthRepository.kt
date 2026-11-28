@@ -64,11 +64,14 @@ class AuthRepository @Inject constructor(
 
     /** Creates the first account on the saved server. */
     suspend fun setup(username: String, password: String): AuthState =
-        startSession { api.setup(SetupRequest(username = username, password = password)) }
+        startSession(safeApiCall { api.setup(SetupRequest(username = username, password = password)) })
 
     /** Signs in to the saved server with a password. */
     suspend fun login(username: String, password: String): AuthState =
-        startSession { api.login(LoginRequest(username = username, password = password)) }
+        startSession(safeApiCall { api.login(LoginRequest(username = username, password = password)) })
+
+    /** Stores the session a completed passkey ceremony returned. */
+    suspend fun storePasskeySession(response: AuthResponse): AuthState = startSession(response)
 
     /**
      * Signs out locally.
@@ -86,8 +89,7 @@ class AuthRepository @Inject constructor(
         syncWorkScheduler.cancelPeriodicSync()
     }
 
-    private suspend fun startSession(request: suspend () -> AuthResponse): AuthState {
-        val response = safeApiCall { request() }
+    private suspend fun startSession(response: AuthResponse): AuthState {
         authStore.setSession(authToken = response.token, username = response.username)
         devicePrefsStore.setLastLoginUsername(response.username)
         syncWorkScheduler.schedulePeriodicSync()

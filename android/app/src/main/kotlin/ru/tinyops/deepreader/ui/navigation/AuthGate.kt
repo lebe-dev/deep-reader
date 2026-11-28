@@ -98,6 +98,8 @@ class AuthGate @Inject constructor(
 
     private suspend fun destinationFor(serverUrl: String): AuthDestination = try {
         val probe = authRepository.probe(serverUrl)
+        // Keep the login form's passkey action in step with the saved server.
+        authStore.setPasskeyEnabled(probe.passkeyEnabled)
         if (probe.initialized) AuthDestination.LOGIN else AuthDestination.SETUP
     } catch (_: ApiError) {
         // An unreachable server falls back to the password form, which reports

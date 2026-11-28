@@ -16,6 +16,9 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.tinyops.deepreader.data.auth.AuthRepository
+import ru.tinyops.deepreader.data.auth.FakePasskeyCeremonyClient
+import ru.tinyops.deepreader.data.auth.PasskeyError
+import ru.tinyops.deepreader.data.auth.PasskeyLoginResult
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
@@ -47,7 +50,7 @@ class LoginViewModelTest {
             devicePrefsStore = devicePrefsStore,
             syncWorkScheduler = scheduler
         )
-        viewModel = LoginViewModel(repository, devicePrefsStore, harness.authStore)
+        viewModel = LoginViewModel(repository, devicePrefsStore, harness.authStore, FakePasskeyCeremonyClient())
     }
 
     @After
@@ -154,6 +157,54 @@ class LoginViewModelTest {
         viewModel.onPasskeyFailed(LoginError.PasskeyNotAccepted)
         assertFalse(viewModel.state.value.passkeyInProgress)
         assertEquals(LoginError.PasskeyNotAccepted, viewModel.state.value.error)
+    }
+
+    @Test
+    fun hidesPasskeySignInWhenTheServerDoesNotReportIt() = runBlocking {
+        viewModel.loadSavedUsername()
+
+        assertFalse(viewModel.state.value.passkeyEnabled)
+    }
+
+    @Test
+    fun passkeySuccessSignsInWithoutAPassword() {
+        viewModel.applyPasskeyResult(PasskeyLoginResult.Success("eugene"))
+
+        val state = viewModel.state.value
+        assertTrue(state.signedIn)
+        assertFalse(state.busy)
+        assertNull(state.error)
+    }
+
+    @Test
+    fun dismissingThePasskeyPromptLeavesNoError() {
+        viewModel.onPasskeyStarted()
+
+        viewModel.applyPasskeyResult(PasskeyLoginResult.Cancelled)
+
+        assertFalse(viewModel.state.value.busy)
+        assertNull(viewModel.state.value.error)
+        assertFalse(viewModel.state.value.signedIn)
+    }
+
+    @Test
+    fun mapsEveryPasskeyFailureToAFormError() {
+        val expected = mapOf(
+            PasskeyError.UNSUPPORTED to LoginError.PasskeyUnsupported,
+            PasskeyError.NO_CREDENTIAL to LoginError.PasskeyNoCredential,
+            PasskeyError.CONFIGURATION to LoginError.PasskeyConfiguration,
+            PasskeyError.OFFLINE to LoginError.Offline,
+            PasskeyError.REJECTED to LoginError.PasskeyNotAccepted,
+            PasskeyError.DUPLICATE to LoginError.PasskeyFailed,
+            PasskeyError.SERVER to LoginError.PasskeyFailed
+        )
+
+        expected.forEach { (reason, error) ->
+            viewModel.applyPasskeyResult(PasskeyLoginResult.Failure(reason))
+
+            assertEquals(error, viewModel.state.value.error)
+            assertFalse(viewModel.state.value.busy)
+        }
     }
 
     private fun fillForm() {
