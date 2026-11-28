@@ -285,12 +285,23 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         }
     }
 
+    /**
+     * FFmpeg runs as a separate executable, so its dependencies are resolved
+     * through the linker path. Part of them, including the C++ runtime, is
+     * shipped with the Python package rather than with FFmpeg itself.
+     */
+    private fun sharedLibraryPath(): String {
+        val packages = File(context.noBackupFilesDir, EXTRACTOR_DIR)
+        return PACKAGE_LIB_DIRS.joinToString(separator = ":") { dir ->
+            File(packages, dir).absolutePath
+        }
+    }
+
     private fun startFfmpeg(command: List<String>): Process {
         val builder = ProcessBuilder(command)
             .redirectErrorStream(true)
             .directory(context.cacheDir)
-        val libraries = File(File(context.noBackupFilesDir, EXTRACTOR_DIR), FFMPEG_LIBS_DIR)
-        builder.environment()["LD_LIBRARY_PATH"] = libraries.absolutePath
+        builder.environment()[ENV_LD_LIBRARY_PATH] = sharedLibraryPath()
         return try {
             builder.start()
         } catch (error: IOException) {
@@ -343,7 +354,8 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         const val AUDIO_BITRATE = "32k"
         const val FFMPEG_BINARY_NAME = "libffmpeg.so"
         const val EXTRACTOR_DIR = "youtubedl-android"
-        const val FFMPEG_LIBS_DIR = "packages/ffmpeg/usr/lib"
+        const val ENV_LD_LIBRARY_PATH = "LD_LIBRARY_PATH"
+        val PACKAGE_LIB_DIRS = listOf("packages/python/usr/lib", "packages/ffmpeg/usr/lib")
         const val ERROR_TAIL_CHARS = 2_000
         val CHUNK_NAME = Regex("""chunk_\d{3}\.mp3""")
     }
