@@ -73,10 +73,12 @@ data class LlmProviderForm(
         "apiKey=<redacted>, forceJsonObject=$forceJsonObject, saving=$saving, error=$error)"
 }
 
-/** Why the provider form cannot be submitted. */
+/** Why the provider form cannot be submitted or failed to save. */
 enum class LlmProviderFormError {
     REQUIRED_FIELDS,
-    INVALID_BASE_URL
+    INVALID_BASE_URL,
+    OFFLINE,
+    SAVE_FAILED
 }
 
 /** One-off feedback from the LLM section. */
@@ -242,6 +244,7 @@ class LlmSettingsViewModel @Inject constructor(
     /** Validates and submits the open provider form. */
     internal suspend fun saveProvider() {
         val form = _state.value.providerForm ?: return
+        if (form.saving) return
         val name = form.name.trim()
         val baseUrl = form.baseUrl.trim()
         val model = form.model.trim()
@@ -254,6 +257,7 @@ class LlmSettingsViewModel @Inject constructor(
             return
         }
         if (!networkMonitor.isOnline.value) {
+            updateForm { it.copy(error = LlmProviderFormError.OFFLINE) }
             _state.update { it.copy(notice = LlmNotice.ProvidersOffline) }
             return
         }
@@ -290,16 +294,19 @@ class LlmSettingsViewModel @Inject constructor(
                 )
             }
         } catch (_: ApiError.OfflineError) {
-            updateForm { it.copy(saving = false) }
+            updateForm { it.copy(saving = false, error = LlmProviderFormError.OFFLINE) }
             _state.update { it.copy(notice = LlmNotice.ProvidersOffline) }
         } catch (_: ApiError) {
-            updateForm { it.copy(saving = false) }
+            updateForm { it.copy(saving = false, error = LlmProviderFormError.SAVE_FAILED) }
             _state.update { it.copy(notice = LlmNotice.ProviderActionFailed) }
+        } finally {
+            updateForm { it.copy(saving = false) }
         }
     }
 
     /** Makes [id] the sole active provider. */
     internal suspend fun activateProvider(id: String) {
+        if (_state.value.busyProviderId != null) return
         val current = _state.value.providers.firstOrNull { it.id == id } ?: return
         if (current.isActive) return
         _state.update { it.copy(busyProviderId = id) }
@@ -310,35 +317,40 @@ class LlmSettingsViewModel @Inject constructor(
                     providers = it.providers.map { provider ->
                         provider.copy(isActive = provider.id == id)
                     },
-                    busyProviderId = null,
                     notice = LlmNotice.ProviderActivated
                 )
             }
         } catch (_: ApiError.OfflineError) {
-            _state.update { it.copy(busyProviderId = null, notice = LlmNotice.ProvidersOffline) }
+            _state.update { it.copy(notice = LlmNotice.ProvidersOffline) }
         } catch (_: ApiError) {
-            _state.update { it.copy(busyProviderId = null, notice = LlmNotice.ProviderActionFailed) }
+            _state.update { it.copy(notice = LlmNotice.ProviderActionFailed) }
+        } finally {
+            _state.update { it.copy(busyProviderId = null) }
         }
     }
 
     /** Deletes [id] and reloads the list, since the server may promote another provider. */
     internal suspend fun deleteProvider(id: String) {
+        if (_state.value.busyProviderId != null) return
         _state.update { it.copy(busyProviderId = id) }
+        var deleted = false
         try {
             providerRepository.delete(id)
+            deleted = true
             _state.update {
                 it.copy(
                     providers = it.providers.filterNot { provider -> provider.id == id },
-                    busyProviderId = null,
                     notice = LlmNotice.ProviderDeleted
                 )
             }
-            refreshProviders()
         } catch (_: ApiError.OfflineError) {
-            _state.update { it.copy(busyProviderId = null, notice = LlmNotice.ProvidersOffline) }
+            _state.update { it.copy(notice = LlmNotice.ProvidersOffline) }
         } catch (_: ApiError) {
-            _state.update { it.copy(busyProviderId = null, notice = LlmNotice.ProviderActionFailed) }
+            _state.update { it.copy(notice = LlmNotice.ProviderActionFailed) }
+        } finally {
+            _state.update { it.copy(busyProviderId = null) }
         }
+        if (deleted) refreshProviders()
     }
 
     /** Saves the chunk size; empty means the server default (0). */

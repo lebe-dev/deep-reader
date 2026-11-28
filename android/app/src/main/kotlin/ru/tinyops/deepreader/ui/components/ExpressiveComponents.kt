@@ -30,6 +30,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
 
@@ -48,7 +49,7 @@ fun ExpressiveSplitButton(
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
     leadingIcon: (@Composable () -> Unit)? = null,
-    menuContent: @Composable () -> Unit
+    menuContent: @Composable (dismiss: () -> Unit) -> Unit
 ) {
     var menuExpanded by remember { mutableStateOf(false) }
     Row(modifier = modifier, verticalAlignment = Alignment.CenterVertically) {
@@ -79,7 +80,7 @@ fun ExpressiveSplitButton(
                 expanded = menuExpanded,
                 onDismissRequest = { menuExpanded = false }
             ) {
-                menuContent()
+                menuContent { menuExpanded = false }
             }
         }
     }
@@ -101,7 +102,7 @@ fun ExpressiveButtonGroup(
                 onClick = { onSelect(index) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                 enabled = enabled,
-                label = { Text(text = label, maxLines = 1) }
+                label = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             )
         }
     }

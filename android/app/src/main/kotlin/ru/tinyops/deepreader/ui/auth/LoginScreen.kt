@@ -115,7 +115,8 @@ private fun LoginError.message(): String = when (this) {
     LoginError.PasskeyUnsupported -> stringResource(R.string.login_error_passkey_unsupported)
     LoginError.PasskeyNoCredential -> stringResource(R.string.login_error_passkey_no_credential)
     LoginError.PasskeyConfiguration -> stringResource(R.string.login_error_passkey_configuration)
-    is LoginError.RateLimited -> retryAfterSeconds?.let { seconds ->
-        pluralStringResource(R.plurals.login_error_rate_limited, seconds.toInt(), seconds)
+    is LoginError.RateLimited -> retryAfterSeconds?.takeIf { it > 0L }?.let { seconds ->
+        val clamped = seconds.coerceAtMost(Int.MAX_VALUE.toLong()).toInt()
+        pluralStringResource(R.plurals.login_error_rate_limited, clamped, seconds)
     } ?: stringResource(R.string.auth_error_rate_limited)
 }

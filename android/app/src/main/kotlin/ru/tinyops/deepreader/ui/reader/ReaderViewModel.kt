@@ -9,6 +9,7 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
+import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
@@ -20,6 +21,8 @@ import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
 import kotlinx.coroutines.withContext
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
@@ -194,7 +197,12 @@ class ReaderViewModel @Inject constructor(
 
     private var pollJob: Job? = null
     private var progressJob: Job? = null
+    private val collapseMutex = Mutex()
     private var furthestSeen = 0
+    private var pendingFurthest: Int? = null
+
+    @Volatile
+    private var cachedFlatten: CachedFlatten? = null
 
     init {
         captureSession.reset()
@@ -217,25 +225,30 @@ class ReaderViewModel @Inject constructor(
     /** Folds or unfolds one comment branch and queues the new set. */
     fun toggleCollapsed(foldKey: Int) {
         viewModelScope.launch {
-            val collapsed = articleRepository.cachedCollapsedBranches(articleId).toMutableSet()
-            if (!collapsed.remove(foldKey)) collapsed.add(foldKey)
-            articleRepository.setCollapsed(articleId, collapsed.toList())
+            collapseMutex.withLock {
+                val collapsed = articleRepository.cachedCollapsedBranches(articleId).toMutableSet()
+                if (!collapsed.remove(foldKey)) collapsed.add(foldKey)
+                articleRepository.setCollapsed(articleId, collapsed.toList())
+            }
         }
     }
 
     fun markRead(isRead: Boolean) {
-        viewModelScope.launch { articleRepository.setRead(articleId, isRead) }
+        furthestSeen = 0
         cancelProgress()
+        viewModelScope.launch { articleRepository.setRead(articleId, isRead) }
     }
 
     fun resetProgress() {
-        viewModelScope.launch { articleRepository.resetProgress(articleId) }
         furthestSeen = 0
         cancelProgress()
+        viewModelScope.launch { articleRepository.resetProgress(articleId) }
     }
 
     /** Queues a re-enrichment and follows it with the processing poll. */
     fun reEnrich(mode: String) {
+        interaction.value = InteractionState()
+        cancelProgress()
         viewModelScope.launch {
             articleRepository.reEnrich(articleId, mode)
             loadStatus.value = ReaderLoad.Processing(stage = "", coverage = 0.0)
@@ -253,6 +266,9 @@ class ReaderViewModel @Inject constructor(
 
     /** Deletes the article locally and on the server, then leaves the reader. */
     fun delete(onDeleted: () -> Unit) {
+        pollJob?.cancel()
+        pollJob = null
+        cancelProgress()
         viewModelScope.launch {
             articleRepository.delete(articleId)
             onDeleted()
@@ -265,7 +281,7 @@ class ReaderViewModel @Inject constructor(
      * In phrase-selection mode the tap names the other end of the phrase and
      * saves it; tapping the anchor again cancels. Otherwise the token resolves
      * through the enrichment and vocabulary precedence, and a plain token
-     * dismisses the open popover.
+     * dismisses the open popover or sentence menu.
      */
     fun onTokenTap(tokenIndex: Int) {
         val current = interaction.value
@@ -275,6 +291,7 @@ class ReaderViewModel @Inject constructor(
             if (anchor == tokenIndex) return
             val start = minOf(anchor, tokenIndex)
             val end = maxOf(anchor, tokenIndex)
+            if (end - start + 1 > MAX_MANUAL_PHRASE_TOKENS) return
             interaction.value = interaction.value.copy(selection = TokenSelection(start, end))
             viewModelScope.launch { saveTerm(LookupKind.PHRASE, start, end) }
             return
@@ -284,7 +301,7 @@ class ReaderViewModel @Inject constructor(
         val index = activeVocabIndex()
         val resolved = resolveSelection(payload, index, tokenIndex)
         if (resolved == null) {
-            dismissPopover()
+            dismissTransientOverlays()
             return
         }
         val range = resolved.tokenRange()
@@ -311,6 +328,14 @@ class ReaderViewModel @Inject constructor(
 
     fun dismissMenu() {
         interaction.value = interaction.value.copy(menu = null)
+    }
+
+    /** Closes any anchored popover or sentence menu (e.g. on scroll or background tap). */
+    fun dismissTransientOverlays() {
+        val current = interaction.value
+        if (current.selection != null || current.menu != null) {
+            interaction.value = current.copy(selection = null, menu = null)
+        }
     }
 
     fun dismissSheet() {
@@ -354,27 +379,51 @@ class ReaderViewModel @Inject constructor(
         if (content.value.payload == null) return
         val stored = content.value.progress?.position ?: 0
         if (furthestSeen < stored) furthestSeen = stored
-        if (tokenIndex <= furthestSeen) return
-        furthestSeen = tokenIndex
+        val highWater = maxOf(furthestSeen, pendingFurthest ?: 0)
+        if (tokenIndex <= highWater) return
+        pendingFurthest = tokenIndex
         progressJob?.cancel()
         progressJob = viewModelScope.launch {
             delay(PROGRESS_DEBOUNCE_MS)
+            val target = pendingFurthest ?: return@launch
             val isRead = content.value.progress?.isRead ?: false
-            articleRepository.saveProgress(articleId, furthestSeen, isRead)
+            articleRepository.saveProgress(articleId, target, isRead)
+            furthestSeen = maxOf(furthestSeen, target)
+            if (pendingFurthest == target) pendingFurthest = null
         }
     }
 
-    /** Drops a pending progress write, called when the reader leaves the article. */
+    /** Flushes any pending progress write immediately, called when leaving the reader. */
+    fun flushProgress() {
+        val target = pendingFurthest ?: return
+        progressJob?.cancel()
+        progressJob = null
+        pendingFurthest = null
+        val isRead = content.value.progress?.isRead ?: false
+        viewModelScope.launch(NonCancellable) {
+            articleRepository.saveProgress(articleId, target, isRead)
+            furthestSeen = maxOf(furthestSeen, target)
+        }
+    }
+
+    /** Drops a pending progress write without persisting it. */
     fun cancelProgress() {
         progressJob?.cancel()
         progressJob = null
+        pendingFurthest = null
     }
 
     @Suppress("TooGenericExceptionCaught", "SwallowedException")
     private suspend fun loadArticle() {
-        if (articleRepository.cachedPayload(articleId) != null) {
+        if (syncEngine.isReEnrichPending(articleId)) {
+            loadStatus.value = ReaderLoad.Processing(stage = "", coverage = 0.0)
+            startPolling()
+            return
+        }
+        val cached = articleRepository.cachedPayload(articleId)
+        if (cached != null) {
             loadStatus.value = ReaderLoad.Ready
-            pollWhileProcessing()
+            pollWhileProcessing(cached)
             return
         }
         if (!networkMonitor.isOnline.value) {
@@ -402,8 +451,8 @@ class ReaderViewModel @Inject constructor(
     }
 
     /** Keeps the processing screen live when the cache is readable but stale. */
-    private fun pollWhileProcessing() {
-        val status = content.value.meta?.status ?: content.value.payload?.status
+    private suspend fun pollWhileProcessing(cached: ArticlePayload) {
+        val status = articleRepository.article(articleId)?.status ?: cached.status
         if (status in PROCESSING_STATUSES) startPolling()
     }
 
@@ -411,8 +460,7 @@ class ReaderViewModel @Inject constructor(
      * Polls the article until it is enriched.
      *
      * A re-enrichment still queued in the outbox keeps the current payload, so
-     * the poll skips its tick entirely: the server may still serve the stale
-     * enriched snapshot until the mutation reaches it.
+     * the poll skips its tick without counting it against the stall budget.
      */
     private fun startPolling() {
         if (pollJob?.isActive == true) return
@@ -420,40 +468,51 @@ class ReaderViewModel @Inject constructor(
             var attempts = 0
             while (isActive) {
                 delay(POLL_INTERVAL_MS)
-                if (pollTick()) return@launch
-                attempts++
-                if (attempts >= POLL_MAX_ATTEMPTS) {
-                    loadStatus.value = ReaderLoad.Stalled
-                    return@launch
+                when (pollTick()) {
+                    PollOutcome.READY -> return@launch
+                    PollOutcome.SKIPPED -> continue
+                    PollOutcome.KEEP_POLLING -> {
+                        attempts++
+                        if (attempts >= POLL_MAX_ATTEMPTS) {
+                            loadStatus.value = ReaderLoad.Stalled
+                            return@launch
+                        }
+                    }
                 }
             }
         }
     }
 
-    /** One poll tick; true when the article became readable and polling can stop. */
-    @Suppress("TooGenericExceptionCaught")
-    private suspend fun pollTick(): Boolean {
-        if (!networkMonitor.isOnline.value) return false
-        if (syncEngine.isReEnrichPending(articleId)) return false
+    /** One poll tick: ready stops polling, skipped does not consume an attempt. */
+    @Suppress("TooGenericExceptionCaught", "SwallowedException")
+    private suspend fun pollTick(): PollOutcome {
+        if (!networkMonitor.isOnline.value) return PollOutcome.SKIPPED
+        if (syncEngine.isReEnrichPending(articleId)) return PollOutcome.SKIPPED
         return try {
             when (val result = articleRepository.refreshPayload(articleId, noStore = true)) {
                 is ArticleFetchResult.Ready -> {
                     loadStatus.value = ReaderLoad.Ready
-                    true
+                    PollOutcome.READY
                 }
 
                 is ArticleFetchResult.Processing -> {
                     loadStatus.value = result.payload.processing()
-                    false
+                    PollOutcome.KEEP_POLLING
                 }
             }
         } catch (error: CancellationException) {
             throw error
+        } catch (_: ApiError.OfflineError) {
+            PollOutcome.SKIPPED
         } catch (_: ApiError) {
-            // Offline and transient server errors are expected while polling.
-            false
+            // Transient server errors are expected while polling.
+            PollOutcome.KEEP_POLLING
+        } catch (_: Exception) {
+            PollOutcome.KEEP_POLLING
         }
     }
+
+    private enum class PollOutcome { READY, KEEP_POLLING, SKIPPED }
 
     private fun ArticlePayload.processing(): ReaderLoad.Processing =
         ReaderLoad.Processing(stage = progressStage, coverage = enrichmentCoverage, status = status)
@@ -575,8 +634,23 @@ class ReaderViewModel @Inject constructor(
             )
         }
 
-        val flattened = withContext(Dispatchers.Default) {
-            flatten(draft, payload, loaded, article, copyLinks)
+        val flattenKey = FlattenKey(
+            payload = payload,
+            meta = meta,
+            collapsed = snapshot.collapsed,
+            isRead = snapshot.progress?.isRead ?: false,
+            vocabIndex = if (loaded.vocabAssist) snapshot.vocabIndex else noVocabIndex,
+            legendDismissed = loaded.legendDismissed,
+            palette = draft.palette,
+            copyLinks = copyLinks
+        )
+        val existing = cachedFlatten
+        val flattened = if (existing != null && existing.key == flattenKey) {
+            existing.result
+        } else {
+            withContext(Dispatchers.Default) {
+                flatten(draft, payload, loaded, article, copyLinks)
+            }.also { result -> cachedFlatten = CachedFlatten(flattenKey, result) }
         }
         return ReaderUiState(
             articleId = articleId,
@@ -708,6 +782,19 @@ class ReaderViewModel @Inject constructor(
         val marks: ReaderMarks
     )
 
+    private data class FlattenKey(
+        val payload: ArticlePayload,
+        val meta: ArticleMeta?,
+        val collapsed: Set<Int>,
+        val isRead: Boolean,
+        val vocabIndex: VocabIndex,
+        val legendDismissed: Boolean,
+        val palette: ReaderPalette,
+        val copyLinks: Boolean
+    )
+
+    private data class CachedFlatten(val key: FlattenKey, val result: Flattened)
+
     companion object {
         /** Navigation argument holding the article id. */
         const val ARTICLE_ID_ARG = "articleId"
@@ -715,6 +802,7 @@ class ReaderViewModel @Inject constructor(
         private const val STOP_TIMEOUT_MS = 5_000L
         private const val PROGRESS_DEBOUNCE_MS = 2_000L
         private const val POLL_INTERVAL_MS = 4_000L
+        private const val MAX_MANUAL_PHRASE_TOKENS = 15
 
         /** Five minutes of ticks at [POLL_INTERVAL_MS]. */
         private const val POLL_MAX_ATTEMPTS = 75

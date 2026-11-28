@@ -13,6 +13,7 @@ import ru.tinyops.deepreader.core.reader.resolveClickContent
 import ru.tinyops.deepreader.core.vocab.VocabIndex
 import ru.tinyops.deepreader.core.vocab.matchPhraseAt
 import ru.tinyops.deepreader.core.vocab.matchWord
+import ru.tinyops.deepreader.core.vocab.phraseEntryKey
 
 /**
  * Pure helpers behind the reader overlays: what a selection resolves to, what
@@ -87,25 +88,25 @@ internal fun resolvePopover(
     maps: ReaderTapMaps
 ): ReaderPopover? {
     if (endIndex > startIndex) {
-        val match = matchPhraseAt(index, payload.tokens, startIndex)?.takeIf { it.endIndex == endIndex }
-        if (match != null) {
+        val exact = findExactVocabPhrase(index, payload.tokens, startIndex, endIndex)
+        if (exact != null) {
             val original = Utf8OffsetMapper.sliceText(
                 payload.tokens,
-                match.startIndex,
-                match.endIndex,
+                startIndex,
+                endIndex,
                 payload.originalText,
                 maps.byteToCharIndex
             )
             val content = PopoverContent.Phrase(
                 original = original,
-                phraseType = match.entry.latestPhraseType.orEmpty(),
-                translationOrDefinition = match.entry.latestTranslation,
-                startIndex = match.startIndex,
-                endIndex = match.endIndex,
+                phraseType = exact.latestPhraseType.orEmpty(),
+                translationOrDefinition = exact.latestTranslation,
+                startIndex = startIndex,
+                endIndex = endIndex,
                 fromVocab = true,
-                seenCount = match.entry.count
+                seenCount = exact.count
             )
-            return ReaderPopover(content, match.startIndex, match.endIndex)
+            return ReaderPopover(content, startIndex, endIndex)
         }
     }
 
@@ -120,6 +121,19 @@ internal fun resolvePopover(
     ) ?: return null
     val range = content.tokenRange()
     return ReaderPopover(content, range.first, range.last)
+}
+
+/** Looks up the vocabulary phrase entry matching the exact [startIndex]..[endIndex] token span. */
+private fun findExactVocabPhrase(index: VocabIndex, tokens: List<Token>, startIndex: Int, endIndex: Int): VocabEntry? {
+    val exact = matchPhraseAt(index, tokens, startIndex)?.takeIf {
+        it.startIndex == startIndex && it.endIndex == endIndex
+    }?.entry
+    if (exact != null) return exact
+    val keySuffix = phraseEntryKey("", tokens, startIndex, endIndex).substringAfter("::", missingDelimiterValue = "")
+    if (keySuffix.isEmpty()) return null
+    val wantedLemmas = keySuffix.split(' ').filter { it.isNotEmpty() }
+    val head = wantedLemmas.firstOrNull() ?: return null
+    return index.phrases[head]?.firstOrNull { it.lemmas == wantedLemmas }?.entry
 }
 
 /** Builds the long-press menu of one token, or null when the token does not exist. */

@@ -389,12 +389,13 @@ private fun TableRow(
     highlight: TokenHighlight?
 ) {
     val border = MaterialTheme.colorScheme.outlineVariant
-    Row(modifier = Modifier.fillMaxWidth()) {
+    Row(modifier = Modifier.fillMaxWidth().height(IntrinsicSize.Min)) {
         cells.forEachIndexed { cell, inline ->
             val model = models[item.cellKey(row, cell)]
             Box(
                 modifier = Modifier
                     .weight(1f)
+                    .fillMaxHeight()
                     .border(0.5.dp, border)
                     .background(
                         if (header) {
@@ -596,10 +597,11 @@ internal fun QuoteRailWrapper(quote: QuoteMeta, modifier: Modifier = Modifier, c
         return
     }
     val rail = LocalDeepReaderColors.current.quoteRail
+    val visualDepth = (quote.depth - 1).coerceAtMost(MAX_VISUAL_QUOTE_DEPTH)
     Row(
         modifier = modifier
             .fillMaxWidth()
-            .padding(start = RailIndent * (quote.depth - 1))
+            .padding(start = RailIndent * visualDepth)
             .height(IntrinsicSize.Min)
     ) {
         Box(modifier = Modifier.fillMaxHeight().width(2.dp).background(rail))
@@ -619,4 +621,5 @@ private fun quoteStyle(quote: QuoteMeta, bodyStyle: TextStyle): TextStyle =
     if (quote.style == QuoteStyle.QUOTATION) bodyStyle.copy(fontStyle = FontStyle.Italic) else bodyStyle
 
 private const val COPY_FEEDBACK_MS = 1500L
+private const val MAX_VISUAL_QUOTE_DEPTH = 6
 private val RailIndent = 12.dp

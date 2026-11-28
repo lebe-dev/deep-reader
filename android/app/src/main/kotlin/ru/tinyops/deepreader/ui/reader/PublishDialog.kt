@@ -61,6 +61,7 @@ import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 fun PublishDialog(onDismiss: () -> Unit, modifier: Modifier = Modifier, viewModel: PublishViewModel = hiltViewModel()) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     var confirmRevoke by remember { mutableStateOf(false) }
+    LaunchedEffect(viewModel) { viewModel.refresh() }
     Dialog(onDismissRequest = { if (!state.busy) onDismiss() }) {
         Surface(
             modifier = modifier.widthIn(max = DIALOG_MAX_WIDTH),

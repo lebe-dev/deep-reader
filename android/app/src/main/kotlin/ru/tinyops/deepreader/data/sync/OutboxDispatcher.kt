@@ -1,5 +1,6 @@
 package ru.tinyops.deepreader.data.sync
 
+import androidx.room.withTransaction
 import ru.tinyops.deepreader.core.model.AddArticleRequest
 import ru.tinyops.deepreader.core.model.AddTextRequest
 import ru.tinyops.deepreader.core.model.LookupBatchRequest
@@ -64,6 +65,9 @@ internal class OutboxDispatcher(
                 val payload = entry.decodePayload<OutboxPayload.VocabDelete>()
                 safeApiCall { api.deleteVocabEntry(VocabDeleteRequest(entryKey = payload.entryKey)) }
             }
+            OutboxKind.UNKNOWN -> throw CorruptOutboxPayloadException(
+                IllegalArgumentException("Unknown outbox kind")
+            )
         }
     }
 
@@ -88,14 +92,18 @@ internal class OutboxDispatcher(
 
     private suspend fun sendSettings(payload: OutboxPayload.Settings) {
         val updated = safeApiCall { api.patchSettings(payload.patch) }
-        val current = database.syncStateDao().get() ?: SyncStateEntity()
-        database.syncStateDao().upsert(current.copy(settings = updated))
+        database.withTransaction {
+            val current = database.syncStateDao().get() ?: SyncStateEntity()
+            database.syncStateDao().upsert(current.copy(settings = updated))
+        }
     }
 
     private suspend fun sendManualLookup(payload: OutboxPayload.Lookup) {
         val event = resolveManualTranslation(payload.event)
         safeApiCall { api.saveLookups(LookupBatchRequest(events = listOf(event))) }
-        applyTranslationLocally(event)
+        if (event.translation.isNotEmpty()) {
+            applyTranslationLocally(event)
+        }
     }
 
     /**
@@ -133,9 +141,20 @@ internal class OutboxDispatcher(
     }
 }
 
+/** Marks a local outbox payload that cannot be decoded and must be dropped. */
+internal class CorruptOutboxPayloadException(cause: Throwable) : Exception(cause.message, cause)
+
 /** Decodes the kind-specific body of [this] entry. */
 internal inline fun <reified T : OutboxPayload> OutboxEntity.decodePayload(): T {
-    val payload = OutboxPayloads.decode(payloadJson)
-    require(payload is T) { "Outbox entry ${kind.wireName} carries ${payload::class.simpleName}" }
+    val payload = try {
+        OutboxPayloads.decode(payloadJson)
+    } catch (error: IllegalArgumentException) {
+        throw CorruptOutboxPayloadException(error)
+    }
+    if (payload !is T) {
+        throw CorruptOutboxPayloadException(
+            IllegalArgumentException("Outbox entry ${kind.wireName} carries ${payload::class.simpleName}")
+        )
+    }
     return payload
 }

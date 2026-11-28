@@ -202,7 +202,7 @@ internal fun ReaderAnchoredCard(
     var cardSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val focusRequester = remember { FocusRequester() }
-    LaunchedEffect(requestFocus) {
+    LaunchedEffect(requestFocus, anchor) {
         if (requestFocus) runCatching { focusRequester.requestFocus() }
     }
     val focusModifier = if (requestFocus) {
@@ -228,8 +228,9 @@ internal fun ReaderAnchoredCard(
         val x = rawX.coerceIn(margin, (viewportWidth - cardWidth - margin).coerceAtLeast(margin))
         val below = anchor.bottom.roundToInt() - origin.y.roundToInt() + margin
         val above = anchor.top.roundToInt() - origin.y.roundToInt() - margin - cardSize.height
+        val maxY = (viewportHeight - cardSize.height - margin).coerceAtLeast(margin)
         val fitsBelow = below + cardSize.height <= viewportHeight - margin
-        val y = if (fitsBelow || above < margin) below else above
+        val y = (if (fitsBelow || above < margin) below else above).coerceIn(margin, maxY)
 
         Surface(
             modifier = modifier

@@ -1,7 +1,6 @@
 package ru.tinyops.deepreader.data.db
 
 import kotlin.test.assertEquals
-import kotlin.test.assertFailsWith
 import kotlin.test.assertIs
 import org.junit.Test
 import ru.tinyops.deepreader.core.model.LookupEvent
@@ -53,16 +52,16 @@ class OutboxPayloadTest {
     }
 
     @Test
-    fun allTwelveKindsAreStorable() {
-        assertEquals(12, OutboxKind.entries.size)
+    fun allKindsAreStorable() {
+        assertEquals(13, OutboxKind.entries.size)
         OutboxKind.entries.forEach { kind ->
             assertEquals(kind, OutboxKind.fromWireName(kind.wireName))
         }
     }
 
     @Test
-    fun unknownKindIsRejected() {
-        assertFailsWith<IllegalStateException> { OutboxKind.fromWireName("unknown") }
+    fun unrecognizedKindFallsBackToUnknown() {
+        assertEquals(OutboxKind.UNKNOWN, OutboxKind.fromWireName("future_kind"))
     }
 
     private fun lookupEvent(): LookupEvent = LookupEvent(

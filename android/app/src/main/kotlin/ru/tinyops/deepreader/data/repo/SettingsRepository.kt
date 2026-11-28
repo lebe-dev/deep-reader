@@ -1,5 +1,6 @@
 package ru.tinyops.deepreader.data.repo
 
+import androidx.room.withTransaction
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -23,8 +24,11 @@ class SettingsRepository @Inject constructor(
 
     /** Applies a partial update locally and queues it for the server. */
     suspend fun update(patch: SettingsPatch) {
-        mergeLocally(patch)
-        outboxWriter.enqueue(OutboxKind.SETTINGS, OutboxPayload.Settings(patch = patch))
+        database.withTransaction {
+            mergeLocally(patch)
+            outboxWriter.insertOnly(OutboxKind.SETTINGS, OutboxPayload.Settings(patch = patch))
+        }
+        outboxWriter.scheduleDrain()
     }
 
     private suspend fun mergeLocally(patch: SettingsPatch) {

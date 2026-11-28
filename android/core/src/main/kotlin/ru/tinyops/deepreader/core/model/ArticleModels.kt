@@ -26,7 +26,18 @@ data class Token(
 )
 
 /** Resolves the lemma the server implies when it omits the field. */
-fun lemmaOf(token: Token): String = token.lemma?.takeIf { it.isNotBlank() } ?: token.text.lowercase()
+fun lemmaOf(token: Token): String = token.lemma?.takeIf { it.isNotBlank() } ?: lowercaseCodePoints(token.text)
+
+private fun lowercaseCodePoints(input: String): String {
+    val out = StringBuilder(input.length)
+    var index = 0
+    while (index < input.length) {
+        val codePoint = input.codePointAt(index)
+        out.appendCodePoint(Character.toLowerCase(codePoint))
+        index += Character.charCount(codePoint)
+    }
+    return out.toString()
+}
 
 /** Library listing projection of an article. */
 @Serializable

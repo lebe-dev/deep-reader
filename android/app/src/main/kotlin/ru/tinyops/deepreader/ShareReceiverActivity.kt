@@ -50,7 +50,6 @@ import ru.tinyops.deepreader.data.share.ShareMode
 import ru.tinyops.deepreader.data.share.SharePayload
 import ru.tinyops.deepreader.data.share.SharePayloadParser
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
-import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 import ru.tinyops.deepreader.ui.components.ExpressiveButtonGroup
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.theme.DeepReaderTheme
@@ -71,9 +70,6 @@ class ShareReceiverActivity : ComponentActivity() {
 
     @Inject
     lateinit var articleRepository: ArticleRepository
-
-    @Inject
-    lateinit var syncWorkScheduler: SyncWorkScheduler
 
     @Inject
     lateinit var networkMonitor: NetworkMonitor
@@ -117,14 +113,13 @@ class ShareReceiverActivity : ComponentActivity() {
                     ShareMode.URL -> articleRepository.addByUrl(payload.url)
                     ShareMode.TEXT -> articleRepository.addText(text = payload.text, title = payload.title)
                 }
-                syncWorkScheduler.scheduleOutboxDrain()
             }
             val message = when {
                 queued.isFailure -> R.string.share_save_failed
                 networkMonitor.isOnline.value -> R.string.share_saved_online
                 else -> R.string.share_saved_offline
             }
-            Toast.makeText(this@ShareReceiverActivity, message, Toast.LENGTH_SHORT).show()
+            Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
             finish()
         }
     }
@@ -306,4 +301,4 @@ private fun SheetHeading(text: String) {
     )
 }
 
-private fun String.isHttpUrl(): Boolean = startsWith("http://") || startsWith("https://")
+private fun String.isHttpUrl(): Boolean = SharePayloadParser.isValidHttpUrl(this)

@@ -19,12 +19,20 @@ import ru.tinyops.deepreader.ui.auth.AuthErrorText
 import ru.tinyops.deepreader.ui.auth.AuthScreenScaffold
 import ru.tinyops.deepreader.ui.auth.AuthUrlField
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
+import ru.tinyops.deepreader.ui.navigation.AuthDestination
 
 /** Server address entry, the first screen of a fresh install. */
 @Composable
-fun ConnectScreen(modifier: Modifier = Modifier, viewModel: ConnectViewModel = hiltViewModel()) {
+fun ConnectScreen(
+    modifier: Modifier = Modifier,
+    onConnected: (AuthDestination) -> Unit = {},
+    viewModel: ConnectViewModel = hiltViewModel()
+) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     LaunchedEffect(viewModel) { viewModel.loadSavedServerUrl() }
+    LaunchedEffect(state.destination) {
+        state.destination?.let(onConnected)
+    }
     AuthScreenScaffold(
         title = stringResource(R.string.connect_title),
         description = stringResource(R.string.connect_description),
@@ -35,7 +43,8 @@ fun ConnectScreen(modifier: Modifier = Modifier, viewModel: ConnectViewModel = h
             onValueChange = viewModel::onServerUrlChange,
             label = stringResource(R.string.connect_server_url),
             enabled = !state.connecting,
-            isError = state.error != null
+            isError = state.error != null,
+            onDone = viewModel::connect
         )
         AuthErrorText(message = state.error?.message())
         Button(

@@ -56,6 +56,7 @@ object PublishUtils {
         if (hours <= 0.0) return "Expired"
         if (hours < 1.0) {
             val minutes = max(1L, round(hours * 60).toLong())
+            if (minutes >= 60L) return "Expires in " + formatTtl(1)
             return "Expires in " + plural(minutes, "minute")
         }
         return "Expires in " + formatTtl(round(hours).toInt())

@@ -1,6 +1,7 @@
 package ru.tinyops.deepreader.data.sync
 
 import ru.tinyops.deepreader.core.model.LookupBatchRequest
+import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.safeApiCall
@@ -13,9 +14,10 @@ import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 /**
  * Drains the outbox in wire order.
  *
- * Lookup events are batched ahead of the rest because they are an append-only,
- * order-independent stream that a reading session fills by the dozen. The
- * remaining entries go out one by one in insertion order.
+ * Within each segment bounded by a vocabulary deletion barrier, lookup events
+ * are batched ahead of other writes while preserving causal order across
+ * deletions. The drain loops for bounded passes so writes queued mid-drain
+ * flush before the following pull.
  */
 internal class OutboxFlusher(
     private val api: DeepReaderApi,
@@ -27,11 +29,39 @@ internal class OutboxFlusher(
     private val telemetry = SyncTelemetry(errorReporter)
 
     suspend fun flush(): FlushStop {
-        val entries = database.outboxDao().getAll()
+        repeat(MAX_DRAIN_PASSES) {
+            val entries = database.outboxDao().getAll()
+            if (entries.isEmpty()) return FlushStop.DRAINED
+            val stop = flushSnapshot(entries)
+            if (stop != FlushStop.DRAINED) return stop
+        }
+        return FlushStop.DRAINED
+    }
+
+    private suspend fun flushSnapshot(entries: List<OutboxEntity>): FlushStop {
+        val segment = mutableListOf<OutboxEntity>()
+        for (entry in entries) {
+            if (entry.kind == OutboxKind.VOCAB_DELETE) {
+                val segmentStop = flushSegment(segment)
+                if (segmentStop != FlushStop.DRAINED) return segmentStop
+                segment.clear()
+                val deleteStop = sendOrDrop(entry)
+                if (deleteStop != null) return deleteStop
+            } else {
+                segment += entry
+            }
+        }
+        return flushSegment(segment)
+    }
+
+    private suspend fun flushSegment(entries: List<OutboxEntity>): FlushStop {
+        if (entries.isEmpty()) return FlushStop.DRAINED
         val lookups = entries.filter { it.kind == OutboxKind.LOOKUP }
         if (lookups.isNotEmpty()) {
-            val stop = flushLookups(lookups)
-            if (stop != FlushStop.DRAINED) return stop
+            for (batch in lookups.chunked(LOOKUP_BATCH_SIZE)) {
+                val stop = sendLookupBatch(batch)
+                if (stop != null) return stop
+            }
         }
         for (entry in entries.filterNot { it.kind == OutboxKind.LOOKUP }) {
             val stop = sendOrDrop(entry)
@@ -40,44 +70,63 @@ internal class OutboxFlusher(
         return FlushStop.DRAINED
     }
 
-    private suspend fun flushLookups(entries: List<OutboxEntity>): FlushStop {
-        for (batch in entries.chunked(LOOKUP_BATCH_SIZE)) {
-            val stop = sendLookupBatch(batch)
-            if (stop != null) return stop
-        }
-        return FlushStop.DRAINED
+    private suspend fun sendLookupBatch(batch: List<OutboxEntity>): FlushStop? {
+        val decoded = decodeLookupBatch(batch)
+        if (decoded.isEmpty()) return null
+        return sendDecodedLookups(decoded)
     }
 
-    private suspend fun sendLookupBatch(batch: List<OutboxEntity>): FlushStop? = try {
-        val events = batch.map { it.decodePayload<OutboxPayload.Lookup>().event }
-        safeApiCall { api.saveLookups(LookupBatchRequest(events = events)) }
-        database.outboxDao().deleteByIds(batch.map { it.id })
+    private suspend fun decodeLookupBatch(batch: List<OutboxEntity>): List<Pair<OutboxEntity, LookupEvent>> {
+        val decoded = ArrayList<Pair<OutboxEntity, LookupEvent>>(batch.size)
+        for (entry in batch) {
+            try {
+                decoded += entry to entry.decodePayload<OutboxPayload.Lookup>().event
+            } catch (error: CorruptOutboxPayloadException) {
+                telemetry.reportEntry(EVENT_OUTBOX_DROPPED, entry, error)
+                database.outboxDao().deleteById(entry.id)
+            }
+        }
+        return decoded
+    }
+
+    private suspend fun sendDecodedLookups(decoded: List<Pair<OutboxEntity, LookupEvent>>): FlushStop? = try {
+        safeApiCall { api.saveLookups(LookupBatchRequest(events = decoded.map { it.second })) }
+        database.outboxDao().deleteByIds(decoded.map { it.first.id })
         null
     } catch (error: ApiError) {
-        onLookupFailure(batch, error)
-    } catch (error: IllegalArgumentException) {
-        telemetry.reportLookups(EVENT_LOOKUPS_DROPPED, batch.size, error)
-        database.outboxDao().deleteByIds(batch.map { it.id })
-        null
+        onLookupFailure(decoded, error)
     }
 
-    private suspend fun onLookupFailure(batch: List<OutboxEntity>, error: ApiError): FlushStop? = when (error) {
-        is ApiError.OfflineError -> FlushStop.OFFLINE
-        is ApiError.UnauthorizedError -> {
-            authStore.clearSession()
-            FlushStop.UNAUTHORIZED
+    private suspend fun onLookupFailure(decoded: List<Pair<OutboxEntity, LookupEvent>>, error: ApiError): FlushStop? =
+        when (error) {
+            is ApiError.OfflineError -> FlushStop.OFFLINE
+            is ApiError.UnauthorizedError -> {
+                authStore.clearSession()
+                FlushStop.UNAUTHORIZED
+            }
+            is ApiError.RateLimitedError -> FlushStop.RATE_LIMITED
+            is ApiError.ClientError -> {
+                if (decoded.size > 1) {
+                    retryLookupsIndividually(decoded)
+                } else {
+                    // Losing one invalid lookup is cheap; wedging progress and article writes is not.
+                    telemetry.reportLookups(EVENT_LOOKUPS_DROPPED, decoded.size, error)
+                    database.outboxDao().deleteByIds(decoded.map { it.first.id })
+                    null
+                }
+            }
+            is ApiError.ServerError -> {
+                telemetry.reportLookups(EVENT_LOOKUPS_RETAINED, decoded.size, error)
+                FlushStop.SERVER_ERROR
+            }
         }
-        is ApiError.RateLimitedError -> FlushStop.RATE_LIMITED
-        is ApiError.ClientError -> {
-            // Losing lookups is cheap; wedging progress and article writes is not.
-            telemetry.reportLookups(EVENT_LOOKUPS_DROPPED, batch.size, error)
-            database.outboxDao().deleteByIds(batch.map { it.id })
-            null
+
+    private suspend fun retryLookupsIndividually(decoded: List<Pair<OutboxEntity, LookupEvent>>): FlushStop? {
+        for (item in decoded) {
+            val stop = sendDecodedLookups(listOf(item))
+            if (stop != null) return stop
         }
-        is ApiError.ServerError -> {
-            telemetry.reportLookups(EVENT_LOOKUPS_RETAINED, batch.size, error)
-            FlushStop.SERVER_ERROR
-        }
+        return null
     }
 
     private suspend fun sendOrDrop(entry: OutboxEntity): FlushStop? = try {
@@ -86,7 +135,7 @@ internal class OutboxFlusher(
         null
     } catch (error: ApiError) {
         onEntryFailure(entry, error)
-    } catch (error: IllegalArgumentException) {
+    } catch (error: CorruptOutboxPayloadException) {
         // A payload this build cannot decode will never become sendable.
         telemetry.reportEntry(EVENT_OUTBOX_DROPPED, entry, error)
         database.outboxDao().deleteById(entry.id)
@@ -114,6 +163,7 @@ internal class OutboxFlusher(
     private companion object {
         /** Matches the server maximum per request. */
         const val LOOKUP_BATCH_SIZE = 200
+        const val MAX_DRAIN_PASSES = 5
         const val EVENT_LOOKUPS_DROPPED = "lookups_dropped"
         const val EVENT_LOOKUPS_RETAINED = "lookups_retained"
         const val EVENT_OUTBOX_DROPPED = "outbox_dropped"

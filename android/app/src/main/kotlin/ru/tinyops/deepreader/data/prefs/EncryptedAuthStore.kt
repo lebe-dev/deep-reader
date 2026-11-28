@@ -49,7 +49,7 @@ class EncryptedAuthStore @Inject constructor(private val dataStore: DataStore<Au
         dataStore.updateData { it.copy(passkeyEnabled = enabled) }
     }
 
-    /** Sign out: drops the session and keeps the server URL and account name. */
+    /** Sign out: drops the session token and username, keeping the server URL. */
     suspend fun clearSession() {
         dataStore.updateData { it.copy(authToken = null, username = null) }
     }

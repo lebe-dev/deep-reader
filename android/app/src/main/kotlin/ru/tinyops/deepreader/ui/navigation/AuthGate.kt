@@ -7,6 +7,8 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
+import kotlinx.coroutines.flow.collectLatest
+import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.auth.AuthRepository
@@ -64,7 +66,11 @@ class AuthGate @Inject constructor(
     /** Starts observing the credentials; repeated calls are no-ops. */
     fun start() {
         if (!started.compareAndSet(false, true)) return
-        scope.launch { authStore.state.collect { resolve(it) } }
+        scope.launch {
+            authStore.state
+                .distinctUntilChangedBy { it.isAuthenticated to it.serverUrl }
+                .collectLatest { resolve(it) }
+        }
     }
 
     /** Resolves the destination from the current credentials once. */
@@ -99,7 +105,9 @@ class AuthGate @Inject constructor(
     private suspend fun destinationFor(serverUrl: String): AuthDestination = try {
         val probe = authRepository.probe(serverUrl)
         // Keep the login form's passkey action in step with the saved server.
-        authStore.setPasskeyEnabled(probe.passkeyEnabled)
+        if (authStore.snapshot().passkeyEnabled != probe.passkeyEnabled) {
+            authStore.setPasskeyEnabled(probe.passkeyEnabled)
+        }
         if (probe.initialized) AuthDestination.LOGIN else AuthDestination.SETUP
     } catch (_: ApiError) {
         // An unreachable server falls back to the password form, which reports

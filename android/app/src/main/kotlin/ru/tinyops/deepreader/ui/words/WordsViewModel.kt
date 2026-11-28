@@ -91,7 +91,7 @@ class WordsViewModel @Inject constructor(
     private val filterInput = MutableStateFlow(WordsFilter.ALL)
     private val sortInput = MutableStateFlow(DEFAULT_WORDS_SORT)
     private val expandedKey = MutableStateFlow<String?>(null)
-    private val _events = MutableSharedFlow<WordsEvent>(extraBufferCapacity = 1)
+    private val _events = MutableSharedFlow<WordsEvent>(extraBufferCapacity = 16)
 
     /** Snackbar messages for the screen; one-shot, never replayed. */
     val events: Flow<WordsEvent> = _events.asSharedFlow()
@@ -115,25 +115,49 @@ class WordsViewModel @Inject constructor(
             state?.settings?.targetLanguage?.takeIf(String::isNotBlank) ?: SettingsDefaults.TARGET_LANGUAGE
         }
 
-    private val viewInput: Flow<ViewInput> =
-        combine(queryInput, filterInput, sortInput, debouncedQuery) { query, filter, sort, debounced ->
-            ViewInput(query = query, filter = filter, sort = sort, debouncedQuery = debounced.trim())
+    private val queryControls: Flow<QueryControls> =
+        combine(filterInput, sortInput, debouncedQuery) { filter, sort, debounced ->
+            QueryControls(filter = filter, sort = sort, debouncedQuery = debounced.trim())
         }
 
+    /** Heavy filter + sort pipeline; intentionally isolated from raw keystrokes and row expansion. */
+    private val projected: Flow<ProjectedWords> = combine(
+        vocabulary,
+        pendingLookups,
+        queryControls,
+        availableArticleIds
+    ) { entries, pending, controls, articleIds ->
+        projectWords(entries, pending, controls, articleIds)
+    }
+
     private val environment: Flow<Environment> =
-        combine(availableArticleIds, targetLanguage, networkMonitor.isOnline) { ids, language, online ->
-            Environment(articleIds = ids, targetLanguage = language, online = online)
+        combine(targetLanguage, networkMonitor.isOnline) { language, online ->
+            Environment(targetLanguage = language, online = online)
         }
 
     val state: StateFlow<WordsUiState> =
         combine(
-            vocabulary,
-            pendingLookups,
-            viewInput,
+            projected,
+            queryInput,
             expandedKey,
             environment
-        ) { entries, pending, view, expanded, env ->
-            buildState(entries, pending, view, expanded, env)
+        ) { projected, query, expanded, env ->
+            WordsUiState(
+                loading = projected.loading,
+                query = query,
+                appliedQuery = projected.appliedQuery,
+                filter = projected.filter,
+                sort = projected.sort,
+                rows = projected.rows.map { row ->
+                    val isExpanded = expanded == row.entry.entryKey
+                    if (row.expanded == isExpanded) row else row.copy(expanded = isExpanded)
+                },
+                totalCount = projected.totalCount,
+                matchCount = projected.rows.size,
+                expandedKey = expanded,
+                targetLanguage = env.targetLanguage,
+                online = env.online
+            )
         }.stateIn(viewModelScope, SharingStarted.Eagerly, WordsUiState())
 
     /** Keeps the typed text responsive; only the list reacts after the debounce. */
@@ -173,19 +197,18 @@ class WordsViewModel @Inject constructor(
         }
     }
 
-    private fun buildState(
+    private fun projectWords(
         entries: List<VocabEntry>?,
         pending: Map<String, Int>,
-        view: ViewInput,
-        expanded: String?,
-        env: Environment
-    ): WordsUiState {
+        controls: QueryControls,
+        articleIds: Set<String>
+    ): ProjectedWords {
         val live = entries.orEmpty()
         val visible = selectWords(
             entries = live,
-            query = view.debouncedQuery,
-            filter = view.filter,
-            sort = view.sort,
+            query = controls.debouncedQuery,
+            filter = controls.filter,
+            sort = controls.sort,
             countOf = { displayedCount(it, pending) }
         )
         val rows = visible.map { entry ->
@@ -193,35 +216,37 @@ class WordsViewModel @Inject constructor(
                 entry = entry,
                 count = displayedCount(entry, pending),
                 pending = pending.containsKey(entry.entryKey),
-                expanded = expanded == entry.entryKey,
+                expanded = false,
                 surfaceForms = displayableSurfaceForms(entry),
-                articleAvailable = entry.latestArticleId.isNotEmpty() && entry.latestArticleId in env.articleIds
+                articleAvailable = entry.latestArticleId.isNotEmpty() && entry.latestArticleId in articleIds
             )
         }
-        return WordsUiState(
+        return ProjectedWords(
             loading = entries == null,
-            query = view.query,
-            appliedQuery = view.debouncedQuery,
-            filter = view.filter,
-            sort = view.sort,
+            appliedQuery = controls.debouncedQuery,
+            filter = controls.filter,
+            sort = controls.sort,
             rows = rows,
-            totalCount = live.count { it.deletedAt == null },
-            matchCount = rows.size,
-            expandedKey = expanded,
-            targetLanguage = env.targetLanguage,
-            online = env.online
+            totalCount = live.count { it.deletedAt == null }
         )
     }
 
-    private data class ViewInput(
-        val query: String,
+    private data class QueryControls(
         val filter: WordsFilter,
         val sort: WordsSort,
         val debouncedQuery: String
     )
 
+    private data class ProjectedWords(
+        val loading: Boolean,
+        val appliedQuery: String,
+        val filter: WordsFilter,
+        val sort: WordsSort,
+        val rows: List<WordRowUi>,
+        val totalCount: Int
+    )
+
     private data class Environment(
-        val articleIds: Set<String>,
         val targetLanguage: String,
         val online: Boolean
     )

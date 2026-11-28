@@ -14,14 +14,16 @@ import ru.tinyops.deepreader.core.model.SourceType
  */
 fun readingProgressPercent(position: Int, tokenCount: Int): Int {
     if (tokenCount <= 0 || position < 0) return 0
-    val seen = minOf(position + 1, tokenCount)
+    if (position >= tokenCount - 1) return 100
+    val seen = position + 1
     return minOf(100, maxOf(0, Math.round(seen.toDouble() / tokenCount * 100).toInt()))
 }
 
 private fun isProcessing(status: String): Boolean = status == ArticleStatus.QUEUED ||
     status == ArticleStatus.FETCHING ||
     status == ArticleStatus.FETCHED ||
-    status == ArticleStatus.ENRICHING
+    status == ArticleStatus.ENRICHING ||
+    status == ArticleStatus.TOPUP_QUEUED
 
 /**
  * Orders the library: processing articles first, then pinned, then unread

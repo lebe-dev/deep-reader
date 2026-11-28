@@ -6,10 +6,14 @@ import dagger.hilt.android.lifecycle.HiltViewModel
 import java.time.LocalDate
 import java.time.ZoneOffset
 import javax.inject.Inject
-import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.coroutines.flow.SharingStarted
+import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.plus
 import ru.tinyops.deepreader.core.library.LibraryFilter
 import ru.tinyops.deepreader.core.library.filterLibrary
 import ru.tinyops.deepreader.core.library.isDiscussion
@@ -93,7 +97,7 @@ class LibraryViewModel @Inject constructor(
         LibraryChrome(selected, dismissed, busy)
     }
 
-    val state: Flow<LibraryUiState> = combine(
+    val state: StateFlow<LibraryUiState> = combine(
         articles.articles,
         database.progressDao().observeAll(),
         database.syncStateDao().observe(),
@@ -107,7 +111,7 @@ class LibraryViewModel @Inject constructor(
             syncStatus = syncStatus,
             chrome = chrome
         )
-    }
+    }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), LibraryUiState())
 
     fun selectFilter(selected: LibraryFilter) {
         filter.value = selected
@@ -200,6 +204,10 @@ class LibraryViewModel @Inject constructor(
         budget = syncState?.markdownBudget,
         threshold = syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD
     )
+
+    private companion object {
+        const val STOP_TIMEOUT_MS = 5_000L
+    }
 }
 
 internal data class LibraryChrome(
@@ -227,13 +235,13 @@ internal fun buildLibraryState(
     val hasDiscussions = articles.any(::isDiscussion)
     val effectiveFilter = if (hasDiscussions) chrome.filter else LibraryFilter.ALL
     val items = filterLibrary(sorted, effectiveFilter).map { article ->
+        val progressPercent = positionById[article.id]?.let { position ->
+            readingProgressPercent(position = position, tokenCount = article.tokenCount)
+        } ?: 0
         LibraryItem(
             article = article,
             isRead = article.id in readIds,
-            progressPercent = readingProgressPercent(
-                position = positionById[article.id] ?: 0,
-                tokenCount = article.tokenCount
-            )
+            progressPercent = progressPercent
         )
     }
     val threshold = syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD

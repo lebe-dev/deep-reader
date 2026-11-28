@@ -54,7 +54,9 @@
     <string name="setup_action_creating">Creating account</string>
     <string name="setup_action_sign_in">Sign in instead</string>
     <string name="setup_error_username_required">Enter a username.</string>
-    <string name="setup_error_password_short">The password must be at least 8 characters.</string>
+    <string name="setup_error_username_long">The username must be at most 64 bytes.</string>
+    <string name="setup_error_password_short">The password must be at least 8 bytes.</string>
+    <string name="setup_error_password_long">The password must be at most 72 bytes.</string>
     <string name="setup_error_password_mismatch">The passwords do not match.</string>
     <string name="setup_error_already_set_up">This server is already set up. Sign in instead.</string>
     <string name="setup_error_failed">Setup failed. Check your input and try again.</string>
@@ -170,7 +172,6 @@
         <item quantity="other">~%1$d conversions left today via markdown.new (%2$d/%3$d units).</item>
     </plurals>
 
-    <string name="placeholder_hint">This screen is not implemented yet.</string>
     <string name="reader_title">Reader</string>
     <string name="action_back">Back</string>
 

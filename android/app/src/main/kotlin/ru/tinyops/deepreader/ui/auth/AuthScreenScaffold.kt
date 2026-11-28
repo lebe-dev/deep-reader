@@ -116,31 +116,9 @@ fun AuthTextField(
     )
 }
 
-/** Server address field: URL keyboard, and the keyboard closes on submit. */
+/** Server address field: URL keyboard, and the keyboard submits on Done. */
 @Composable
 fun AuthUrlField(
-    value: String,
-    onValueChange: (String) -> Unit,
-    label: String,
-    modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    isError: Boolean = false
-) {
-    OutlinedTextField(
-        value = value,
-        onValueChange = onValueChange,
-        label = { Text(text = label) },
-        modifier = modifier.fillMaxWidth(),
-        enabled = enabled,
-        isError = isError,
-        singleLine = true,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done)
-    )
-}
-
-/** Password field that submits the form from the keyboard. */
-@Composable
-fun AuthPasswordField(
     value: String,
     onValueChange: (String) -> Unit,
     label: String,
@@ -157,10 +135,36 @@ fun AuthPasswordField(
         enabled = enabled,
         isError = isError,
         singleLine = true,
+        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone() })
+    )
+}
+
+/** Password field that advances or submits the form from the keyboard. */
+@Suppress("LongParameterList")
+@Composable
+fun AuthPasswordField(
+    value: String,
+    onValueChange: (String) -> Unit,
+    label: String,
+    modifier: Modifier = Modifier,
+    enabled: Boolean = true,
+    isError: Boolean = false,
+    imeAction: ImeAction = ImeAction.Done,
+    onDone: () -> Unit = {}
+) {
+    OutlinedTextField(
+        value = value,
+        onValueChange = onValueChange,
+        label = { Text(text = label) },
+        modifier = modifier.fillMaxWidth(),
+        enabled = enabled,
+        isError = isError,
+        singleLine = true,
         visualTransformation = PasswordVisualTransformation(),
         keyboardOptions = KeyboardOptions(
             keyboardType = KeyboardType.Password,
-            imeAction = ImeAction.Done
+            imeAction = imeAction
         ),
         keyboardActions = KeyboardActions(onDone = { onDone() })
     )

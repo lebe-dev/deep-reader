@@ -87,8 +87,10 @@ fun RawResponseDialog(articleId: String, load: suspend (String) -> RawResponseRe
                         if (copyText.isNotBlank()) {
                             OutlinedButton(
                                 onClick = {
-                                    clipboard.setText(AnnotatedString(copyText))
-                                    copied = true
+                                    val safeCopy = copyText.take(MAX_CLIPBOARD_CHARS)
+                                    if (runCatching { clipboard.setText(AnnotatedString(safeCopy)) }.isSuccess) {
+                                        copied = true
+                                    }
                                 }
                             ) {
                                 CopyGlyph(modifier = Modifier.size(16.dp))
@@ -159,9 +161,14 @@ private fun RawContent(response: RawResponse, bodyModifier: Modifier) {
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         } else {
+            val preview = if (response.raw.length > MAX_PREVIEW_CHARS) {
+                response.raw.take(MAX_PREVIEW_CHARS) + "\n\n...[truncated]"
+            } else {
+                response.raw
+            }
             SelectionContainer {
                 Text(
-                    text = response.raw,
+                    text = preview,
                     style = MaterialTheme.typography.bodySmall,
                     fontFamily = FontFamily.Monospace,
                     modifier = Modifier
@@ -189,3 +196,5 @@ private fun LoadingRow() {
 }
 
 private const val COPIED_LABEL_MILLIS = 2000L
+private const val MAX_PREVIEW_CHARS = 64_000
+private const val MAX_CLIPBOARD_CHARS = 256_000

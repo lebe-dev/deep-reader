@@ -6,6 +6,7 @@ import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
@@ -25,12 +26,14 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.pointer.pointerInput
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onSizeChanged
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.CustomAccessibilityAction
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
@@ -52,14 +55,14 @@ internal fun ImageLightbox(image: ReaderImageTap?, onDismiss: () -> Unit) {
                 .fillMaxSize()
                 .background(Color.Black.copy(alpha = 0.94f))
                 .semantics { paneTitle = label }
-                .pointerInput(Unit) { detectTapGestures(onTap = { onDismiss() }) }
         ) {
             ZoomableImage(
                 url = image.url,
                 description = label,
                 zoomInLabel = stringResource(R.string.reader_zoom_in),
                 zoomOutLabel = stringResource(R.string.reader_zoom_out),
-                resetLabel = stringResource(R.string.reader_zoom_reset)
+                resetLabel = stringResource(R.string.reader_zoom_reset),
+                onDismiss = onDismiss
             )
             CloseControl(onDismiss = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding())
             if (image.alt.isNotBlank()) {
@@ -69,6 +72,7 @@ internal fun ImageLightbox(image: ReaderImageTap?, onDismiss: () -> Unit) {
                     color = Color.White.copy(alpha = 0.85f),
                     modifier = Modifier
                         .align(Alignment.BottomCenter)
+                        .navigationBarsPadding()
                         .padding(24.dp)
                 )
             }
@@ -82,13 +86,25 @@ private fun ZoomableImage(
     description: String,
     zoomInLabel: String,
     zoomOutLabel: String,
-    resetLabel: String
+    resetLabel: String,
+    onDismiss: () -> Unit
 ) {
-    var scale by remember { mutableFloatStateOf(1f) }
-    var offset by remember { mutableStateOf(Offset.Zero) }
+    var scale by remember(url) { mutableFloatStateOf(1f) }
+    var offset by remember(url) { mutableStateOf(Offset.Zero) }
+    var size by remember { mutableStateOf(IntSize.Zero) }
+    fun clampOffset(candidate: Offset, currentScale: Float): Offset {
+        if (abs(currentScale - MIN_SCALE) < SCALE_EPSILON) return Offset.Zero
+        val maxX = ((currentScale - 1f) * size.width) / 2f
+        val maxY = ((currentScale - 1f) * size.height) / 2f
+        return Offset(
+            x = candidate.x.coerceIn(-maxX, maxX),
+            y = candidate.y.coerceIn(-maxY, maxY)
+        )
+    }
+
     fun applyScale(target: Float) {
         scale = target.coerceIn(MIN_SCALE, MAX_SCALE)
-        if (abs(scale - MIN_SCALE) < SCALE_EPSILON) offset = Offset.Zero
+        offset = clampOffset(offset, scale)
     }
     AsyncImage(
         model = url,
@@ -96,6 +112,7 @@ private fun ZoomableImage(
         contentScale = ContentScale.Fit,
         modifier = Modifier
             .fillMaxSize()
+            .onSizeChanged { size = it }
             .graphicsLayer(
                 scaleX = scale,
                 scaleY = scale,
@@ -118,14 +135,17 @@ private fun ZoomableImage(
                     }
                 )
             }
-            .pointerInput(Unit) {
+            .pointerInput(url) {
                 detectTransformGestures { _, pan, zoom, _ ->
                     scale = (scale * zoom).coerceIn(MIN_SCALE, MAX_SCALE)
-                    offset = if (abs(scale - MIN_SCALE) < SCALE_EPSILON) Offset.Zero else offset + pan
+                    offset = clampOffset(offset + pan, scale)
                 }
             }
-            .pointerInput(Unit) {
+            .pointerInput(url) {
                 detectTapGestures(
+                    onTap = {
+                        if (abs(scale - MIN_SCALE) < SCALE_EPSILON) onDismiss()
+                    },
                     onDoubleTap = {
                         if (scale > MIN_SCALE) {
                             scale = MIN_SCALE

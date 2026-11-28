@@ -1,6 +1,7 @@
 package ru.tinyops.deepreader.data.api
 
 import java.io.IOException
+import kotlinx.serialization.SerializationException
 import okhttp3.Headers
 import retrofit2.HttpException
 import retrofit2.Response
@@ -56,6 +57,8 @@ suspend fun <T> safeApiCall(block: suspend () -> T): T = try {
     block()
 } catch (error: HttpException) {
     throw error.toApiError()
+} catch (error: SerializationException) {
+    throw ApiError.ServerError(HTTP_OK, "unreadable server response", error)
 } catch (error: IOException) {
     throw ApiError.OfflineError(error)
 }
@@ -97,6 +100,7 @@ private fun retryAfterSeconds(headers: Headers?): Long? = headers?.get(HEADER_RE
 private fun Response<*>?.errorText(): String =
     this?.errorBody()?.let { body -> runCatching { body.string() }.getOrDefault("") }.orEmpty()
 
+private const val HTTP_OK = 200
 private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_TOO_MANY_REQUESTS = 429
 private const val HTTP_INTERNAL_ERROR = 500

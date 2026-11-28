@@ -1,5 +1,6 @@
 package ru.tinyops.deepreader.data.repo
 
+import androidx.room.withTransaction
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -64,10 +65,16 @@ class ArticleRepository @Inject constructor(
      * re-enrichment needs.
      */
     suspend fun refreshPayload(id: String, noStore: Boolean = false): ArticleFetchResult {
-        val version = database.articleMetaDao().getById(id)?.enrichedAt
+        val existingMeta = database.articleMetaDao().getById(id)
+        val version = existingMeta?.enrichedAt
         val result = api.fetchArticle(id, version = version?.ifBlank { null }, noStore = noStore)
         if (result is ArticleFetchResult.Ready) {
-            database.articlePayloadDao().upsert(result.payload.toEntity(syncedUpdatedAt = version.orEmpty()))
+            database.withTransaction {
+                val deletedMidFetch = existingMeta != null && database.articleMetaDao().getById(id) == null
+                if (!deletedMidFetch) {
+                    database.articlePayloadDao().upsert(result.payload.toEntity(syncedUpdatedAt = version.orEmpty()))
+                }
+            }
         }
         return result
     }
@@ -81,13 +88,19 @@ class ArticleRepository @Inject constructor(
     }
 
     suspend fun setPinned(id: String, pinned: Boolean) {
-        database.articleMetaDao().setPinned(id, pinned)
-        outboxWriter.enqueue(OutboxKind.PIN, OutboxPayload.Pin(id = id, pinned = pinned))
+        database.withTransaction {
+            database.articleMetaDao().setPinned(id, pinned)
+            outboxWriter.insertOnly(OutboxKind.PIN, OutboxPayload.Pin(id = id, pinned = pinned))
+        }
+        outboxWriter.scheduleDrain()
     }
 
     suspend fun delete(id: String) {
-        database.localStoreDao().deleteCascade(listOf(id))
-        outboxWriter.enqueue(OutboxKind.DELETE_ARTICLE, OutboxPayload.DeleteArticle(id = id))
+        database.withTransaction {
+            database.localStoreDao().deleteCascade(listOf(id))
+            outboxWriter.insertOnly(OutboxKind.DELETE_ARTICLE, OutboxPayload.DeleteArticle(id = id))
+        }
+        outboxWriter.scheduleDrain()
     }
 
     /**
@@ -97,13 +110,16 @@ class ArticleRepository @Inject constructor(
      * `fetched`; anything else restarts from `queued`.
      */
     suspend fun retry(id: String) {
-        val meta = database.articleMetaDao().getById(id)
-        if (meta != null) {
-            val status =
-                if (meta.status == ArticleStatus.ENRICH_FAILED) ArticleStatus.FETCHED else ArticleStatus.QUEUED
-            database.articleMetaDao().upsert(meta.copy(status = status))
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(id)
+            if (meta != null) {
+                val status =
+                    if (meta.status == ArticleStatus.ENRICH_FAILED) ArticleStatus.FETCHED else ArticleStatus.QUEUED
+                database.articleMetaDao().upsert(meta.copy(status = status))
+            }
+            outboxWriter.insertOnly(OutboxKind.RETRY, OutboxPayload.Retry(id = id))
         }
-        outboxWriter.enqueue(OutboxKind.RETRY, OutboxPayload.Retry(id = id))
+        outboxWriter.scheduleDrain()
     }
 
     /**
@@ -114,13 +130,16 @@ class ArticleRepository @Inject constructor(
      * translation.
      */
     suspend fun reEnrich(id: String, mode: String) {
-        val meta = database.articleMetaDao().getById(id)
-        if (meta != null) {
-            val status = if (mode == ReEnrichMode.TOPUP) ArticleStatus.ENRICHING else ArticleStatus.FETCHED
-            database.articleMetaDao().upsert(meta.copy(status = status))
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(id)
+            if (meta != null) {
+                val status = if (mode == ReEnrichMode.TOPUP) ArticleStatus.ENRICHING else ArticleStatus.FETCHED
+                database.articleMetaDao().upsert(meta.copy(status = status))
+            }
+            database.localStoreDao().deletePayloads(listOf(id))
+            outboxWriter.insertOnly(OutboxKind.REENRICH, OutboxPayload.ReEnrich(id = id, mode = mode))
         }
-        database.localStoreDao().deletePayloads(listOf(id))
-        outboxWriter.enqueue(OutboxKind.REENRICH, OutboxPayload.ReEnrich(id = id, mode = mode))
+        outboxWriter.scheduleDrain()
     }
 
     /** Stores a reading position, then queues it for the server. */
@@ -147,18 +166,24 @@ class ArticleRepository @Inject constructor(
             collapsed = collapsed,
             updatedAt = nowIsoTimestamp()
         )
-        val local = database.threadCollapseDao().getById(articleId)
-        if (local == null || !TimestampUtils.isNewer(local.updatedAt, record.updatedAt)) {
-            database.threadCollapseDao().upsert(record.toEntity())
+        database.withTransaction {
+            val local = database.threadCollapseDao().getById(articleId)
+            if (local == null || !TimestampUtils.isNewer(local.updatedAt, record.updatedAt)) {
+                database.threadCollapseDao().upsert(record.toEntity())
+            }
+            outboxWriter.insertOnly(OutboxKind.COLLAPSE, OutboxPayload.CollapseState.from(record))
         }
-        outboxWriter.enqueue(OutboxKind.COLLAPSE, OutboxPayload.CollapseState.from(record))
+        outboxWriter.scheduleDrain()
     }
 
     private suspend fun enqueueProgress(progress: Progress) {
-        val local = database.progressDao().getById(progress.articleId)
-        if (local == null || !TimestampUtils.isNewer(local.updatedAt, progress.updatedAt)) {
-            database.progressDao().upsert(progress.toEntity())
+        database.withTransaction {
+            val local = database.progressDao().getById(progress.articleId)
+            if (local == null || !TimestampUtils.isNewer(local.updatedAt, progress.updatedAt)) {
+                database.progressDao().upsert(progress.toEntity())
+            }
+            outboxWriter.insertOnly(OutboxKind.PROGRESS, OutboxPayload.ProgressState.from(progress))
         }
-        outboxWriter.enqueue(OutboxKind.PROGRESS, OutboxPayload.ProgressState.from(progress))
+        outboxWriter.scheduleDrain()
     }
 }

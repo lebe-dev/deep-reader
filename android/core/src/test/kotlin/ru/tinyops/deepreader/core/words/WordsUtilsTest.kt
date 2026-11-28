@@ -182,6 +182,28 @@ class WordsUtilsTest {
         assertEquals(text, highlightSegments(text, "resilient").joinToString("") { it.text })
     }
 
+    @Test
+    fun highlightsSafelyWhenLowercaseExpandsCharacterLength() {
+        val segments = highlightSegments("\u0130stanbul", "bul")
+        assertEquals(
+            listOf(
+                HighlightSegment("\u0130stan", match = false),
+                HighlightSegment("bul", match = true)
+            ),
+            segments
+        )
+    }
+
+    @Test
+    fun sortsMixedPrecisionTimestampsByInstant() {
+        val older = entry().copy(entryKey = "word:ru:a", lastSeen = "2026-07-31T12:00:00Z")
+        val newer = entry().copy(entryKey = "word:ru:b", lastSeen = "2026-07-31T12:00:00.500Z")
+        assertEquals(
+            listOf("word:ru:b", "word:ru:a"),
+            selectWords(listOf(older, newer), sort = WordsSort.RECENT).map { it.entryKey }
+        )
+    }
+
     private fun sampleEntries() = listOf(
         entry().copy(entryKey = "word:ru:mitigate", lemma = "mitigate", count = 3),
         entry().copy(entryKey = "word:ru:ubiquitous", lemma = "ubiquitous", count = 7),

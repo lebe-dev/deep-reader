@@ -2,6 +2,7 @@ package ru.tinyops.deepreader.data.sync
 
 import androidx.room.withTransaction
 import kotlinx.coroutines.CancellationException
+import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.ConfigResponse
 import ru.tinyops.deepreader.core.model.VocabEntry
 import ru.tinyops.deepreader.core.serialization.TimestampUtils
@@ -49,9 +50,11 @@ internal class PullRunner(
             }
             is ConfigResult.Authenticated -> result.config
         }
+        if (authStore.snapshot().passkeyEnabled != config.auth.passkeyEnabled) {
+            authStore.setPasskeyEnabled(config.auth.passkeyEnabled)
+        }
         database.withTransaction { applySnapshot(config, isFullSync) }
-        prefetchPayloads()
-        return SyncResult.SYNCED
+        return prefetchPayloads() ?: SyncResult.SYNCED
     }
 
     private suspend fun onPullFailure(error: ApiError): SyncResult {
@@ -109,26 +112,47 @@ internal class PullRunner(
     /**
      * Caches full bodies for enriched articles whose cached payload is absent
      * or stale. Runs outside the transaction so it holds no write lock during
-     * network I/O, and stops at the first offline failure.
+     * network I/O, and stops on offline, unauthorized, or rate-limit failures.
      */
-    private suspend fun prefetchPayloads() {
+    private suspend fun prefetchPayloads(): SyncResult? {
         val staleIds = database.articlePayloadDao().stalePayloadIds()
-        if (staleIds.isEmpty()) return
+        if (staleIds.isEmpty()) return null
         val enrichedAt = database.articleMetaDao().getAll().associate { it.id to it.enrichedAt }
         for (id in staleIds) {
             val version = enrichedAt[id].orEmpty()
             val fetched = runCatching { api.fetchArticle(id, version = version.ifBlank { null }) }
             val failure = fetched.exceptionOrNull()
             if (failure is CancellationException) throw failure
-            if (failure is ApiError.OfflineError) return
+            if (failure is ApiError.OfflineError) return null
+            if (failure is ApiError.UnauthorizedError) {
+                authStore.clearSession()
+                return SyncResult.UNAUTHORIZED
+            }
+            if (failure is ApiError.RateLimitedError) return SyncResult.RATE_LIMITED
             if (failure != null) {
                 telemetry.reportPayloadPrefetch(id, failure)
                 continue
             }
             val result = fetched.getOrNull()
             if (result is ArticleFetchResult.Ready) {
-                database.articlePayloadDao().upsert(result.payload.toEntity(syncedUpdatedAt = version))
+                commitPrefetchedPayload(id, version, result)
             }
         }
+        return null
     }
+
+    /** Writes a prefetched payload only if the article was not deleted or re-enriched mid-fetch. */
+    private suspend fun commitPrefetchedPayload(id: String, version: String, result: ArticleFetchResult.Ready) {
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(id) ?: return@withTransaction
+            if (meta.status != ArticleStatus.ENRICHED || meta.enrichedAt.orEmpty() != version) return@withTransaction
+            if (id in pendingDeleteIds() || id in pendingReEnrichIds()) return@withTransaction
+            database.articlePayloadDao().upsert(result.payload.toEntity(syncedUpdatedAt = version))
+        }
+    }
+
+    private suspend fun pendingReEnrichIds(): Set<String> =
+        database.outboxDao().getByKind(OutboxKind.REENRICH).mapNotNull { entry ->
+            runCatching { entry.decodePayload<OutboxPayload.ReEnrich>().id }.getOrNull()
+        }.toSet()
 }

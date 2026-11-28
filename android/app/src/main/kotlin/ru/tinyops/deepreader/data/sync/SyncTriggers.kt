@@ -5,6 +5,7 @@ import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.atomic.AtomicBoolean
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
@@ -13,6 +14,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 import ru.tinyops.deepreader.di.ApplicationScope
 
@@ -28,7 +30,9 @@ class SyncTriggers @Inject constructor(
     private val syncEngine: SyncEngine,
     private val networkMonitor: NetworkMonitor,
     private val devicePrefsStore: DevicePrefsStore,
+    private val authStore: EncryptedAuthStore,
     private val syncWorkScheduler: SyncWorkScheduler,
+    private val errorReporter: SyncErrorReporter,
     @param:ApplicationScope private val scope: CoroutineScope
 ) {
     private val started = AtomicBoolean(false)
@@ -48,7 +52,9 @@ class SyncTriggers @Inject constructor(
                 .map { it.backgroundSyncIntervalMinutes }
                 .distinctUntilChanged()
                 .drop(1)
-                .collect { syncWorkScheduler.schedulePeriodicSync() }
+                .collect {
+                    if (isSignedIn()) syncWorkScheduler.schedulePeriodicSync()
+                }
         }
         foregroundOwner.lifecycle.addObserver(
             object : DefaultLifecycleObserver {
@@ -64,10 +70,27 @@ class SyncTriggers @Inject constructor(
         requests.trySend(Unit)
     }
 
+    @Suppress("TooGenericExceptionCaught")
     private suspend fun runRequests() {
         while (true) {
             requests.receive()
-            if (networkMonitor.isOnline.value) syncEngine.sync()
+            if (!networkMonitor.isOnline.value) continue
+            try {
+                if (isSignedIn()) syncEngine.sync()
+            } catch (error: CancellationException) {
+                throw error
+            } catch (error: Throwable) {
+                errorReporter.capture(AREA_SYNC, error)
+            }
         }
+    }
+
+    private suspend fun isSignedIn(): Boolean {
+        val state = authStore.snapshot()
+        return !state.serverUrl.isNullOrBlank() && state.isAuthenticated
+    }
+
+    private companion object {
+        const val AREA_SYNC = "sync"
     }
 }

@@ -94,4 +94,7 @@ internal fun ReaderOverlaysHost(ui: ReaderOverlayUi, modifier: Modifier = Modifi
     if (menu != null && anchor != null) {
         BackHandler { ui.onDismissMenu() }
     }
+    if (ui.overlays.phraseAnchor != null) {
+        BackHandler { ui.onCancelPhrase() }
+    }
 }

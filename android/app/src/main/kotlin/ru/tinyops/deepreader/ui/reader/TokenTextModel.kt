@@ -74,7 +74,8 @@ data class TokenTextActions(
     val onTokenTap: ((TokenTap) -> Unit)? = null,
     val onTokenLongPress: ((TokenTap) -> Unit)? = null,
     val onLinkTap: ((String) -> Unit)? = null,
-    val onCopyLink: ((String) -> Unit)? = null
+    val onCopyLink: ((String) -> Unit)? = null,
+    val onEmptyTap: (() -> Unit)? = null
 )
 
 /** Rendering options of the token text. */

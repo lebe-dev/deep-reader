@@ -11,6 +11,8 @@ import com.google.crypto.tink.aead.PredefinedAeadParameters
 import com.google.crypto.tink.integration.android.AndroidKeysetManager
 import java.io.IOException
 import java.security.GeneralSecurityException
+import java.security.KeyStore
+import java.security.ProviderException
 
 /** Encrypts the credential file before DataStore persists it. */
 interface AuthCipher {
@@ -42,7 +44,9 @@ class TinkAuthCipher(private val aeadFactory: () -> Aead) : AuthCipher {
 object AuthCiphers {
     private const val KEYSET_NAME = "deep_reader_auth_keyset"
     private const val KEYSET_PREFERENCES = "deep_reader_auth_keyset_prefs"
-    private const val MASTER_KEY_URI = "android-keystore://deep_reader_auth_master_key"
+    private const val MASTER_KEY_ALIAS = "deep_reader_auth_master_key"
+    private const val MASTER_KEY_URI = "android-keystore://$MASTER_KEY_ALIAS"
+    private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 
     fun androidKeystore(context: Context): AuthCipher = TinkAuthCipher { aead(context) }
 
@@ -63,15 +67,22 @@ object AuthCiphers {
             buildKeysetHandle(context, template)
         } catch (_: GeneralSecurityException) {
             rebuildKeysetHandle(context, template)
+        } catch (_: ProviderException) {
+            rebuildKeysetHandle(context, template)
         } catch (_: IOException) {
             rebuildKeysetHandle(context, template)
         }
     }
 
     private fun rebuildKeysetHandle(context: Context, template: KeyTemplate): KeysetHandle {
-        // apply() updates the in-memory map immediately, so the rebuild below
-        // reads the cleared state through the same SharedPreferences instance.
-        context.getSharedPreferences(KEYSET_PREFERENCES, Context.MODE_PRIVATE).edit { clear() }
+        runCatching {
+            val keyStore = KeyStore.getInstance(ANDROID_KEYSTORE)
+            keyStore.load(null)
+            if (keyStore.containsAlias(MASTER_KEY_ALIAS)) {
+                keyStore.deleteEntry(MASTER_KEY_ALIAS)
+            }
+        }
+        context.getSharedPreferences(KEYSET_PREFERENCES, Context.MODE_PRIVATE).edit(commit = true) { clear() }
         return buildKeysetHandle(context, template)
     }
 

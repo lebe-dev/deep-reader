@@ -9,10 +9,12 @@ import android.content.ContextWrapper
  * Manager ceremonies require.
  */
 fun Context.findActivity(): Activity? {
-    var current: Context = this
+    var current: Context? = this
     while (current is ContextWrapper) {
         if (current is Activity) return current
-        current = current.baseContext
+        val next = current.baseContext
+        if (next == null || next === current) return null
+        current = next
     }
     return null
 }

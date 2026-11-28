@@ -13,7 +13,7 @@ class PasskeyErrorMappingTest {
 
     @Test
     fun unconfiguredServerPointsAtTheRelyingParty() {
-        assertEquals(PasskeyError.CONFIGURATION, ApiError.ClientError(501).toPasskeyError())
+        assertEquals(PasskeyError.CONFIGURATION, ApiError.ServerError(501).toPasskeyError())
     }
 
     @Test

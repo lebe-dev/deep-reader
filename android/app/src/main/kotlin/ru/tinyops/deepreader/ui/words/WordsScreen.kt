@@ -115,7 +115,12 @@ private fun WordList(
     onDelete: (VocabEntry) -> Unit,
     onOpenArticle: (String) -> Unit
 ) {
+    val listState = androidx.compose.foundation.lazy.rememberLazyListState()
+    LaunchedEffect(state.appliedQuery, state.filter, state.sort) {
+        listState.scrollToItem(0)
+    }
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(horizontal = 16.dp, vertical = 4.dp)
     ) {

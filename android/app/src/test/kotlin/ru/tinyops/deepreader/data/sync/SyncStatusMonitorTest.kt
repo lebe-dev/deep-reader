@@ -98,7 +98,15 @@ class SyncStatusMonitorTest {
     @Test
     fun reconnectStartsASync() = runBlocking {
         network.isOnline.value = false
-        val triggers = SyncTriggers(harness.engine, network, devicePrefs, scheduler, scope)
+        val triggers = SyncTriggers(
+            harness.engine,
+            network,
+            devicePrefs,
+            harness.authStore,
+            scheduler,
+            harness.reporter,
+            scope
+        )
         val owner = FakeLifecycleOwner()
         triggers.start(owner)
         harness.enqueue(configJson())
@@ -113,7 +121,15 @@ class SyncStatusMonitorTest {
 
     @Test
     fun foregroundResumeStartsASync() = runBlocking {
-        val triggers = SyncTriggers(harness.engine, network, devicePrefs, scheduler, scope)
+        val triggers = SyncTriggers(
+            harness.engine,
+            network,
+            devicePrefs,
+            harness.authStore,
+            scheduler,
+            harness.reporter,
+            scope
+        )
         val owner = FakeLifecycleOwner()
         triggers.start(owner)
         harness.enqueue(configJson())
@@ -128,7 +144,15 @@ class SyncStatusMonitorTest {
 
     @Test
     fun anIntervalChangeReschedulesThePeriodicJob() = runBlocking {
-        val triggers = SyncTriggers(harness.engine, network, devicePrefs, scheduler, scope)
+        val triggers = SyncTriggers(
+            harness.engine,
+            network,
+            devicePrefs,
+            harness.authStore,
+            scheduler,
+            harness.reporter,
+            scope
+        )
         triggers.start(FakeLifecycleOwner())
 
         devicePrefs.setBackgroundSyncIntervalMinutes(60)

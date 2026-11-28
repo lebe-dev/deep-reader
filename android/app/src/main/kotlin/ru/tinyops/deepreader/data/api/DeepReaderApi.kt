@@ -3,12 +3,11 @@ package ru.tinyops.deepreader.data.api
 import java.io.IOException
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
-import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.JsonObject
+import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.contentOrNull
 import kotlinx.serialization.json.decodeFromJsonElement
 import kotlinx.serialization.json.jsonObject
-import kotlinx.serialization.json.jsonPrimitive
 import okhttp3.ResponseBody
 import retrofit2.Response
 import retrofit2.http.Body
@@ -221,7 +220,7 @@ data class ProgressUpdate(
 @Serializable
 data class ThreadCollapseUpdate(
     @Serializable(with = IntListSerializer::class)
-    val collapsed: List<Int> = emptyList(),
+    val collapsed: List<Int>,
     @SerialName("updated_at") val updatedAt: String
 )
 
@@ -269,7 +268,10 @@ suspend fun DeepReaderApi.fetchArticle(
     when (response.code()) {
         HTTP_OK -> ArticleFetchResult.Ready(response.payload())
         HTTP_CONFLICT -> ArticleFetchResult.Processing(response.payload())
-        else -> throw response.toApiError()
+        else -> {
+            response.body()?.close()
+            throw response.toApiError()
+        }
     }
 } catch (error: IOException) {
     throw ApiError.OfflineError(error)
@@ -283,10 +285,10 @@ private fun decodeConfig(body: ResponseBody): ConfigResult {
         if (auth.authenticated) {
             ConfigResult.Authenticated(DeepReaderJson.decodeFromJsonElement(root))
         } else {
-            val serverTime = root["server_time"]?.jsonPrimitive?.contentOrNull.orEmpty()
+            val serverTime = (root["server_time"] as? JsonPrimitive)?.contentOrNull.orEmpty()
             ConfigResult.Unauthenticated(auth, serverTime)
         }
-    } catch (error: SerializationException) {
+    } catch (error: IllegalArgumentException) {
         throw ApiError.ServerError(HTTP_OK, "unreadable server response", error)
     }
 }

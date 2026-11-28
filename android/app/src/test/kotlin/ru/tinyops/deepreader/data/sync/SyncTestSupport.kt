@@ -97,6 +97,7 @@ internal class SyncHarness(tempDir: File) {
         createEncryptedAuthDataStore(File(tempDir, "credentials.bin"), PassThroughCipher, authScope)
     )
     val api: DeepReaderApi
+    val scheduler = FakeSyncWorkScheduler()
     val engine: SyncEngine
 
     init {
@@ -108,7 +109,7 @@ internal class SyncHarness(tempDir: File) {
             SentryOkHttpInterceptor(SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink))
         )
         api = NetworkModule.provideDeepReaderApi(client, DeepReaderJson)
-        engine = SyncEngine(api, database, authStore, reporter)
+        engine = SyncEngine(api, database, authStore, reporter, scheduler)
         runBlocking {
             authStore.setServerUrl(server.url("/").toString().trimEnd('/'))
             authStore.setSession(authToken = TEST_TOKEN, username = "eugene")

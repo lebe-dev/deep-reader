@@ -1,5 +1,7 @@
 package ru.tinyops.deepreader.data.share
 
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+
 /** Add mode the share sheet opens with. */
 enum class ShareMode { URL, TEXT }
 
@@ -57,7 +59,7 @@ object SharePayloadParser {
     /** Accepts a link that fills the whole payload, with optional punctuation. */
     private fun parseBareUrl(text: String): String? {
         val match = URL_PATTERN.matchEntire(text) ?: return null
-        return match.value.trimUrl()
+        return match.value.trimUrl()?.takeIf { isValidHttpUrl(it) }
     }
 
     /**
@@ -70,8 +72,7 @@ object SharePayloadParser {
         if (URL_PATTERN.findAll(text).count() != 1) return null
 
         val match = URL_PATTERN.find(text) ?: return null
-        val url = match.value.trimUrl()
-        if (url.isEmpty()) return null
+        val url = match.value.trimUrl()?.takeIf { isValidHttpUrl(it) } ?: return null
 
         val prefix = text.substring(0, match.range.first).trim()
         if (prefix.isEmpty()) return null
@@ -84,15 +85,39 @@ object SharePayloadParser {
         return SharePayload(mode = ShareMode.URL, url = url, title = prefix.trimTitleSeparators())
     }
 
-    private fun Char.isTrailingUrlPunctuation(): Boolean = this in TRAILING_URL_PUNCTUATION || this == ')' ||
-        this == ']' || this == '}'
+    /** Whether [value] is a syntactically valid http(s) URL with a host. */
+    fun isValidHttpUrl(value: String): Boolean {
+        val parsed = value.trim().toHttpUrlOrNull() ?: return false
+        return parsed.host.isNotBlank()
+    }
 
-    private fun String.trimUrl(): String {
-        var candidate = trim().trimEnd { it in TRAILING_URL_PUNCTUATION }
-        while (candidate.endsWith(")") && candidate.count { it == '(' } < candidate.count { it == ')' }) {
-            candidate = candidate.dropLast(1)
+    private fun Char.isTrailingUrlPunctuation(): Boolean = this in TRAILING_URL_PUNCTUATION || this == ')' ||
+        this == ']' || this == '}' || this == '>'
+
+    private fun String.trimUrl(): String? {
+        var candidate = trim()
+        while (candidate.isNotEmpty()) {
+            val next = when {
+                candidate.last() in TRAILING_URL_PUNCTUATION -> candidate.dropLast(1)
+                hasUnbalancedClosing(candidate, '(', ')') -> candidate.dropLast(1)
+                hasUnbalancedClosing(candidate, '[', ']') -> candidate.dropLast(1)
+                hasUnbalancedClosing(candidate, '{', '}') -> candidate.dropLast(1)
+                hasUnbalancedClosing(candidate, '<', '>') -> candidate.dropLast(1)
+                else -> break
+            }
+            candidate = next
         }
-        return candidate
+        if (candidate.isEmpty()) return null
+        return normalizeScheme(candidate)
+    }
+
+    private fun hasUnbalancedClosing(value: String, open: Char, close: Char): Boolean =
+        value.endsWith(close) && value.count { it == open } < value.count { it == close }
+
+    private fun normalizeScheme(url: String): String {
+        val idx = url.indexOf("://")
+        if (idx <= 0) return url
+        return url.substring(0, idx).lowercase() + url.substring(idx)
     }
 
     private fun String.trimTitleSeparators(): String = trim().trimEnd { it in TRAILING_TITLE_SEPARATORS }.trim()

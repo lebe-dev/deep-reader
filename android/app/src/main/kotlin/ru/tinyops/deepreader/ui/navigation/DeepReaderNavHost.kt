@@ -16,10 +16,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -60,6 +57,7 @@ fun DeepReaderNavHost(
     onThemeSelected: (ReaderTheme) -> Unit,
     modifier: Modifier = Modifier,
     deepLink: DeepLink? = null,
+    onDeepLinkConsumed: () -> Unit = {},
     viewModel: DeepReaderNavHostViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -71,6 +69,7 @@ fun DeepReaderNavHost(
                 theme = theme,
                 onThemeSelected = onThemeSelected,
                 deepLink = deepLink,
+                onDeepLinkConsumed = onDeepLinkConsumed,
                 modifier = modifier
             )
         }
@@ -83,6 +82,7 @@ private fun RootGraph(
     theme: ReaderTheme,
     onThemeSelected: (ReaderTheme) -> Unit,
     deepLink: DeepLink?,
+    onDeepLinkConsumed: () -> Unit,
     modifier: Modifier = Modifier
 ) {
     val navController = rememberNavController()
@@ -144,20 +144,33 @@ private fun RootGraph(
             )
         }
     }
-    // An article link waits until a session is available; the graph is
-    // remounted after sign in, so the effect runs again with the library start.
-    var deepLinkHandled by rememberSaveable { mutableStateOf(false) }
+    // Deep links wait until a session is available; the graph is remounted
+    // after sign in, so the effect runs again with the library start.
     LaunchedEffect(start, deepLink) {
-        if (!deepLinkHandled && start == AuthDestination.LIBRARY && deepLink is DeepLink.Article) {
-            deepLinkHandled = true
-            navController.navigate(ReaderRoute(deepLink.articleId))
+        if (start != AuthDestination.LIBRARY || deepLink == null) return@LaunchedEffect
+        when (deepLink) {
+            is DeepLink.Article -> navController.navigate(ReaderRoute(deepLink.articleId)) {
+                launchSingleTop = true
+            }
+            DeepLink.Library -> navController.navigateToTopLevel(TopLevelDestination.LIBRARY)
         }
+        onDeepLinkConsumed()
     }
 }
 
 private fun NavGraphBuilder.authGraph(navController: NavHostController) {
     composable<ConnectRoute> {
-        ConnectScreen()
+        ConnectScreen(
+            onConnected = { destination ->
+                // When opened via "Change server" and the user confirms the same URL,
+                // AuthGate sees no URL change, so navigate explicitly to the target screen.
+                val target: Any = destination.route()
+                navController.navigate(target) {
+                    popUpTo<ConnectRoute> { inclusive = true }
+                    launchSingleTop = true
+                }
+            }
+        )
     }
     composable<SetupRoute> {
         SetupScreen(
@@ -166,6 +179,9 @@ private fun NavGraphBuilder.authGraph(navController: NavHostController) {
                     popUpTo<SetupRoute> { inclusive = true }
                     launchSingleTop = true
                 }
+            },
+            onChangeServer = {
+                navController.navigate(ConnectRoute) { launchSingleTop = true }
             }
         )
     }

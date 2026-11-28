@@ -25,6 +25,7 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ru.tinyops.deepreader.BuildConfig
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
 
 /** Account, server address, connection actions, background interval, and app version. */
 @Composable
@@ -94,7 +95,9 @@ private fun ServerUrlCard(state: SettingsUiState, onEvent: (SettingsEvent) -> Un
         SettingsHint(stringResource(R.string.settings_server_url_hint))
         Button(
             onClick = { confirming = true },
-            enabled = state.task == null && draft.trim() != state.serverUrl.orEmpty()
+            enabled = state.task == null &&
+                draft.isNotBlank() &&
+                (normalizeServerUrl(draft) ?: draft.trim()) != state.serverUrl.orEmpty()
         ) {
             Text(text = stringResource(R.string.settings_switch_server))
         }

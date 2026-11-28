@@ -70,8 +70,10 @@ fun TokenText(
     val styles = env.options.styles
     val text = remember(model, highlight, styles) { withHighlight(model, highlight, styles.highlight) }
     val copyLinkState = rememberUpdatedState(env.actions.onCopyLink)
-    val inlineContent = copyInlineContent(model, env.options.copiedUrl) { url ->
-        copyLinkState.value?.invoke(url)
+    val inlineContent = remember(model, env.options.copiedUrl) {
+        buildCopyInlineContent(model, env.options.copiedUrl) { url ->
+            copyLinkState.value?.invoke(url)
+        }
     }
     val resolvedColor = if (color == Color.Unspecified) MaterialTheme.colorScheme.onBackground else color
     val haptics = LocalHapticFeedback.current
@@ -88,10 +90,15 @@ fun TokenText(
     fun stepMarkedWord(direction: Int): Boolean {
         val marked = model.annotatedTokens
         if (marked.isEmpty()) return false
-        markedCursor = (markedCursor + direction).mod(marked.size)
-        val tap = tokenTap(model, layout, origin, marked[markedCursor]) ?: return false
+        markedCursor = if (markedCursor < 0 && direction < 0) {
+            marked.lastIndex
+        } else {
+            (markedCursor + direction).mod(marked.size)
+        }
+        val tokenIndex = marked[markedCursor]
+        val anchor = tokenTapRect(model, layout, origin, tokenIndex) ?: return false
         val onTap = actions.onTokenTap ?: return false
-        onTap(tap)
+        onTap(TokenTap(tokenIndex, anchor))
         return true
     }
 
@@ -127,12 +134,6 @@ fun TokenText(
     )
 }
 
-/** The tap payload of one token, or null when the layout does not cover it. */
-private fun tokenTap(model: TokenTextModel, layout: TextLayoutResult?, origin: Offset, tokenIndex: Int): TokenTap? {
-    val anchor = tokenTapRect(model, layout, origin, tokenIndex) ?: return null
-    return TokenTap(tokenIndex, anchor)
-}
-
 /** The root rectangle of one token, or null when the layout does not cover it. */
 private fun tokenTapRect(model: TokenTextModel, layout: TextLayoutResult?, origin: Offset, tokenIndex: Int): Rect? {
     val result = layout ?: return null
@@ -154,7 +155,8 @@ private suspend fun PointerInputScope.detectTokenGestures(
 
     fun targetAt(position: Offset): ReaderTapTarget? {
         val result = layout() ?: return null
-        return resolveTapTarget(model, result.getOffsetForPosition(position))
+        val offset = hitTestCharacterOffset(result, position) ?: return null
+        return resolveTapTarget(model, offset)
     }
 
     detectTapGestures(
@@ -165,7 +167,7 @@ private suspend fun PointerInputScope.detectTokenGestures(
                     val anchor = anchorFor(target.tokenIndex)
                     if (anchor != null) actions().onTokenTap?.invoke(TokenTap(target.tokenIndex, anchor))
                 }
-                null -> Unit
+                null -> actions().onEmptyTap?.invoke()
             }
         },
         onLongPress = { position ->
@@ -179,9 +181,26 @@ private suspend fun PointerInputScope.detectTokenGestures(
     )
 }
 
+/**
+ * Resolves [position] to the character offset directly under the touch,
+ * correcting for `getOffsetForPosition` returning caret offset `i + 1` on the
+ * right half of character `i` and ignoring touches outside line bounds.
+ */
+private fun hitTestCharacterOffset(result: TextLayoutResult, position: Offset): Int? {
+    val length = result.layoutInput.text.length
+    if (length == 0 || result.lineCount == 0) return null
+    val line = result.getLineForVerticalPosition(position.y)
+    if (position.y < result.getLineTop(line) || position.y > result.getLineBottom(line)) return null
+    if (position.x < result.getLineLeft(line) || position.x > result.getLineRight(line)) return null
+
+    val caret = result.getOffsetForPosition(position)
+    if (caret in 0 until length && result.getBoundingBox(caret).contains(position)) return caret
+    if (caret > 0 && result.getBoundingBox(caret - 1).contains(position)) return caret - 1
+    return caret.coerceIn(0, length - 1)
+}
+
 /** One quiet copy control per link, shown as a check mark right after copying. */
-@Composable
-private fun copyInlineContent(
+private fun buildCopyInlineContent(
     model: TokenTextModel,
     copiedUrl: String?,
     onCopyLink: ((String) -> Unit)?
@@ -231,29 +250,37 @@ private fun DrawScope.drawUnderlines(
     palette: ReaderPalette
 ) {
     if (underlines.isEmpty() || layout.lineCount == 0) return
-    for (underline in underlines) drawUnderline(layout, underline, palette)
+    val dashEffect = PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 1.5.dp.toPx()))
+    val stroke = 1.dp.toPx()
+    val offsetY = UNDERLINE_OFFSET_DP.dp.toPx()
+    for (underline in underlines) drawUnderline(layout, underline, palette, dashEffect, stroke, offsetY)
 }
 
-private fun DrawScope.drawUnderline(layout: TextLayoutResult, underline: UnderlineSpan, palette: ReaderPalette) {
-    val length = layout.layoutInput.text.length
+private fun DrawScope.drawUnderline(
+    layout: TextLayoutResult,
+    underline: UnderlineSpan,
+    palette: ReaderPalette,
+    dashEffect: PathEffect,
+    stroke: Float,
+    offsetY: Float
+) {
+    val text = layout.layoutInput.text
+    val length = text.length
     if (length == 0 || underline.end <= underline.start) return
     val start = underline.start.coerceIn(0, length - 1)
-    val end = underline.end.coerceIn(start + 1, length)
-    val solid = underline.style == UnderlineStyle.SOLID_PHRASE
+    val endChar = stepBackFromLowSurrogate(text, start, (underline.end - 1).coerceIn(start, length - 1))
     val color = when (underline.style) {
         UnderlineStyle.DOTTED_DIFFICULT -> palette.underlineDifficult
         UnderlineStyle.SOLID_PHRASE -> palette.underlinePhrase
         UnderlineStyle.DOTTED_VOCAB -> palette.underlineVocab
     }
-    val effect = if (solid) null else PathEffect.dashPathEffect(floatArrayOf(2.dp.toPx(), 1.5.dp.toPx()))
-    val stroke = 1.dp.toPx()
+    val effect = if (underline.style == UnderlineStyle.SOLID_PHRASE) null else dashEffect
     val startLine = layout.getLineForOffset(start)
-    val endLine = layout.getLineForOffset(end - 1)
+    val endLine = layout.getLineForOffset(endChar)
     for (line in startLine..endLine) {
-        val left = if (line == startLine) layout.getBoundingBox(start).left else layout.getLineLeft(line)
-        val right = if (line == endLine) layout.getBoundingBox(end - 1).right else layout.getLineRight(line)
+        val (left, right) = lineUnderlineBounds(layout, line, startLine, endLine, start, endChar)
         if (right <= left) continue
-        val y = layout.getLineBaseline(line) + UNDERLINE_OFFSET_DP.dp.toPx()
+        val y = layout.getLineBaseline(line) + offsetY
         drawLine(
             color = color,
             start = Offset(left, y),
@@ -261,6 +288,35 @@ private fun DrawScope.drawUnderline(layout: TextLayoutResult, underline: Underli
             strokeWidth = stroke,
             pathEffect = effect
         )
+    }
+}
+
+private fun stepBackFromLowSurrogate(text: CharSequence, minIndex: Int, index: Int): Int =
+    if (index > minIndex && Character.isLowSurrogate(text[index]) && Character.isHighSurrogate(text[index - 1])) {
+        index - 1
+    } else {
+        index
+    }
+
+private fun lineUnderlineBounds(
+    layout: TextLayoutResult,
+    line: Int,
+    startLine: Int,
+    endLine: Int,
+    start: Int,
+    endChar: Int
+): Pair<Float, Float> {
+    val lineLeft = layout.getLineLeft(line)
+    val lineRight = layout.getLineRight(line)
+    return when {
+        line == startLine && line == endLine -> {
+            val startBox = layout.getBoundingBox(start)
+            val endBox = layout.getBoundingBox(endChar)
+            minOf(startBox.left, endBox.left) to maxOf(startBox.right, endBox.right)
+        }
+        line == startLine -> minOf(layout.getBoundingBox(start).left, lineRight) to lineRight
+        line == endLine -> lineLeft to maxOf(lineLeft, layout.getBoundingBox(endChar).right)
+        else -> lineLeft to lineRight
     }
 }
 

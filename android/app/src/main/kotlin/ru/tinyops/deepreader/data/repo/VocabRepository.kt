@@ -1,5 +1,6 @@
 package ru.tinyops.deepreader.data.repo
 
+import androidx.room.withTransaction
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
@@ -45,15 +46,21 @@ class VocabRepository @Inject constructor(
      */
     suspend fun saveManualTerm(event: LookupEvent) {
         val kind = if (event.translation.isEmpty()) OutboxKind.MANUAL_LOOKUP else OutboxKind.LOOKUP
-        outboxWriter.enqueue(kind, OutboxPayload.Lookup(event))
-        val existing = database.vocabDao().getByKey(event.entryKey)?.toModel()
-        database.vocabDao().upsert(mergeLookupEntry(existing, event).toEntity())
+        database.withTransaction {
+            val existing = database.vocabDao().getByKey(event.entryKey)?.toModel()
+            database.vocabDao().upsert(mergeLookupEntry(existing, event).toEntity())
+            outboxWriter.insertOnly(kind, OutboxPayload.Lookup(event))
+        }
+        outboxWriter.scheduleDrain()
     }
 
     /** Removes an entry locally and queues the server deletion. */
     suspend fun delete(entryKey: String) {
-        database.vocabDao().deleteByKeys(listOf(entryKey))
-        outboxWriter.enqueue(OutboxKind.VOCAB_DELETE, OutboxPayload.VocabDelete(entryKey = entryKey))
+        database.withTransaction {
+            database.vocabDao().deleteByKeys(listOf(entryKey))
+            outboxWriter.insertOnly(OutboxKind.VOCAB_DELETE, OutboxPayload.VocabDelete(entryKey = entryKey))
+        }
+        outboxWriter.scheduleDrain()
     }
 
     /** Translates a term the reader has no annotation for. */

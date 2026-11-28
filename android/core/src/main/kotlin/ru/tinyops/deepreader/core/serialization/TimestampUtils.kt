@@ -1,6 +1,7 @@
 package ru.tinyops.deepreader.core.serialization
 
 import java.time.Instant
+import java.time.OffsetDateTime
 import java.time.format.DateTimeParseException
 
 /**
@@ -8,15 +9,15 @@ import java.time.format.DateTimeParseException
  *
  * The server emits Go RFC3339Nano values (for example
  * `2026-07-31T12:00:00.123456789Z`), while locally created records use
- * JavaScript millisecond ISO strings. Both are valid ISO instant strings, so
- * ordering must compare parsed instants instead of raw text.
+ * millisecond ISO strings. Both are valid RFC 3339 instants, so ordering must
+ * compare parsed instants instead of raw text.
  */
 object TimestampUtils {
-    /** Parses a strict ISO instant, returning null for blank or malformed input. */
+    /** Parses an RFC 3339 instant, returning null for blank or malformed input. */
     fun parseOrNull(value: String?): Instant? {
         if (value.isNullOrBlank()) return null
         return try {
-            Instant.parse(value)
+            OffsetDateTime.parse(value).toInstant()
         } catch (_: DateTimeParseException) {
             null
         }

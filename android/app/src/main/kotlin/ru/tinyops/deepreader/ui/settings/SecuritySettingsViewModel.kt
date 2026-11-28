@@ -45,6 +45,7 @@ data class SecurityUiState(
     val online: Boolean = true,
     val loading: Boolean = false,
     val loaded: Boolean = false,
+    val loadOffline: Boolean = false,
     val loadFailed: Boolean = false,
     val passkeys: List<PasskeyInfo> = emptyList(),
     val busyId: String? = null,
@@ -65,7 +66,7 @@ class SecuritySettingsViewModel @Inject constructor(
     private val repository: PasskeyRepository,
     private val passkeyClient: PasskeyCeremonyClient,
     private val networkMonitor: NetworkMonitor,
-    authStore: EncryptedAuthStore
+    private val authStore: EncryptedAuthStore
 ) : ViewModel() {
     private val _state = MutableStateFlow(SecurityUiState(online = networkMonitor.isOnline.value))
     val state: StateFlow<SecurityUiState> = _state.asStateFlow()
@@ -80,16 +81,23 @@ class SecuritySettingsViewModel @Inject constructor(
         val current = _state.value
         if (current.serverSupported != true) return
         if (!networkMonitor.isOnline.value) {
-            _state.update { it.copy(online = false, loading = false, loadFailed = false) }
+            _state.update {
+                it.copy(online = false, loading = false, loadOffline = true, loadFailed = false)
+            }
             return
         }
         if (current.loading) return
-        _state.update { it.copy(online = true, loading = true, loadFailed = false) }
+        _state.update {
+            it.copy(online = true, loading = true, loadOffline = false, loadFailed = false)
+        }
         try {
             val passkeys = repository.list()
             _state.update { it.copy(passkeys = passkeys, loading = false, loaded = true) }
+        } catch (_: ApiError.UnauthorizedError) {
+            _state.update { it.copy(loading = false) }
+            authStore.clearSession()
         } catch (_: ApiError.OfflineError) {
-            _state.update { it.copy(loading = false, online = false) }
+            _state.update { it.copy(loading = false, loadOffline = true) }
         } catch (_: ApiError) {
             _state.update { it.copy(loading = false, loadFailed = true) }
         }
@@ -104,23 +112,27 @@ class SecuritySettingsViewModel @Inject constructor(
             return
         }
         _state.update { it.copy(registering = true) }
-        when (val result = passkeyClient.register(activity, trimmed)) {
-            is PasskeyRegistrationResult.Success -> _state.update {
-                it.copy(
-                    registering = false,
-                    passkeys = listOf(result.passkey) + it.passkeys,
-                    notice = SecurityNotice.PasskeyRegistered
-                )
+        try {
+            when (val result = passkeyClient.register(activity, trimmed)) {
+                is PasskeyRegistrationResult.Success -> _state.update {
+                    it.copy(
+                        passkeys = listOf(result.passkey) + it.passkeys,
+                        notice = SecurityNotice.PasskeyRegistered
+                    )
+                }
+                PasskeyRegistrationResult.Cancelled -> Unit
+                is PasskeyRegistrationResult.Failure -> _state.update {
+                    it.copy(notice = result.error.toNotice())
+                }
             }
-            PasskeyRegistrationResult.Cancelled -> _state.update { it.copy(registering = false) }
-            is PasskeyRegistrationResult.Failure -> _state.update {
-                it.copy(registering = false, notice = result.error.toNotice())
-            }
+        } finally {
+            _state.update { it.copy(registering = false) }
         }
     }
 
     /** Renames one passkey; the list updates in place on success. */
     internal suspend fun rename(id: String, name: String) {
+        if (_state.value.busyId != null) return
         val trimmed = name.trim()
         val target = _state.value.passkeys.firstOrNull { it.id == id } ?: return
         if (trimmed.isEmpty() || trimmed == target.name) return
@@ -136,19 +148,23 @@ class SecuritySettingsViewModel @Inject constructor(
                     passkeys = it.passkeys.map { passkey ->
                         if (passkey.id == id) passkey.copy(name = trimmed) else passkey
                     },
-                    busyId = null,
                     notice = SecurityNotice.PasskeyRenamed
                 )
             }
+        } catch (_: ApiError.UnauthorizedError) {
+            authStore.clearSession()
         } catch (_: ApiError.OfflineError) {
-            _state.update { it.copy(busyId = null, notice = SecurityNotice.Offline) }
+            _state.update { it.copy(notice = SecurityNotice.Offline) }
         } catch (_: ApiError) {
-            _state.update { it.copy(busyId = null, notice = SecurityNotice.ActionFailed) }
+            _state.update { it.copy(notice = SecurityNotice.ActionFailed) }
+        } finally {
+            _state.update { it.copy(busyId = null) }
         }
     }
 
     /** Revokes one passkey after the confirmation dialog. */
     internal suspend fun revoke(id: String) {
+        if (_state.value.busyId != null) return
         if (!networkMonitor.isOnline.value) {
             _state.update { it.copy(notice = SecurityNotice.Offline) }
             return
@@ -159,14 +175,17 @@ class SecuritySettingsViewModel @Inject constructor(
             _state.update {
                 it.copy(
                     passkeys = it.passkeys.filterNot { passkey -> passkey.id == id },
-                    busyId = null,
                     notice = SecurityNotice.PasskeyRevoked
                 )
             }
+        } catch (_: ApiError.UnauthorizedError) {
+            authStore.clearSession()
         } catch (_: ApiError.OfflineError) {
-            _state.update { it.copy(busyId = null, notice = SecurityNotice.Offline) }
+            _state.update { it.copy(notice = SecurityNotice.Offline) }
         } catch (_: ApiError) {
-            _state.update { it.copy(busyId = null, notice = SecurityNotice.ActionFailed) }
+            _state.update { it.copy(notice = SecurityNotice.ActionFailed) }
+        } finally {
+            _state.update { it.copy(busyId = null) }
         }
     }
 

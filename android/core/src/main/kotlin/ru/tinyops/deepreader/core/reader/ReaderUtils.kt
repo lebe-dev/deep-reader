@@ -2,6 +2,7 @@ package ru.tinyops.deepreader.core.reader
 
 import java.util.Collections
 import java.util.IdentityHashMap
+import java.util.Locale
 import ru.tinyops.deepreader.core.model.DifficultWord
 import ru.tinyops.deepreader.core.model.Enrichment
 import ru.tinyops.deepreader.core.model.GlossaryEntry
@@ -52,13 +53,20 @@ fun findCoveringSentenceForRange(
     selStart: Int,
     selEnd: Int,
     sentences: List<SentenceTranslation>
-): SentenceTranslation? = sentences.filter { it.startIndex <= selStart && it.endIndex >= selEnd }
-    .minByOrNull { it.endIndex - it.startIndex }
+): SentenceTranslation? {
+    val low = minOf(selStart, selEnd)
+    val high = maxOf(selStart, selEnd)
+    return sentences.filter { it.startIndex <= low && it.endIndex >= high }
+        .minByOrNull { it.endIndex - it.startIndex }
+}
 
 /** Finds the first glossary entry whose term occurs in [phraseText], ignoring case. */
 fun findGlossaryItem(phraseText: String, glossary: List<GlossaryEntry>): GlossaryEntry? {
-    val text = phraseText.lowercase()
-    return glossary.firstOrNull { text.contains(it.term.lowercase()) }
+    val text = phraseText.lowercase(Locale.ROOT)
+    return glossary.firstOrNull { entry ->
+        val term = entry.term.lowercase(Locale.ROOT)
+        term.isNotEmpty() && text.contains(term)
+    }
 }
 
 /** One renderable unit of a plain article. */
@@ -286,7 +294,7 @@ object InteractiveTokens {
  * as fragments of the span's URL or alt text.
  */
 fun buildRenderSegments(tokens: List<Token>, originalText: String): List<RenderSegment> {
-    if (tokens.isEmpty()) return emptyList()
+    if (tokens.isEmpty() && originalText.isEmpty()) return emptyList()
     return RenderSegmentBuilder(tokens, originalText).build()
 }
 

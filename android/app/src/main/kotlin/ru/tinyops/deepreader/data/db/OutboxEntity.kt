@@ -23,13 +23,13 @@ enum class OutboxKind(val wireName: String) {
     REENRICH("reenrich"),
     PIN("pin"),
     MANUAL_LOOKUP("manual_lookup"),
-    VOCAB_DELETE("vocab_delete")
+    VOCAB_DELETE("vocab_delete"),
+    UNKNOWN("unknown")
     ;
 
     companion object {
-        /** Resolves a stored value, failing loudly on an unknown kind. */
-        fun fromWireName(value: String): OutboxKind = entries.firstOrNull { it.wireName == value }
-            ?: error("Unknown outbox kind: $value")
+        /** Resolves a stored value, mapping unrecognized kinds to [UNKNOWN] so drain can drop them safely. */
+        fun fromWireName(value: String): OutboxKind = entries.firstOrNull { it.wireName == value } ?: UNKNOWN
     }
 }
 

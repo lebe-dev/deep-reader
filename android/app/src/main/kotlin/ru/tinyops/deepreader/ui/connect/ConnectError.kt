@@ -34,11 +34,17 @@ fun ApiError.toConnectError(): ConnectError = when (this) {
         else -> ConnectError.Offline
     }
 
-    is ApiError.ServerError -> ConnectError.ServerFailure
+    is ApiError.ServerError -> if (status < HTTP_INTERNAL_ERROR) {
+        ConnectError.NotAServer
+    } else {
+        ConnectError.ServerFailure
+    }
     is ApiError.ClientError -> ConnectError.NotAServer
     is ApiError.UnauthorizedError -> ConnectError.NotAServer
     is ApiError.RateLimitedError -> ConnectError.ServerFailure
 }
+
+private const val HTTP_INTERNAL_ERROR = 500
 
 private fun Throwable?.isTlsFailure(): Boolean = causeChain().any {
     it is SSLException || it is GeneralSecurityException

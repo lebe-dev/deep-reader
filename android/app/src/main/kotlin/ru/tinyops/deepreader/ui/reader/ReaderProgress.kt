@@ -56,6 +56,6 @@ internal fun ReaderProgressEffects(
     }
 
     DisposableEffect(articleId) {
-        onDispose { viewModel.cancelProgress() }
+        onDispose { viewModel.flushProgress() }
     }
 }

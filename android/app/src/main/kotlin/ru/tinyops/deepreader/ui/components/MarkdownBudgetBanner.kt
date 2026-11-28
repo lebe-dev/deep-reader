@@ -114,7 +114,6 @@ fun MarkdownBudgetBanner(status: MarkdownBudgetStatus, modifier: Modifier = Modi
             .padding(start = 12.dp, top = 8.dp, bottom = 8.dp, end = 4.dp)
             .semantics {
                 liveRegion = LiveRegionMode.Polite
-                contentDescription = message
             },
         verticalAlignment = Alignment.CenterVertically,
         horizontalArrangement = Arrangement.spacedBy(8.dp)

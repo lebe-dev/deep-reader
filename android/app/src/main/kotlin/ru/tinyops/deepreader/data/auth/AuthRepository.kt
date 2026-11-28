@@ -5,6 +5,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.withContext
+import kotlinx.coroutines.withTimeoutOrNull
 import ru.tinyops.deepreader.core.model.AuthResponse
 import ru.tinyops.deepreader.core.model.LoginRequest
 import ru.tinyops.deepreader.core.model.SetupRequest
@@ -81,7 +82,9 @@ class AuthRepository @Inject constructor(
      */
     suspend fun logout() {
         try {
-            safeApiCall { api.logout() }
+            withTimeoutOrNull(LOGOUT_TIMEOUT_MS) {
+                safeApiCall { api.logout() }
+            }
         } catch (_: ApiError) {
             // The session is cleared below either way.
         }
@@ -100,8 +103,13 @@ class AuthRepository @Inject constructor(
     private suspend fun saveServerUrl(serverUrl: String) {
         if (authStore.snapshot().serverUrl == serverUrl) return
         authStore.clearAll()
-        syncWorkScheduler.cancelPeriodicSync()
+        syncWorkScheduler.cancelAllSyncWork()
+        devicePrefsStore.setLastLoginUsername("")
         withContext(Dispatchers.IO) { database.clearAllTables() }
         authStore.setServerUrl(serverUrl)
+    }
+
+    private companion object {
+        const val LOGOUT_TIMEOUT_MS = 2_000L
     }
 }

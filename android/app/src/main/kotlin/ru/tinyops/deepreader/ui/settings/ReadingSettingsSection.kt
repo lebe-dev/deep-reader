@@ -156,7 +156,13 @@ private fun BotWallSignaturesEditor(signatures: String, onSave: (String) -> Unit
             Button(onClick = { onSave(draft) }, enabled = draft != signatures) {
                 Text(text = stringResource(R.string.settings_action_save))
             }
-            TextButton(onClick = onReset, modifier = Modifier.padding(start = 8.dp)) {
+            TextButton(
+                onClick = {
+                    draft = ""
+                    onReset()
+                },
+                modifier = Modifier.padding(start = 8.dp)
+            ) {
                 Text(text = stringResource(R.string.settings_action_reset_default))
             }
         }

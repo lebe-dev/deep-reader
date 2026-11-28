@@ -1,6 +1,7 @@
 package ru.tinyops.deepreader.ui.reader
 
 import ru.tinyops.deepreader.core.model.ArticlePayload
+import ru.tinyops.deepreader.core.model.Enrichment
 import ru.tinyops.deepreader.core.vocab.VocabIndex
 import ru.tinyops.deepreader.core.vocab.buildOverlayIndices
 
@@ -26,7 +27,7 @@ data class ReaderMarks(
 /** Builds the marks of one article from its enrichment and the vocabulary overlay. */
 fun buildReaderMarks(payload: ArticlePayload?, vocabIndex: VocabIndex): ReaderMarks {
     if (payload == null) return ReaderMarks.EMPTY
-    val enrichment = payload.enrichment ?: return ReaderMarks.EMPTY
+    val enrichment = payload.enrichment ?: Enrichment()
 
     val difficult = enrichment.difficultWords.mapTo(LinkedHashSet()) { it.tokenIndex }
     val phraseOf = LinkedHashMap<Int, IntRange>()

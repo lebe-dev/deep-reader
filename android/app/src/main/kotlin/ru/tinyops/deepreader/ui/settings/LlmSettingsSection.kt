@@ -460,6 +460,8 @@ private fun ProviderFormFields(form: LlmProviderForm, existing: LlmProvider?, on
                     when (error) {
                         LlmProviderFormError.REQUIRED_FIELDS -> R.string.settings_llm_error_required
                         LlmProviderFormError.INVALID_BASE_URL -> R.string.settings_llm_error_base_url
+                        LlmProviderFormError.OFFLINE -> R.string.settings_llm_notice_offline
+                        LlmProviderFormError.SAVE_FAILED -> R.string.settings_llm_notice_provider_failed
                     }
                 ),
                 style = MaterialTheme.typography.bodySmall,

@@ -52,7 +52,8 @@ class MainActivity : ComponentActivity() {
                         onThemeSelected = { readerTheme ->
                             lifecycleScope.launch { devicePrefsStore.setReaderTheme(readerTheme) }
                         },
-                        deepLink = deepLink
+                        deepLink = deepLink,
+                        onDeepLinkConsumed = { deepLink = null }
                     )
                 }
             }

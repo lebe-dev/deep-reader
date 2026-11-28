@@ -1,12 +1,10 @@
 package ru.tinyops.deepreader.ui.theme
 
-import android.app.Activity
-import android.content.Context
-import android.content.ContextWrapper
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.SideEffect
 import androidx.compose.ui.platform.LocalView
 import androidx.core.view.WindowCompat
+import ru.tinyops.deepreader.ui.components.findActivity
 
 /**
  * Keeps the status and navigation bar icons readable against the active
@@ -25,10 +23,4 @@ fun SystemBarIconAppearance(darkBackground: Boolean) {
             isAppearanceLightNavigationBars = !darkBackground
         }
     }
-}
-
-private tailrec fun Context.findActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.findActivity()
-    else -> null
 }

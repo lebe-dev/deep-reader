@@ -127,36 +127,56 @@ fun matchPhraseAt(index: VocabIndex, tokens: List<Token>, tokenIndex: Int): Phra
     if (longest <= 0) return null
 
     // A phrase covering tokenIndex can start at most longest - 1 tokens before it.
-    for (start in tokenIndex downTo maxOf(0, tokenIndex - longest + 1)) {
-        val candidates = index.phrases[normalize(lemmaOf(tokens[start]))] ?: continue
-        findMatch(candidates, tokens, start, tokenIndex)?.let { return it }
+    var best: PhraseMatch? = null
+    var bestLemmaCount = 0
+    for (start in maxOf(0, tokenIndex - longest + 1)..tokenIndex) {
+        val candidate = PhraseMatcher.matchAtStart(index, tokens, start, tokenIndex)
+        if (candidate != null && candidate.lemmaCount > bestLemmaCount) {
+            best = candidate.match
+            bestLemmaCount = candidate.lemmaCount
+        }
     }
-    return null
+    return best
 }
 
-/** The first candidate with a full sequence covering [tokenIndex], if any. */
-private fun findMatch(
-    candidates: List<PhraseCandidate>,
-    tokens: List<Token>,
-    start: Int,
-    tokenIndex: Int
-): PhraseMatch? {
-    val match =
-        candidates.firstOrNull { candidate ->
-            val end = start + candidate.lemmas.size - 1
-            // Longest-first ordering means the first full match wins.
-            end >= tokenIndex && end < tokens.size && sequenceMatches(tokens, start, candidate.lemmas)
-        } ?: return null
-    return PhraseMatch(match.entry, start, start + match.lemmas.size - 1)
-}
+private object PhraseMatcher {
+    data class ScoredMatch(val match: PhraseMatch, val lemmaCount: Int)
 
-/** Whether the tokens starting at [start] have exactly this lemma sequence. */
-private fun sequenceMatches(tokens: List<Token>, start: Int, lemmas: List<String>): Boolean {
-    for (offset in lemmas.indices) {
-        val token = tokens.getOrNull(start + offset) ?: return false
-        if (normalize(lemmaOf(token)) != lemmas[offset]) return false
+    fun matchAtStart(index: VocabIndex, tokens: List<Token>, start: Int, tokenIndex: Int): ScoredMatch? {
+        val head = tokenParts(tokens[start]).firstOrNull() ?: return null
+        val candidates = index.phrases[head] ?: return null
+        for (candidate in candidates) {
+            // Longest-first ordering means the first full match at this start wins.
+            val end = matchSequenceEnd(tokens, start, candidate.lemmas)
+            if (end >= tokenIndex) {
+                return ScoredMatch(PhraseMatch(candidate.entry, start, end), candidate.lemmas.size)
+            }
+        }
+        return null
     }
-    return true
+
+    private fun matchSequenceEnd(tokens: List<Token>, start: Int, lemmas: List<String>): Int {
+        var lemmaPos = 0
+        var tokenPos = start
+        while (lemmaPos < lemmas.size) {
+            val token = tokens.getOrNull(tokenPos) ?: return -1
+            val parts = tokenParts(token)
+            if (parts.isEmpty() || lemmaPos + parts.size > lemmas.size) return -1
+            for (part in parts) {
+                if (part != lemmas[lemmaPos]) return -1
+                lemmaPos++
+            }
+            if (lemmaPos == lemmas.size) return tokenPos
+            tokenPos++
+        }
+        return -1
+    }
+
+    private fun tokenParts(token: Token): List<String> {
+        val normalized = normalize(lemmaOf(token))
+        if (normalized.isEmpty()) return emptyList()
+        return if (' ' in normalized) normalized.split(' ') else listOf(normalized)
+    }
 }
 
 /** Resolves a vocabulary match at one token, preferring a phrase over a word. */

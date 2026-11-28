@@ -2,6 +2,7 @@ package ru.tinyops.deepreader.data.db
 
 import androidx.room.Dao
 import androidx.room.Query
+import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
@@ -29,6 +30,17 @@ abstract class VocabDao {
     abstract suspend fun upsertAll(entries: List<VocabEntryEntity>)
 
     /** Removes the entries carried by tombstones on the wire. */
+    @Transaction
+    open suspend fun deleteByKeys(entryKeys: List<String>) {
+        for (chunk in entryKeys.chunked(SQLITE_BIND_CHUNK_SIZE)) {
+            deleteByKeysBatch(chunk)
+        }
+    }
+
     @Query("DELETE FROM vocab_entries WHERE entry_key IN (:entryKeys)")
-    abstract suspend fun deleteByKeys(entryKeys: List<String>)
+    abstract suspend fun deleteByKeysBatch(entryKeys: List<String>)
+
+    private companion object {
+        const val SQLITE_BIND_CHUNK_SIZE = 500
+    }
 }

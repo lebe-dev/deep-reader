@@ -10,6 +10,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.text.KeyboardActions
 import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.Button
@@ -32,6 +33,7 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
 import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
+import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetStatus
@@ -97,7 +99,8 @@ fun AddArticleSheet(
                     onUrlChange = {
                         url = it
                         if (error != null) error = urlError(it)
-                    }
+                    },
+                    onDone = { submit() }
                 )
             } else {
                 TextFields(
@@ -154,7 +157,7 @@ private fun AddSheetHeader(mode: AddArticleMode) {
 }
 
 @Composable
-private fun UrlFields(url: String, error: AddArticleError?, onUrlChange: (String) -> Unit) {
+private fun UrlFields(url: String, error: AddArticleError?, onUrlChange: (String) -> Unit, onDone: () -> Unit) {
     OutlinedTextField(
         value = url,
         onValueChange = onUrlChange,
@@ -163,6 +166,7 @@ private fun UrlFields(url: String, error: AddArticleError?, onUrlChange: (String
         singleLine = true,
         isError = error != null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
+        keyboardActions = KeyboardActions(onDone = { onDone() }),
         modifier = Modifier.fillMaxWidth()
     )
 }
@@ -277,12 +281,13 @@ internal fun validateTextInput(text: String, sourceUrl: String): AddArticleError
 internal fun urlError(value: String): AddArticleError? {
     val trimmed = value.trim()
     if (trimmed.isEmpty()) return AddArticleError.UrlRequired
+    if (trimmed.any { it.isWhitespace() || it.isISOControl() }) return AddArticleError.InvalidUrl
     val scheme = trimmed.substringBefore("://", missingDelimiterValue = "")
     if (scheme.isEmpty() || trimmed == scheme) return AddArticleError.InvalidUrl
     if (!scheme.equals("http", ignoreCase = true) && !scheme.equals("https", ignoreCase = true)) {
         return AddArticleError.InvalidScheme
     }
-    val rest = trimmed.substringAfter("://")
-    if (rest.isBlank() || rest.startsWith("/") || rest.contains(" ")) return AddArticleError.InvalidUrl
+    val parsed = trimmed.toHttpUrlOrNull() ?: return AddArticleError.InvalidUrl
+    if (parsed.host.isBlank()) return AddArticleError.InvalidUrl
     return null
 }

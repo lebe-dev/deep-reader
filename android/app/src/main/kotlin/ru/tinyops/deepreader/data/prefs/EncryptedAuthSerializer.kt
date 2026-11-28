@@ -2,9 +2,11 @@ package ru.tinyops.deepreader.data.prefs
 
 import androidx.datastore.core.CorruptionException
 import androidx.datastore.core.Serializer
+import java.io.IOException
 import java.io.InputStream
 import java.io.OutputStream
 import java.security.GeneralSecurityException
+import java.security.ProviderException
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.SerializationException
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
@@ -12,8 +14,8 @@ import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 /**
  * Credentials held in the encrypted DataStore.
  *
- * [serverUrl] and [username] survive a sign out so the login form can prefill
- * them; only a server switch clears everything.
+ * [serverUrl] and [passkeyEnabled] survive a sign out so the login screen stays
+ * pointed at the configured server; only a server switch clears everything.
  */
 @Serializable
 data class AuthState(
@@ -43,6 +45,10 @@ class EncryptedAuthSerializer(private val cipher: AuthCipher) : Serializer<AuthS
         val plaintext = try {
             cipher.decrypt(ciphertext)
         } catch (error: GeneralSecurityException) {
+            throw CorruptionException("Stored credentials cannot be decrypted", error)
+        } catch (error: ProviderException) {
+            throw CorruptionException("Stored credentials cannot be decrypted", error)
+        } catch (error: IOException) {
             throw CorruptionException("Stored credentials cannot be decrypted", error)
         } catch (error: IllegalArgumentException) {
             throw CorruptionException("Stored credentials cannot be decrypted", error)

@@ -13,6 +13,7 @@ import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 
 /**
  * The single entry point for server synchronisation.
@@ -26,8 +27,9 @@ import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 class SyncEngine @Inject constructor(
     api: DeepReaderApi,
     private val database: DeepReaderDatabase,
-    authStore: EncryptedAuthStore,
-    errorReporter: SyncErrorReporter
+    private val authStore: EncryptedAuthStore,
+    errorReporter: SyncErrorReporter,
+    private val syncWorkScheduler: SyncWorkScheduler
 ) {
     private val flusher = OutboxFlusher(api, database, authStore, errorReporter)
     private val puller = PullRunner(api, database, authStore, errorReporter)
@@ -39,20 +41,34 @@ class SyncEngine @Inject constructor(
 
     /** Drains queued writes and applies the server delta. */
     suspend fun sync(): SyncResult = mutex.withLock {
+        val state = authStore.snapshot()
+        if (state.serverUrl.isNullOrBlank() || !state.isAuthenticated) {
+            return SyncResult.UNAUTHORIZED
+        }
         active.value = true
         try {
             val stop = flusher.flush()
-            if (stop != FlushStop.DRAINED) stop.toSyncResult() else puller.pull()
+            val result = if (stop != FlushStop.DRAINED) stop.toSyncResult() else puller.pull()
+            if (result == SyncResult.UNAUTHORIZED) {
+                syncWorkScheduler.cancelPeriodicSync()
+            } else if (result == SyncResult.SYNCED && database.outboxDao().count() > 0) {
+                // Re-drain writes queued during pull so coalesced WorkManager runs never miss them.
+                syncWorkScheduler.scheduleOutboxDrain()
+            }
+            result
         } finally {
             active.value = false
         }
     }
 
+    /** Runs [block] while holding the sync mutex so destructive maintenance never races a sync. */
+    suspend fun runExclusive(block: suspend () -> Unit) = mutex.withLock { block() }
+
     /** Drains only the outbox. */
-    internal suspend fun flushOutbox(): FlushStop = flusher.flush()
+    internal suspend fun flushOutbox(): FlushStop = mutex.withLock { flusher.flush() }
 
     /** Applies only the server delta. */
-    internal suspend fun pull(): SyncResult = puller.pull()
+    internal suspend fun pull(): SyncResult = mutex.withLock { puller.pull() }
 
     /**
      * True while a reenrich request for [articleId] is still queued.
@@ -62,7 +78,7 @@ class SyncEngine @Inject constructor(
      */
     suspend fun isReEnrichPending(articleId: String): Boolean =
         database.outboxDao().getByKind(OutboxKind.REENRICH).any { entry ->
-            val payload = OutboxPayloads.decode(entry.payloadJson)
+            val payload = runCatching { OutboxPayloads.decode(entry.payloadJson) }.getOrNull()
             (payload as? OutboxPayload.ReEnrich)?.id == articleId
         }
 }

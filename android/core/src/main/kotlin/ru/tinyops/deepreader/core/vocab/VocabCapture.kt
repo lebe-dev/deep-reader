@@ -8,13 +8,22 @@ import ru.tinyops.deepreader.core.model.Enrichment
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.LookupKind
 import ru.tinyops.deepreader.core.model.LookupSource
+import ru.tinyops.deepreader.core.model.RequestLimits
 import ru.tinyops.deepreader.core.model.SentenceTranslation
 import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.model.VocabEntry
 import ru.tinyops.deepreader.core.model.lemmaOf
+import ru.tinyops.deepreader.core.reader.Utf8OffsetMapper
+import ru.tinyops.deepreader.core.serialization.TimestampUtils
 
 /** Context sentences are truncated to this many characters on a word boundary. */
 const val MAX_CONTEXT_LEN: Int = 300
+
+private const val MAX_ENTRY_KEY_BYTES = 300
+private const val MAX_SURFACE_BYTES = 200
+private const val MAX_LEMMA_BYTES = 200
+private const val MAX_TITLE_BYTES = 500
+private const val MAX_TRANSLATION_BYTES = 500
 
 /** ISO form with milliseconds and a `Z` suffix, matching the wire timestamps. */
 private val ISO_MILLIS: DateTimeFormatter =
@@ -96,7 +105,9 @@ fun buildLookupEvent(
             is CaptureTarget.Phrase -> phraseEntryKey(input.targetLang, tokens, target.startIndex, target.endIndex)
             is CaptureTarget.Word -> wordEntryKey(input.targetLang, token)
         }
-    if (entryKey.isEmpty() || entryKey.endsWith(':')) return null
+    if (!VocabCaptureBounds.isValidEntryKey(entryKey)) {
+        return null
+    }
 
     val lemma =
         when (target) {
@@ -110,12 +121,12 @@ fun buildLookupEvent(
         entryKey = entryKey,
         kind = target.kind,
         articleId = input.articleId,
-        articleTitle = input.articleTitle,
+        articleTitle = VocabCaptureBounds.truncateBytes(input.articleTitle, MAX_TITLE_BYTES),
         spanStart = target.spanStart,
         spanEnd = target.spanEnd,
-        surface = target.surface,
-        lemma = lemma,
-        translation = target.translation,
+        surface = VocabCaptureBounds.truncateBytes(target.surface, MAX_SURFACE_BYTES),
+        lemma = VocabCaptureBounds.truncateBytes(lemma, MAX_LEMMA_BYTES),
+        translation = VocabCaptureBounds.truncateBytes(target.translation, MAX_TRANSLATION_BYTES),
         cefrLevel = target.cefrLevel?.takeIf { it.isNotEmpty() },
         phraseType = target.phraseType?.takeIf { it.isNotEmpty() },
         context = contextFor(target.spanStart, tokens, input.originalText, input.enrichment),
@@ -174,7 +185,9 @@ fun buildManualEvent(
         } else {
             wordEntryKey(input.targetLang, token)
         }
-    if (entryKey.isEmpty() || entryKey.endsWith(':')) return null
+    if (!VocabCaptureBounds.isValidEntryKey(entryKey)) {
+        return null
+    }
 
     val lemma = (input.startIndex..input.endIndex).joinToString(" ") { lemmaOf(tokens[it]) }
     val known = knownTranslation(input)
@@ -184,12 +197,15 @@ fun buildManualEvent(
         entryKey = entryKey,
         kind = input.kind,
         articleId = input.articleId,
-        articleTitle = input.articleTitle,
+        articleTitle = VocabCaptureBounds.truncateBytes(input.articleTitle, MAX_TITLE_BYTES),
         spanStart = input.startIndex,
         spanEnd = input.endIndex,
-        surface = sliceText(tokens, input.startIndex, input.endIndex, input.originalText),
-        lemma = lemma,
-        translation = known?.translation ?: "",
+        surface = VocabCaptureBounds.truncateBytes(
+            sliceText(tokens, input.startIndex, input.endIndex, input.originalText),
+            MAX_SURFACE_BYTES
+        ),
+        lemma = VocabCaptureBounds.truncateBytes(lemma, MAX_LEMMA_BYTES),
+        translation = VocabCaptureBounds.truncateBytes(known?.translation ?: "", MAX_TRANSLATION_BYTES),
         cefrLevel = known?.cefrLevel?.takeIf { it.isNotEmpty() },
         phraseType = known?.phraseType?.takeIf { it.isNotEmpty() },
         context = contextFor(input.startIndex, tokens, input.originalText, input.enrichment),
@@ -258,7 +274,14 @@ class CaptureSession {
  */
 fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
     if (existing != null) {
+        val lastSeen = if (TimestampUtils.isNewer(event.occurredAt, existing.lastSeen)) {
+            event.occurredAt
+        } else {
+            existing.lastSeen
+        }
         return existing.copy(
+            surfaceForms = VocabCaptureBounds.mergeSurfaceForms(existing.surfaceForms, event.surface),
+            lastSeen = lastSeen,
             // An empty translation means pending, not none: never blank a known one.
             latestTranslation = event.translation.ifEmpty { existing.latestTranslation },
             latestCefrLevel = event.cefrLevel ?: existing.latestCefrLevel,
@@ -266,7 +289,7 @@ fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
             latestContext = event.context,
             latestArticleId = event.articleId,
             latestArticleTitle = event.articleTitle,
-            latestSource = sourceOf(event),
+            latestSource = VocabCaptureBounds.sourceOf(event),
             deletedAt = null
         )
     }
@@ -286,7 +309,7 @@ fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
         latestContext = event.context,
         latestArticleId = event.articleId,
         latestArticleTitle = event.articleTitle,
-        latestSource = sourceOf(event),
+        latestSource = VocabCaptureBounds.sourceOf(event),
         updatedAt = ""
     )
 }
@@ -296,22 +319,24 @@ fun mergeLookupEntry(existing: VocabEntry?, event: LookupEvent): VocabEntry {
  * the popover and the words screen stop showing the pending state.
  */
 fun applyTranslationToEntry(existing: VocabEntry, event: LookupEvent): VocabEntry = existing.copy(
-    latestTranslation = event.translation,
+    latestTranslation = event.translation.ifEmpty { existing.latestTranslation },
     latestCefrLevel = event.cefrLevel ?: existing.latestCefrLevel,
     latestPhraseType = event.phraseType ?: existing.latestPhraseType
 )
 
-private fun sourceOf(event: LookupEvent): String =
-    if (event.source == LookupSource.MANUAL) LookupSource.MANUAL else LookupSource.TAP
-
 /**
- * The covering sentence, truncated to [MAX_CONTEXT_LEN] on a word boundary.
- * Empty when no sentence covers the token.
+ * The covering sentence, truncated to [MAX_CONTEXT_LEN] on a word boundary and
+ * capped to the server's UTF-8 byte budget. Empty when no sentence covers the token.
  */
 fun contextFor(tokenIndex: Int, tokens: List<Token>, originalText: String, enrichment: Enrichment): String {
     val sentence = findCoveringSentence(tokenIndex, enrichment.sentences) ?: return ""
     val text = sliceText(tokens, sentence.startIndex, sentence.endIndex, originalText).trim()
-    return truncateOnWordBoundary(text, MAX_CONTEXT_LEN)
+    val shortened = truncateOnWordBoundary(text, MAX_CONTEXT_LEN)
+    return if (Utf8OffsetMapper.utf8ByteLength(shortened) <= RequestLimits.MAX_TRANSLATE_CONTEXT_LEN) {
+        shortened
+    } else {
+        VocabCaptureBounds.truncateOnWordBoundaryBytes(text, RequestLimits.MAX_TRANSLATE_CONTEXT_LEN)
+    }
 }
 
 /**
@@ -320,12 +345,66 @@ fun contextFor(tokenIndex: Int, tokens: List<Token>, originalText: String, enric
  */
 fun truncateOnWordBoundary(text: String, limit: Int): String {
     if (text.length <= limit) return text
-    val head = text.take(limit)
+    val safeEnd = VocabCaptureBounds.safeCodePointBoundary(text, limit)
+    val head = text.substring(0, safeEnd)
     val lastSpace = head.lastIndexOf(' ')
     // Only honor the boundary when it is not absurdly early: a single very long
     // word would otherwise truncate to almost nothing.
     val cut = if (lastSpace > limit * 0.5) head.substring(0, lastSpace) else head
     return cut.trimEnd() + "\u2026"
+}
+
+private object VocabCaptureBounds {
+    fun isValidEntryKey(entryKey: String): Boolean = entryKey.isNotEmpty() &&
+        !entryKey.endsWith(':') &&
+        Utf8OffsetMapper.utf8ByteLength(entryKey) <= MAX_ENTRY_KEY_BYTES
+
+    fun mergeSurfaceForms(existing: List<String>, surface: String): List<String> {
+        if (surface.isBlank()) return existing
+        if (existing.any { it.equals(surface, ignoreCase = true) }) return existing
+        return (listOf(surface) + existing).take(RequestLimits.MAX_SURFACE_FORMS)
+    }
+
+    fun sourceOf(event: LookupEvent): String =
+        if (event.source == LookupSource.MANUAL) LookupSource.MANUAL else LookupSource.TAP
+
+    fun truncateOnWordBoundaryBytes(text: String, maxBytes: Int): String {
+        if (Utf8OffsetMapper.utf8ByteLength(text) <= maxBytes) return text
+        val ellipsisBytes = 3
+        val head = truncateBytes(text, (maxBytes - ellipsisBytes).coerceAtLeast(0))
+        val lastSpace = head.lastIndexOf(' ')
+        val cut = if (lastSpace > head.length / 2) head.substring(0, lastSpace) else head
+        return cut.trimEnd() + "\u2026"
+    }
+
+    fun truncateBytes(text: String, maxBytes: Int): String {
+        if (Utf8OffsetMapper.utf8ByteLength(text) <= maxBytes) return text
+        var bytes = 0
+        var index = 0
+        while (index < text.length) {
+            val codePoint = text.codePointAt(index)
+            val charCount = Character.charCount(codePoint)
+            val cpBytes = when {
+                codePoint < 0x80 -> 1
+                codePoint < 0x800 -> 2
+                codePoint < 0x10000 -> if (codePoint in 0xD800..0xDFFF) 1 else 3
+                else -> 4
+            }
+            if (bytes + cpBytes > maxBytes) break
+            bytes += cpBytes
+            index += charCount
+        }
+        return text.substring(0, index)
+    }
+
+    fun safeCodePointBoundary(text: String, index: Int): Int {
+        if (index <= 0 || index >= text.length) return index.coerceIn(0, text.length)
+        return if (Character.isLowSurrogate(text[index]) && Character.isHighSurrogate(text[index - 1])) {
+            index - 1
+        } else {
+            index
+        }
+    }
 }
 
 /**

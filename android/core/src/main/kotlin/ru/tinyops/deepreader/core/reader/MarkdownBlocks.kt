@@ -267,11 +267,18 @@ private object BlockPatterns {
 
     fun listItem(text: String): MatchResult? = LIST_ITEM_REGEX.matchAt(text, 0)
 
-    /** Returns the fence marker ("```" or "~~~") that opens or closes a code block. */
-    fun fenceMarker(trimmed: String): String = when {
-        trimmed.startsWith("```") -> "```"
-        trimmed.startsWith("~~~") -> "~~~"
-        else -> ""
+    /** Returns the fence marker (3+ backticks or tildes) that opens a code block. */
+    fun fenceMarker(trimmed: String): String {
+        val ch = trimmed.firstOrNull() ?: return ""
+        if (ch != '`' && ch != '~') return ""
+        val count = trimmed.takeWhile { it == ch }.length
+        return if (count >= 3) trimmed.substring(0, count) else ""
+    }
+
+    /** Whether [trimmed] closes a fence opened by [fence]. */
+    fun isClosingFence(trimmed: String, fence: String): Boolean {
+        val ch = fence[0]
+        return trimmed.length >= fence.length && trimmed.all { it == ch }
     }
 
     /** Three or more of the same marker, with spaces allowed and nothing else. */
@@ -300,12 +307,13 @@ private object BlockPatterns {
 private object SourceLines {
     private val BLOCKQUOTE_REGEX = Regex("""^\s{0,3}>\s?""")
 
-    /** Splits [text] into lines that keep their offsets; the newline is excluded. */
+    /** Splits [text] into lines that keep their offsets; line breaks are excluded. */
     fun split(text: String): List<SourceLine> {
         val lines = mutableListOf<SourceLine>()
         var offset = 0
         for (raw in text.split('\n')) {
-            lines += SourceLine(raw, offset, offset + raw.length)
+            val clean = raw.removeSuffix("\r")
+            lines += SourceLine(clean, offset, offset + clean.length)
             offset += raw.length + 1
         }
         return lines
@@ -339,8 +347,13 @@ private object TableCells {
             }
         }
         cells += TextRange(segmentStart, line.end)
-        if (cells.isNotEmpty() && text(line, cells.first()).isEmpty()) cells.removeAt(0)
-        if (cells.isNotEmpty() && text(line, cells.last()).isEmpty()) cells.removeAt(cells.lastIndex)
+        val trimmedLine = line.text.trim()
+        if (cells.isNotEmpty() && trimmedLine.startsWith('|') && text(line, cells.first()).isEmpty()) {
+            cells.removeAt(0)
+        }
+        if (cells.isNotEmpty() && trimmedLine.endsWith('|') && text(line, cells.last()).isEmpty()) {
+            cells.removeAt(cells.lastIndex)
+        }
         return cells
     }
 
@@ -575,6 +588,7 @@ private class MarkdownParser(
 
         val tableStart = line.text.contains('|') &&
             position + 1 < lines.size &&
+            depths[position + 1] == depth &&
             BlockPatterns.isTableDelimiter(lines[position + 1].text.trim())
         if (tableStart) {
             parseTable(depth)
@@ -593,11 +607,19 @@ private class MarkdownParser(
     private fun parseFence(fence: String, depth: Int) {
         val code = mutableListOf<String>()
         position++
-        while (position < lines.size && !lines[position].text.trim().startsWith(fence)) {
+        while (position < lines.size &&
+            depths[position] >= depth &&
+            !BlockPatterns.isClosingFence(lines[position].text.trim(), fence)
+        ) {
             code += lines[position].text
             position++
         }
-        if (position < lines.size) position++
+        if (position < lines.size &&
+            depths[position] >= depth &&
+            BlockPatterns.isClosingFence(lines[position].text.trim(), fence)
+        ) {
+            position++
+        }
         val value = code.joinToString("\n")
         push(depth) { blockDepth, blockBreak -> CodeBlock(value, blockDepth, blockBreak) }
     }
@@ -627,23 +649,32 @@ private class MarkdownParser(
     private fun parseList(first: MatchResult, depth: Int) {
         val ordered = first.groupValues[2].any { it.isDigit() }
         val items = mutableListOf<List<InlineSegment>>()
-        while (position < lines.size && depths[position] == depth && lines[position].text.trim().isNotEmpty()) {
+        var running = true
+        while (running && position < lines.size) {
             val line = lines[position]
-            val item = BlockPatterns.listItem(line.text)
-            if (item != null) {
-                val contentStart = line.start +
-                    item.groupValues[1].length +
-                    item.groupValues[2].length +
-                    item.groupValues[3].length
-                items += inlineBuilder.build(listOf(TextRange(contentStart, line.end)))
-                position++
-            } else if (items.isNotEmpty()) {
+            val sameLevel = depths[position] == depth && line.text.trim().isNotEmpty()
+            val item = if (sameLevel) BlockPatterns.listItem(line.text) else null
+            if (!sameLevel) {
+                running = false
+            } else if (item != null) {
+                val itemOrdered = item.groupValues[2].any { it.isDigit() }
+                if (items.isNotEmpty() && itemOrdered != ordered) {
+                    running = false
+                } else {
+                    val contentStart = line.start +
+                        item.groupValues[1].length +
+                        item.groupValues[2].length +
+                        item.groupValues[3].length
+                    items += inlineBuilder.build(listOf(TextRange(contentStart, line.end)))
+                    position++
+                }
+            } else if (items.isNotEmpty() && !isBlockStart(lines, depths, position)) {
                 items[items.lastIndex] = items.last() +
                     InlineSegment.Gap(" ") +
                     inlineBuilder.build(listOf(TextRange(line.start, line.end)))
                 position++
             } else {
-                break
+                running = false
             }
         }
         push(depth) { blockDepth, blockBreak -> ListBlock(ordered, items, blockDepth, blockBreak) }
@@ -665,7 +696,7 @@ private class MarkdownParser(
 
     private fun continuesParagraph(index: Int, depth: Int): Boolean = depths[index] == depth &&
         lines[index].text.trim().isNotEmpty() &&
-        !isBlockStart(lines, index)
+        !isBlockStart(lines, depths, index)
 
     private fun isTableRow(index: Int, depth: Int): Boolean = depths[index] == depth &&
         lines[index].text.contains('|') &&
@@ -761,7 +792,7 @@ private object CommentText {
 }
 
 /** Whether the line at [index] starts a new block rather than continuing a paragraph. */
-private fun isBlockStart(lines: List<SourceLine>, index: Int): Boolean {
+private fun isBlockStart(lines: List<SourceLine>, depths: List<Int>, index: Int): Boolean {
     val line = lines[index]
     val trimmed = line.text.trim()
     if (trimmed.isEmpty()) return true
@@ -769,10 +800,11 @@ private fun isBlockStart(lines: List<SourceLine>, index: Int): Boolean {
     if (BlockPatterns.isHorizontalRule(trimmed) || BlockPatterns.fenceMarker(trimmed).isNotEmpty()) return true
     return line.text.contains('|') &&
         index + 1 < lines.size &&
+        depths[index + 1] == depths[index] &&
         BlockPatterns.isTableDelimiter(lines[index + 1].text.trim())
 }
 
 private fun isSpace(character: Char?): Boolean =
-    character == null || character == ' ' || character == '\t' || character == '\n'
+    character == null || character == ' ' || character == '\t' || character == '\n' || character == '\r'
 
 private fun isWordChar(character: Char?): Boolean = character != null && (character.isLetter() || character.isDigit())

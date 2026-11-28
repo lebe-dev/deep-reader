@@ -64,8 +64,8 @@ fun PromptEditor(
         OutlinedTextField(
             value = draft,
             onValueChange = {
-                touched = true
                 draft = it
+                touched = it != saved.ifEmpty { defaultText }
             },
             modifier = Modifier.fillMaxWidth(),
             label = { Text(text = label) },
@@ -108,7 +108,8 @@ private fun PromptCounter(byteCount: Int, tooLong: Boolean) {
         if (tooLong) {
             Text(
                 text = stringResource(R.string.settings_llm_prompt_too_long),
-                color = MaterialTheme.colorScheme.error
+                color = MaterialTheme.colorScheme.error,
+                modifier = Modifier.weight(1f)
             )
         }
         Text(

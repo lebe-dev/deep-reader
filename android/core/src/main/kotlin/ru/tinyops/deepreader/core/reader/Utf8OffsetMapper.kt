@@ -41,7 +41,7 @@ object Utf8OffsetMapper {
      * map to the text bounds instead of failing.
      */
     fun charIndex(byteToCharIndex: IntArray, byteOffset: Int): Int = when {
-        byteOffset <= 0 -> 0
+        byteToCharIndex.isEmpty() || byteOffset <= 0 -> 0
         byteOffset >= byteToCharIndex.size -> byteToCharIndex.last()
         else -> byteToCharIndex[byteOffset]
     }

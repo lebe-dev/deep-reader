@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.tinyops.deepreader.core.reader.Utf8OffsetMapper
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.auth.AuthRepository
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
@@ -28,7 +29,9 @@ data class SetupUiState(
 /** Why the account could not be created. */
 sealed interface SetupError {
     data object UsernameRequired : SetupError
+    data object UsernameTooLong : SetupError
     data object PasswordTooShort : SetupError
+    data object PasswordTooLong : SetupError
     data object PasswordsDoNotMatch : SetupError
     data object AlreadySetUp : SetupError
     data object Offline : SetupError
@@ -72,9 +75,13 @@ class SetupViewModel @Inject constructor(
     internal suspend fun submit() {
         if (_state.value.submitting) return
         val current = _state.value
+        val trimmedUser = current.username.trim()
+        val passwordBytes = Utf8OffsetMapper.utf8ByteLength(current.password)
         val validation = when {
-            current.username.isBlank() -> SetupError.UsernameRequired
-            current.password.length < MIN_PASSWORD_LENGTH -> SetupError.PasswordTooShort
+            trimmedUser.isEmpty() -> SetupError.UsernameRequired
+            Utf8OffsetMapper.utf8ByteLength(trimmedUser) > MAX_USERNAME_BYTES -> SetupError.UsernameTooLong
+            passwordBytes < MIN_PASSWORD_LENGTH -> SetupError.PasswordTooShort
+            passwordBytes > MAX_PASSWORD_BYTES -> SetupError.PasswordTooLong
             current.password != current.confirmation -> SetupError.PasswordsDoNotMatch
             else -> null
         }
@@ -84,7 +91,7 @@ class SetupViewModel @Inject constructor(
         }
         _state.update { it.copy(submitting = true, error = null) }
         try {
-            authRepository.setup(current.username.trim(), current.password)
+            authRepository.setup(trimmedUser, current.password)
             _state.update {
                 it.copy(submitting = false, signedIn = true, password = "", confirmation = "")
             }
@@ -104,6 +111,8 @@ class SetupViewModel @Inject constructor(
     companion object {
         /** Matches the server side minimum password length. */
         const val MIN_PASSWORD_LENGTH: Int = 8
+        const val MAX_PASSWORD_BYTES: Int = 72
+        const val MAX_USERNAME_BYTES: Int = 64
         private const val HTTP_CONFLICT = 409
     }
 }

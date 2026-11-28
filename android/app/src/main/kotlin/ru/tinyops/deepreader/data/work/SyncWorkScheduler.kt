@@ -17,14 +17,17 @@ import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 
 /** Schedules and cancels the background sync jobs. */
 interface SyncWorkScheduler {
-    /** Queues an immediate outbox drain, appending to a drain already running. */
+    /** Queues an immediate outbox drain, coalescing duplicate requests. */
     fun scheduleOutboxDrain()
 
     /** Schedules the periodic delta sync using the stored interval. */
     suspend fun schedulePeriodicSync()
 
-    /** Stops background syncing, used on sign out. */
+    /** Stops periodic background syncing, used on sign out. */
     fun cancelPeriodicSync()
+
+    /** Stops both periodic sync and queued outbox drains, used on server switch. */
+    fun cancelAllSyncWork() = cancelPeriodicSync()
 }
 
 /** WorkManager backed [SyncWorkScheduler]. */
@@ -38,7 +41,7 @@ class WorkManagerSyncScheduler @Inject constructor(
     override fun scheduleOutboxDrain() {
         workManager.enqueueUniqueWork(
             OUTBOX_DRAIN_WORK_NAME,
-            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            ExistingWorkPolicy.KEEP,
             OneTimeWorkRequestBuilder<OutboxDrainWorker>()
                 .setConstraints(networkConstraints())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, INITIAL_BACKOFF_SECONDS, TimeUnit.SECONDS)
@@ -60,6 +63,11 @@ class WorkManagerSyncScheduler @Inject constructor(
 
     override fun cancelPeriodicSync() {
         workManager.cancelUniqueWork(PERIODIC_SYNC_WORK_NAME)
+    }
+
+    override fun cancelAllSyncWork() {
+        workManager.cancelUniqueWork(PERIODIC_SYNC_WORK_NAME)
+        workManager.cancelUniqueWork(OUTBOX_DRAIN_WORK_NAME)
     }
 
     private fun networkConstraints(): Constraints =

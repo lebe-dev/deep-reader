@@ -146,7 +146,7 @@ class LoginViewModel @Inject constructor(
         is ApiError.UnauthorizedError -> LoginError.InvalidCredentials
         is ApiError.OfflineError -> LoginError.Offline
         is ApiError.RateLimitedError -> LoginError.RateLimited(retryAfterSeconds)
-        is ApiError.ClientError -> LoginError.InvalidCredentials
+        is ApiError.ClientError -> LoginError.Failed
         is ApiError.ServerError -> LoginError.Failed
     }
 }

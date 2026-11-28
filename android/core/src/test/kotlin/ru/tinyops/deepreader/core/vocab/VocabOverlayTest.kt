@@ -150,6 +150,51 @@ class VocabOverlayTest {
         assertEquals("word:ru:resilient", match.entry.entryKey)
     }
 
+    @Test
+    fun matchesPhrasesContainingContractionsAndHyphens() {
+        val index = buildVocabIndex(
+            listOf(
+                phraseEntry(entryKey = "phrase:ru:don t worry", lemma = "don't worry"),
+                phraseEntry(entryKey = "phrase:ru:well known fact", lemma = "well-known fact")
+            )
+        )
+        val tokens = listOf(
+            tokenAt("don't", index = 0),
+            tokenAt("worry", index = 1),
+            tokenAt("well-known", index = 2),
+            tokenAt("fact", index = 3)
+        )
+        val contraction = matchPhraseAt(index, tokens, 1)
+        assertEquals("phrase:ru:don t worry", contraction?.entry?.entryKey)
+        assertEquals(0, contraction?.startIndex)
+        assertEquals(1, contraction?.endIndex)
+
+        val hyphenated = matchPhraseAt(index, tokens, 3)
+        assertEquals("phrase:ru:well known fact", hyphenated?.entry?.entryKey)
+        assertEquals(2, hyphenated?.startIndex)
+        assertEquals(3, hyphenated?.endIndex)
+    }
+
+    @Test
+    fun prefersLongerEncompassingPhraseOverShorterSuffix() {
+        val index = buildVocabIndex(
+            listOf(
+                phraseEntry(entryKey = "phrase:ru:in the long run", lemma = "in the long run"),
+                phraseEntry(entryKey = "phrase:ru:long run", lemma = "long run")
+            )
+        )
+        val tokens = listOf(
+            tokenAt("in", index = 0),
+            tokenAt("the", index = 1),
+            tokenAt("long", index = 2),
+            tokenAt("run", index = 3)
+        )
+        val match = matchPhraseAt(index, tokens, 3)
+        assertEquals("phrase:ru:in the long run", match?.entry?.entryKey)
+        assertEquals(0, match?.startIndex)
+        assertEquals(3, match?.endIndex)
+    }
+
     private fun phraseTokens() = listOf(
         tokenAt("He", index = 0),
         tokenAt("spilling", index = 1, lemma = "spill"),

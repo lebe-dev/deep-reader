@@ -137,4 +137,20 @@ class TimestampUtilsTest {
             )
         )
     }
+
+    @Test
+    fun parsesNumericTimezoneOffsets() {
+        assertFalse(
+            TimestampUtils.isNewer(
+                "2026-07-31T14:00:00+02:00",
+                "2026-07-31T12:00:00Z"
+            )
+        )
+        assertTrue(
+            TimestampUtils.isNewer(
+                "2026-07-31T14:00:01+02:00",
+                "2026-07-31T12:00:00Z"
+            )
+        )
+    }
 }

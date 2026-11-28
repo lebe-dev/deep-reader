@@ -22,6 +22,12 @@ class OutboxWriter @Inject constructor(
     private val scheduler: SyncWorkScheduler
 ) {
     suspend fun enqueue(kind: OutboxKind, payload: OutboxPayload) {
+        insertOnly(kind, payload)
+        scheduleDrain()
+    }
+
+    /** Appends an outbox entry without scheduling; pair with [scheduleDrain] after committing a transaction. */
+    suspend fun insertOnly(kind: OutboxKind, payload: OutboxPayload) {
         database.outboxDao().insert(
             OutboxEntity(
                 kind = kind,
@@ -29,6 +35,9 @@ class OutboxWriter @Inject constructor(
                 createdAt = nowIsoTimestamp()
             )
         )
+    }
+
+    fun scheduleDrain() {
         scheduler.scheduleOutboxDrain()
     }
 }

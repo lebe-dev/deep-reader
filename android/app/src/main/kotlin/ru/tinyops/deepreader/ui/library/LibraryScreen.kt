@@ -69,7 +69,7 @@ fun LibraryScreen(
     modifier: Modifier = Modifier,
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle(initialValue = LibraryUiState())
+    val state by viewModel.state.collectAsStateWithLifecycle()
     var sheetMode by rememberSaveable { mutableStateOf<AddArticleMode?>(null) }
     val actions = remember(onOpenArticle, viewModel) {
         ArticleCardActions(
@@ -198,16 +198,22 @@ private fun LibraryHeader(state: LibraryUiState, onRefresh: () -> Unit, onAddUrl
             leadingIcon = {
                 PlusGlyph(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
             }
-        ) {
+        ) { dismiss ->
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.library_add_article)) },
                 leadingIcon = { PlusGlyph(modifier = Modifier.size(18.dp)) },
-                onClick = onAddUrl
+                onClick = {
+                    dismiss()
+                    onAddUrl()
+                }
             )
             DropdownMenuItem(
                 text = { Text(stringResource(R.string.library_add_text)) },
                 leadingIcon = { FileTextGlyph(modifier = Modifier.size(18.dp)) },
-                onClick = onAddText
+                onClick = {
+                    dismiss()
+                    onAddText()
+                }
             )
         }
     }

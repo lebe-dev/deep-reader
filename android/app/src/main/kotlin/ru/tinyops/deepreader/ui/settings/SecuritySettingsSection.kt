@@ -32,12 +32,12 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.time.Instant
 import java.time.ZoneId
 import java.time.format.DateTimeFormatter
 import java.time.format.FormatStyle
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.PasskeyInfo
+import ru.tinyops.deepreader.core.serialization.TimestampUtils
 import ru.tinyops.deepreader.ui.components.findActivity
 
 /** Registered passkeys: list, register through Credential Manager, rename and revoke. */
@@ -140,6 +140,12 @@ private fun PasskeysCard(
             state.serverSupported == false -> SettingsHint(stringResource(R.string.settings_security_not_configured))
             !state.online -> SettingsHint(stringResource(R.string.settings_security_offline))
             state.loading && !state.loaded -> SettingsHint(stringResource(R.string.settings_security_loading))
+            state.loadOffline -> {
+                SettingsHint(stringResource(R.string.settings_security_offline))
+                OutlinedButton(onClick = onRefresh) {
+                    Text(text = stringResource(R.string.settings_security_action_retry))
+                }
+            }
             state.loadFailed -> {
                 SettingsHint(stringResource(R.string.settings_security_load_failed))
                 OutlinedButton(onClick = onRefresh) {
@@ -344,9 +350,9 @@ private fun securityNoticeText(notice: SecurityNotice): String = stringResource(
 
 /** Formats an RFC3339 timestamp as a short local date, or null when absent. */
 private fun passkeyDate(value: String?): String? {
-    if (value.isNullOrBlank()) return null
+    val instant = TimestampUtils.parseOrNull(value) ?: return null
     return runCatching {
-        Instant.parse(value).atZone(ZoneId.systemDefault()).format(passkeyDateFormatter)
+        instant.atZone(ZoneId.systemDefault()).format(passkeyDateFormatter)
     }.getOrNull()
 }
 

@@ -24,14 +24,17 @@ abstract class LocalStoreDao {
     @Transaction
     open suspend fun deleteCascade(ids: List<String>) {
         if (ids.isEmpty()) return
-        deletePayloads(ids)
-        deleteProgress(ids)
-        deleteCollapse(ids)
-        deleteArticles(ids)
+        for (chunk in ids.chunked(SQLITE_BIND_CHUNK_SIZE)) {
+            deletePayloads(chunk)
+            deleteProgress(chunk)
+            deleteCollapse(chunk)
+            deleteArticles(chunk)
+        }
     }
 
     /**
-     * Removes every article absent from [keepIds], cascading to dependent rows.
+     * Removes every article absent from [keepIds], cascading to dependent rows,
+     * and purges any orphaned dependent rows left without metadata.
      *
      * Only valid for a full sync, where absence from the response means the
      * article is gone server-side. Callers add locally queued deletions to
@@ -39,9 +42,14 @@ abstract class LocalStoreDao {
      */
     @Transaction
     open suspend fun deleteMissingArticles(keepIds: List<String>) {
-        val stale = if (keepIds.isEmpty()) allArticleIds() else articleIdsNotIn(keepIds)
+        val keep = keepIds.toHashSet()
+        val stale = allArticleIds().filterNot { it in keep }
         deleteCascade(stale)
+        deleteOrphanPayloads()
     }
+
+    @Query("DELETE FROM articles_payload WHERE id NOT IN (SELECT id FROM articles_meta)")
+    abstract suspend fun deleteOrphanPayloads()
 
     /** Drops cached article bodies and keeps metadata, outbox, and the cursor. */
     @Query("DELETE FROM articles_payload")
@@ -54,9 +62,6 @@ abstract class LocalStoreDao {
             "(SELECT COUNT(*) FROM vocab_entries) AS vocabEntries"
     )
     abstract suspend fun cacheStats(): LocalCacheStats
-
-    @Query("SELECT id FROM articles_meta WHERE id NOT IN (:keepIds)")
-    abstract suspend fun articleIdsNotIn(keepIds: List<String>): List<String>
 
     @Query("SELECT id FROM articles_meta")
     abstract suspend fun allArticleIds(): List<String>
@@ -72,4 +77,8 @@ abstract class LocalStoreDao {
 
     @Query("DELETE FROM articles_meta WHERE id IN (:ids)")
     abstract suspend fun deleteArticles(ids: List<String>)
+
+    private companion object {
+        const val SQLITE_BIND_CHUNK_SIZE = 500
+    }
 }

@@ -490,6 +490,28 @@ class SyncEngineTest {
     }
 
     @Test
+    fun lookupEnqueuedAfterVocabDeleteDoesNotReorderBeforeDelete() = runBlocking {
+        insertOutbox(OutboxKind.VOCAB_DELETE, OutboxPayload.VocabDelete("word:ru:resilient"))
+        insertOutbox(OutboxKind.LOOKUP, OutboxPayload.Lookup(lookupEvent("evt-after-delete")))
+        harness.enqueue("""{}""")
+        harness.enqueue("""{"accepted":1}""")
+
+        assertEquals(FlushStop.DRAINED, engine.flushOutbox())
+
+        assertEquals("/api/vocab/delete", harness.takeRequest().requestUrl?.encodedPath)
+        assertEquals("/api/lookups", harness.takeRequest().requestUrl?.encodedPath)
+    }
+
+    @Test
+    fun malformedServerResponseRetainsOutboxEntryInsteadOfDroppingIt() = runBlocking {
+        insertOutbox(OutboxKind.ADD_ARTICLE, OutboxPayload.AddArticle("https://example.com/a"))
+        harness.enqueue("<html>captive portal</html>", code = 200)
+
+        assertEquals(FlushStop.SERVER_ERROR, engine.flushOutbox())
+        assertEquals(1, database.outboxDao().count())
+    }
+
+    @Test
     fun manualLookupTranslatesPostsAndFillsTheLocalEntry() = runBlocking {
         database.vocabDao().upsert(vocabEntity("word:ru:resilient", count = 0, translation = ""))
         insertOutbox(

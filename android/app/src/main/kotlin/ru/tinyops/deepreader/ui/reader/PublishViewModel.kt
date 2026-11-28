@@ -6,6 +6,7 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.CancellationException
+import kotlinx.coroutines.Job
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -81,8 +82,10 @@ class PublishViewModel @Inject constructor(
     private val _state = MutableStateFlow(PublishUiState())
     val state: StateFlow<PublishUiState> = _state.asStateFlow()
 
+    private var loadJob: Job? = null
+
     init {
-        viewModelScope.launch { load() }
+        refresh()
     }
 
     fun onTitleChange(value: String) {
@@ -97,9 +100,15 @@ class PublishViewModel @Inject constructor(
         _state.update { it.copy(ttlText = value.filter(Char::isDigit).take(TTL_MAX_DIGITS), notice = null) }
     }
 
+    /** Loads or reloads the article defaults and the link the server currently has. */
+    fun refresh() {
+        loadJob?.cancel()
+        loadJob = viewModelScope.launch { load() }
+    }
+
     /** Loads the article defaults and the link the server currently has. */
     fun retry() {
-        viewModelScope.launch { load() }
+        refresh()
     }
 
     /**
@@ -107,6 +116,7 @@ class PublishViewModel @Inject constructor(
      * written to the synced settings and flushed first, because the server takes
      * the lifetime from settings when it mints the link.
      */
+    @Suppress("TooGenericExceptionCaught")
     fun publish() {
         val current = _state.value
         val ttl = current.ttlHours
@@ -125,8 +135,8 @@ class PublishViewModel @Inject constructor(
         }
         viewModelScope.launch {
             _state.update { it.copy(busy = true, notice = null) }
-            if (!applyLifetime(ttl)) return@launch
             try {
+                if (!applyLifetime(ttl)) return@launch
                 val status = publishRepository.publish(articleId, current.title.trim(), current.description.trim())
                 storePublicUrl(status.url)
                 _state.update {
@@ -144,11 +154,16 @@ class PublishViewModel @Inject constructor(
                 fail(PublishNotice.Offline)
             } catch (_: ApiError) {
                 fail(PublishNotice.PublishFailed)
+            } catch (_: Exception) {
+                fail(PublishNotice.PublishFailed)
+            } finally {
+                _state.update { it.copy(busy = false) }
             }
         }
     }
 
     /** Revokes the link; the server stops serving the page immediately. */
+    @Suppress("TooGenericExceptionCaught")
     fun revoke() {
         if (_state.value.busy) return
         if (!networkMonitor.isOnline.value) {
@@ -167,6 +182,10 @@ class PublishViewModel @Inject constructor(
                 fail(PublishNotice.Offline)
             } catch (_: ApiError) {
                 fail(PublishNotice.RevokeFailed)
+            } catch (_: Exception) {
+                fail(PublishNotice.RevokeFailed)
+            } finally {
+                _state.update { it.copy(busy = false) }
             }
         }
     }

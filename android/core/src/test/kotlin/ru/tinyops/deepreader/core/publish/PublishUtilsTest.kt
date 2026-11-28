@@ -113,4 +113,10 @@ class PublishUtilsTest {
             PublishUtils.formatExpiry(now.plusSeconds(PublishUtils.MAX_TTL_HOURS * 3600L).toString(), now)
         )
     }
+
+    @Test
+    fun promotesSixtyRoundedMinutesToOneHour() {
+        val now = Instant.parse("2026-07-31T12:00:00Z")
+        assertEquals("Expires in 1 hour", PublishUtils.formatExpiry("2026-07-31T12:59:45Z", now))
+    }
 }

@@ -4,6 +4,7 @@ import java.text.Collator
 import java.util.Locale
 import ru.tinyops.deepreader.core.model.LookupKind
 import ru.tinyops.deepreader.core.model.VocabEntry
+import ru.tinyops.deepreader.core.serialization.TimestampUtils
 
 /** Which entries the words list shows. */
 enum class WordsFilter(val wire: String) {
@@ -41,11 +42,11 @@ val DEFAULT_WORDS_SORT: WordsSort = WordsSort.FREQUENCY
  * inflection finds the entry it folded onto.
  */
 fun matchesQuery(entry: VocabEntry, query: String): Boolean {
-    val needle = query.trim().lowercase()
+    val needle = query.trim().lowercase(Locale.ROOT)
     if (needle.isEmpty()) return true
-    if (entry.lemma.lowercase().contains(needle)) return true
-    if (entry.latestTranslation.lowercase().contains(needle)) return true
-    return entry.surfaceForms.any { it.lowercase().contains(needle) }
+    if (entry.lemma.lowercase(Locale.ROOT).contains(needle)) return true
+    if (entry.latestTranslation.lowercase(Locale.ROOT).contains(needle)) return true
+    return entry.surfaceForms.any { it.lowercase(Locale.ROOT).contains(needle) }
 }
 
 /** Whether an entry passes the kind filter. */
@@ -65,11 +66,11 @@ fun compareWords(a: VocabEntry, b: VocabEntry, sort: WordsSort, countOf: (VocabE
             if (diff != 0) return diff
         }
         WordsSort.RECENT -> {
-            val diff = b.lastSeen.compareTo(a.lastSeen)
+            val diff = compareTimestamps(b.lastSeen, a.lastSeen)
             if (diff != 0) return diff
         }
         WordsSort.OLDEST -> {
-            val diff = a.firstSeen.compareTo(b.firstSeen)
+            val diff = compareTimestamps(a.firstSeen, b.firstSeen)
             if (diff != 0) return diff
         }
         WordsSort.ALPHA -> {
@@ -83,6 +84,13 @@ fun compareWords(a: VocabEntry, b: VocabEntry, sort: WordsSort, countOf: (VocabE
 private val alphaCollator: Collator = Collator.getInstance(Locale.ENGLISH)
 
 private fun compareAlpha(a: String, b: String): Int = synchronized(alphaCollator) { alphaCollator.compare(a, b) }
+
+private fun compareTimestamps(a: String, b: String): Int {
+    val instantA = TimestampUtils.parseOrNull(a)
+    val instantB = TimestampUtils.parseOrNull(b)
+    if (instantA != null && instantB != null) return instantA.compareTo(instantB)
+    return a.compareTo(b)
+}
 
 /**
  * The list the words screen renders: tombstoned entries removed, search and
@@ -105,10 +113,10 @@ fun selectWords(
  * add nothing beyond the lemma itself.
  */
 fun displayableSurfaceForms(entry: VocabEntry): List<String> {
-    val lemma = entry.lemma.lowercase()
+    val lemma = entry.lemma.lowercase(Locale.ROOT)
     val forms = entry.surfaceForms.filter { it.isNotEmpty() }
     if (forms.isEmpty()) return emptyList()
-    if (forms.size == 1 && forms[0].lowercase() == lemma) return emptyList()
+    if (forms.size == 1 && forms[0].lowercase(Locale.ROOT) == lemma) return emptyList()
     return forms
 }
 
@@ -123,20 +131,52 @@ data class HighlightSegment(
  * unmatched query yields one non-matching segment so callers render uniformly.
  */
 fun highlightSegments(text: String, query: String): List<HighlightSegment> {
-    val needle = query.trim().lowercase()
-    if (needle.isEmpty()) return listOf(HighlightSegment(text, match = false))
+    val needle = query.trim().lowercase(Locale.ROOT)
+    if (needle.isEmpty() || text.isEmpty()) return listOf(HighlightSegment(text, match = false))
 
+    val folded = foldCaseWithIndexMap(text)
     val segments = mutableListOf<HighlightSegment>()
-    val lower = text.lowercase()
-    var cursor = 0
+    var foldedCursor = 0
+    var sourceCursor = 0
 
-    while (true) {
-        val at = lower.indexOf(needle, cursor)
-        if (at == -1) break
-        if (at > cursor) segments.add(HighlightSegment(text.substring(cursor, at), match = false))
-        segments.add(HighlightSegment(text.substring(at, at + needle.length), match = true))
-        cursor = at + needle.length
+    var at = folded.text.indexOf(needle, foldedCursor)
+    while (at != -1) {
+        val matchStart = folded.starts[at]
+        val matchEnd = folded.ends[at + needle.length - 1]
+        if (matchStart < sourceCursor) {
+            foldedCursor = at + 1
+        } else {
+            if (matchStart > sourceCursor) {
+                segments.add(HighlightSegment(text.substring(sourceCursor, matchStart), match = false))
+            }
+            segments.add(HighlightSegment(text.substring(matchStart, matchEnd), match = true))
+            sourceCursor = matchEnd
+            foldedCursor = at + needle.length
+        }
+        at = if (foldedCursor < folded.text.length) folded.text.indexOf(needle, foldedCursor) else -1
     }
-    if (cursor < text.length) segments.add(HighlightSegment(text.substring(cursor), match = false))
+    if (sourceCursor < text.length) segments.add(HighlightSegment(text.substring(sourceCursor), match = false))
     return segments.ifEmpty { listOf(HighlightSegment(text, match = false)) }
+}
+
+private class FoldedText(val text: String, val starts: IntArray, val ends: IntArray)
+
+/** Lowercases [text] with [Locale.ROOT] while recording each output char's source span. */
+private fun foldCaseWithIndexMap(text: String): FoldedText {
+    val out = StringBuilder(text.length)
+    val starts = mutableListOf<Int>()
+    val ends = mutableListOf<Int>()
+    var index = 0
+    while (index < text.length) {
+        val codePoint = text.codePointAt(index)
+        val charCount = Character.charCount(codePoint)
+        val piece = text.substring(index, index + charCount).lowercase(Locale.ROOT)
+        for (char in piece) {
+            out.append(char)
+            starts += index
+            ends += index + charCount
+        }
+        index += charCount
+    }
+    return FoldedText(out.toString(), starts.toIntArray(), ends.toIntArray())
 }

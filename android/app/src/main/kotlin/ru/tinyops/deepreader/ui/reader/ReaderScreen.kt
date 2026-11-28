@@ -2,9 +2,7 @@
 
 package ru.tinyops.deepreader.ui.reader
 
-import android.app.Activity
 import android.content.Context
-import android.content.ContextWrapper
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
@@ -70,6 +68,7 @@ import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.reader.isHttpUrl
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
+import ru.tinyops.deepreader.ui.components.findActivity
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
 import ru.tinyops.deepreader.ui.theme.motionPolicy
@@ -150,6 +149,9 @@ private fun ReaderScreenContent(
             copiedUrl = null
         }
     }
+    LaunchedEffect(listState.isScrollInProgress) {
+        if (listState.isScrollInProgress) viewModel.dismissTransientOverlays()
+    }
 
     val onCopyLink: (String) -> Unit = { url ->
         clipboard.setText(AnnotatedString(url))
@@ -165,7 +167,14 @@ private fun ReaderScreenContent(
         }
     )
     val bodyStyle = remember(state.appearance) { state.appearance.bodyStyle() }
-    val env = tokenTextEnv(state, palette, interactiveActions, copiedUrl, onCopyLink)
+    val env = tokenTextEnv(
+        state = state,
+        palette = palette,
+        actions = interactiveActions,
+        copiedUrl = copiedUrl,
+        onCopyLink = onCopyLink,
+        onEmptyTap = viewModel::dismissTransientOverlays
+    )
     val scrollToTop: () -> Unit = {
         val smooth = motionPolicy(reducedMotion).smoothScroll
         scope.launch {
@@ -294,7 +303,8 @@ private fun tokenTextEnv(
     palette: ReaderPalette,
     actions: ReaderActions,
     copiedUrl: String?,
-    onCopyLink: (String) -> Unit
+    onCopyLink: (String) -> Unit,
+    onEmptyTap: () -> Unit
 ): TokenTextEnv {
     val context = LocalContext.current
     val styles = remember(palette) { TokenTextStyles.of(palette) }
@@ -302,7 +312,8 @@ private fun tokenTextEnv(
         onTokenTap = actions.onTokenTap,
         onTokenLongPress = actions.onTokenLongPress,
         onLinkTap = actions.onLinkTap ?: { url -> openExternal(context, url) },
-        onCopyLink = onCopyLink
+        onCopyLink = onCopyLink,
+        onEmptyTap = onEmptyTap
     )
     return TokenTextEnv(
         options = TokenTextOptions(
@@ -737,8 +748,8 @@ private fun StatusBody(text: String) {
 @Composable
 private fun ReaderFullscreenEffect(active: Boolean) {
     val view = LocalView.current
-    DisposableEffect(active) {
-        val window = view.context.readerActivity()?.window
+    DisposableEffect(active, view) {
+        val window = view.context.findActivity()?.window
         val controller = window?.let { WindowCompat.getInsetsController(it, view) }
         if (active) {
             controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
@@ -750,12 +761,6 @@ private fun ReaderFullscreenEffect(active: Boolean) {
             if (active) controller?.show(WindowInsetsCompat.Type.systemBars())
         }
     }
-}
-
-private tailrec fun Context.readerActivity(): Activity? = when (this) {
-    is Activity -> this
-    is ContextWrapper -> baseContext.readerActivity()
-    else -> null
 }
 
 private fun openExternal(context: Context, url: String) {

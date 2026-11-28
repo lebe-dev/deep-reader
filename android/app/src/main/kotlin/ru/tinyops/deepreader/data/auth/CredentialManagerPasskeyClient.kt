@@ -18,6 +18,10 @@ import androidx.credentials.exceptions.GetCredentialException
 import androidx.credentials.exceptions.GetCredentialProviderConfigurationException
 import androidx.credentials.exceptions.GetCredentialUnsupportedException
 import androidx.credentials.exceptions.NoCredentialException
+import androidx.credentials.exceptions.domerrors.InvalidStateError
+import androidx.credentials.exceptions.domerrors.NotAllowedError
+import androidx.credentials.exceptions.publickeycredential.CreatePublicKeyCredentialDomException
+import androidx.credentials.exceptions.publickeycredential.GetPublicKeyCredentialDomException
 import dagger.hilt.android.qualifiers.ApplicationContext
 import javax.inject.Inject
 import javax.inject.Singleton
@@ -106,35 +110,53 @@ class CredentialManagerPasskeyClient @Inject constructor(
     }
 
     /** Asks the platform for an existing passkey. */
-    private suspend fun requestCredential(activity: Activity, publicKeyJson: String): CredentialOutcome = try {
-        val request = GetCredentialRequest.Builder()
-            .addCredentialOption(GetPublicKeyCredentialOption(publicKeyJson))
-            .build()
-        val credential = CredentialManager.create(context).getCredential(activity, request).credential
-        if (credential is PublicKeyCredential) {
-            CredentialOutcome.Success(credential.authenticationResponseJson)
-        } else {
-            CredentialOutcome.Failure(PasskeyError.UNSUPPORTED)
+    private suspend fun requestCredential(activity: Activity, publicKeyJson: String): CredentialOutcome {
+        if (activity.isFinishing || activity.isDestroyed) return CredentialOutcome.Cancelled
+        return try {
+            val request = GetCredentialRequest.Builder()
+                .addCredentialOption(GetPublicKeyCredentialOption(publicKeyJson))
+                .build()
+            val credential = CredentialManager.create(context).getCredential(activity, request).credential
+            if (credential is PublicKeyCredential) {
+                CredentialOutcome.Success(credential.authenticationResponseJson)
+            } else {
+                CredentialOutcome.Failure(PasskeyError.UNSUPPORTED)
+            }
+        } catch (_: GetCredentialCancellationException) {
+            CredentialOutcome.Cancelled
+        } catch (error: GetPublicKeyCredentialDomException) {
+            if (error.domError is NotAllowedError) {
+                CredentialOutcome.Cancelled
+            } else {
+                CredentialOutcome.Failure(error.toPasskeyError())
+            }
+        } catch (error: GetCredentialException) {
+            CredentialOutcome.Failure(error.toPasskeyError())
         }
-    } catch (_: GetCredentialCancellationException) {
-        CredentialOutcome.Cancelled
-    } catch (error: GetCredentialException) {
-        CredentialOutcome.Failure(error.toPasskeyError())
     }
 
     /** Asks the platform to mint a new passkey. */
-    private suspend fun createCredential(activity: Activity, publicKeyJson: String): CredentialOutcome = try {
-        val response = CredentialManager.create(context)
-            .createCredential(activity, CreatePublicKeyCredentialRequest(publicKeyJson))
-        if (response is CreatePublicKeyCredentialResponse) {
-            CredentialOutcome.Success(response.registrationResponseJson)
-        } else {
-            CredentialOutcome.Failure(PasskeyError.UNSUPPORTED)
+    private suspend fun createCredential(activity: Activity, publicKeyJson: String): CredentialOutcome {
+        if (activity.isFinishing || activity.isDestroyed) return CredentialOutcome.Cancelled
+        return try {
+            val response = CredentialManager.create(context)
+                .createCredential(activity, CreatePublicKeyCredentialRequest(publicKeyJson))
+            if (response is CreatePublicKeyCredentialResponse) {
+                CredentialOutcome.Success(response.registrationResponseJson)
+            } else {
+                CredentialOutcome.Failure(PasskeyError.UNSUPPORTED)
+            }
+        } catch (_: CreateCredentialCancellationException) {
+            CredentialOutcome.Cancelled
+        } catch (error: CreatePublicKeyCredentialDomException) {
+            when (error.domError) {
+                is NotAllowedError -> CredentialOutcome.Cancelled
+                is InvalidStateError -> CredentialOutcome.Failure(PasskeyError.DUPLICATE)
+                else -> CredentialOutcome.Failure(error.toPasskeyError())
+            }
+        } catch (error: CreateCredentialException) {
+            CredentialOutcome.Failure(error.toPasskeyError())
         }
-    } catch (_: CreateCredentialCancellationException) {
-        CredentialOutcome.Cancelled
-    } catch (error: CreateCredentialException) {
-        CredentialOutcome.Failure(error.toPasskeyError())
     }
 
     private sealed interface BeginOutcome {
@@ -155,11 +177,13 @@ internal fun ApiError.toPasskeyError(): PasskeyError = when (this) {
     is ApiError.UnauthorizedError -> PasskeyError.REJECTED
     is ApiError.RateLimitedError -> PasskeyError.SERVER
     is ApiError.ClientError -> when (status) {
-        HTTP_NOT_IMPLEMENTED -> PasskeyError.CONFIGURATION
-        HTTP_BAD_REQUEST, HTTP_UNAUTHORIZED -> PasskeyError.REJECTED
+        HTTP_BAD_REQUEST -> PasskeyError.REJECTED
         else -> PasskeyError.SERVER
     }
-    is ApiError.ServerError -> PasskeyError.SERVER
+    is ApiError.ServerError -> when (status) {
+        HTTP_NOT_IMPLEMENTED -> PasskeyError.CONFIGURATION
+        else -> PasskeyError.SERVER
+    }
 }
 
 /** Maps a registration failure, with 409 meaning the authenticator is already registered. */
@@ -186,6 +210,10 @@ internal fun GetCredentialException.toPasskeyError(): PasskeyError = when (this)
 
 /** Maps a platform creation failure to a screen-level reason. */
 internal fun CreateCredentialException.toPasskeyError(): PasskeyError = when (this) {
+    is CreatePublicKeyCredentialDomException -> when (domError) {
+        is InvalidStateError -> PasskeyError.DUPLICATE
+        else -> PasskeyError.CONFIGURATION
+    }
     is CreateCredentialNoCreateOptionException -> PasskeyError.UNSUPPORTED
     is CreateCredentialUnsupportedException -> PasskeyError.UNSUPPORTED
     is CreateCredentialProviderConfigurationException -> PasskeyError.CONFIGURATION
@@ -193,6 +221,5 @@ internal fun CreateCredentialException.toPasskeyError(): PasskeyError = when (th
 }
 
 private const val HTTP_BAD_REQUEST = 400
-private const val HTTP_UNAUTHORIZED = 401
 private const val HTTP_CONFLICT = 409
 private const val HTTP_NOT_IMPLEMENTED = 501

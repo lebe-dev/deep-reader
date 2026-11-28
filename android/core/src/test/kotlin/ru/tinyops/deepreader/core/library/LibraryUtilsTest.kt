@@ -154,6 +154,15 @@ class LibraryUtilsTest {
         val items = listOf(meta("legacy"), meta("article"), meta("thread", sourceType = SourceType.COMMENTS))
         assertEquals(listOf("thread"), filterLibrary(items, LibraryFilter.DISCUSSIONS).map { it.id })
     }
+
+    @Test
+    fun sortsTopupQueuedAsProcessing() {
+        val items = listOf(
+            meta("pinned", status = ArticleStatus.ENRICHED, pinned = true),
+            meta("topup", status = ArticleStatus.TOPUP_QUEUED)
+        )
+        assertEquals(listOf("topup", "pinned"), sortLibrary(items, emptySet()).map { it.id })
+    }
 }
 
 private fun meta(

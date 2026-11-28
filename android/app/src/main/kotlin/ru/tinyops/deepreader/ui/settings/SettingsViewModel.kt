@@ -20,6 +20,7 @@ import ru.tinyops.deepreader.core.model.SettingsLimits
 import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.core.publish.PublishUtils
 import ru.tinyops.deepreader.data.api.ApiError
+import ru.tinyops.deepreader.data.api.ConfigResult
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.probeServer
 import ru.tinyops.deepreader.data.auth.AuthRepository
@@ -34,6 +35,7 @@ import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncResult
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
+import ru.tinyops.deepreader.ui.components.utf8ByteCount
 import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
 
 /** Sections of the settings hub, in display order. */
@@ -232,7 +234,7 @@ class SettingsViewModel @Inject constructor(
 
     /** Saves the signatures editor; an empty value restores the server default. */
     internal suspend fun applyBotWallSignatures(value: String) {
-        if (value.length > SettingsLimits.MAX_BOT_WALL_SIGNATURES_LEN) {
+        if (utf8ByteCount(value) > SettingsLimits.MAX_BOT_WALL_SIGNATURES_LEN) {
             notifyInvalid(SettingsInput.BOT_WALL_SIGNATURES)
             return
         }
@@ -292,13 +294,19 @@ class SettingsViewModel @Inject constructor(
      * the logout call cannot reach the server.
      */
     internal suspend fun signOut() {
+        if (_state.value.task != null) return
         _state.update { it.copy(task = SettingsTask.SIGN_OUT) }
-        authRepository.logout()
-        _state.update { it.copy(task = null, notice = SettingsNotice.SignedOut) }
+        try {
+            authRepository.logout()
+            _state.update { it.copy(notice = SettingsNotice.SignedOut) }
+        } finally {
+            _state.update { it.copy(task = null) }
+        }
     }
 
     /** Points the app at another server, discarding the cache of the old one. */
     internal suspend fun switchServer(rawUrl: String) {
+        if (_state.value.task != null) return
         val url = normalizeServerUrl(rawUrl)
         if (url == null) {
             notifyInvalid(SettingsInput.SERVER_URL)
@@ -306,36 +314,60 @@ class SettingsViewModel @Inject constructor(
         }
         if (url == authStore.snapshot().serverUrl) return
         _state.update { it.copy(task = SettingsTask.SWITCH_SERVER) }
-        syncWorkScheduler.cancelPeriodicSync()
-        withContext(Dispatchers.IO) { database.clearAllTables() }
-        authStore.clearAll()
-        authStore.setServerUrl(url)
-        refreshStorage()
-        _state.update { it.copy(task = null, notice = SettingsNotice.ServerSwitched) }
+        try {
+            syncEngine.runExclusive {
+                syncWorkScheduler.cancelAllSyncWork()
+                authStore.clearAll()
+                devicePrefsStore.setLastLoginUsername("")
+                withContext(Dispatchers.IO) { database.clearAllTables() }
+                authStore.setServerUrl(url)
+            }
+            refreshStorage()
+            _state.update { it.copy(notice = SettingsNotice.ServerSwitched) }
+        } finally {
+            _state.update { it.copy(task = null) }
+        }
     }
 
     /** Probes the saved server without changing the stored address. */
     internal suspend fun testConnection() {
+        if (_state.value.task != null) return
         val url = authStore.snapshot().serverUrl
         if (url.isNullOrBlank()) {
             notifyInvalid(SettingsInput.SERVER_URL)
             return
         }
         _state.update { it.copy(task = SettingsTask.TEST_CONNECTION) }
-        val notice = try {
-            api.probeServer(url)
-            SettingsNotice.ConnectionOk
-        } catch (_: ApiError) {
-            SettingsNotice.ConnectionFailed
+        try {
+            val notice = try {
+                val result = api.probeServer(url)
+                val passkeyEnabled = when (result) {
+                    is ConfigResult.Authenticated -> result.config.auth.passkeyEnabled
+                    is ConfigResult.Unauthenticated -> result.auth.passkeyEnabled
+                }
+                if (authStore.snapshot().passkeyEnabled != passkeyEnabled) {
+                    authStore.setPasskeyEnabled(passkeyEnabled)
+                }
+                SettingsNotice.ConnectionOk
+            } catch (_: ApiError) {
+                SettingsNotice.ConnectionFailed
+            }
+            _state.update { it.copy(notice = notice) }
+        } finally {
+            _state.update { it.copy(task = null) }
         }
-        _state.update { it.copy(task = null, notice = notice) }
     }
 
     internal suspend fun syncNow() {
+        if (_state.value.task != null) return
         _state.update { it.copy(task = SettingsTask.SYNC) }
-        val result = syncEngine.sync()
-        refreshStorage()
-        _state.update { it.copy(task = null, notice = result.toNotice()) }
+        try {
+            val result = syncEngine.sync()
+            refreshStorage()
+            _state.update { it.copy(notice = result.toNotice()) }
+        } finally {
+            _state.update { it.copy(task = null) }
+        }
     }
 
     internal suspend fun applyBackgroundInterval(minutes: Int) {
@@ -347,7 +379,10 @@ class SettingsViewModel @Inject constructor(
     internal suspend fun refreshStorage() {
         val stats = database.localStoreDao().cacheStats()
         val databaseBytes = withContext(Dispatchers.IO) {
-            context.getDatabasePath(DeepReaderDatabase.NAME).length()
+            val dbFile = context.getDatabasePath(DeepReaderDatabase.NAME)
+            val walFile = java.io.File("${dbFile.path}-wal")
+            val shmFile = java.io.File("${dbFile.path}-shm")
+            dbFile.length() + walFile.length() + shmFile.length()
         }
         val imageBytes = imageCacheBytes()
         _state.update {
@@ -366,20 +401,30 @@ class SettingsViewModel @Inject constructor(
 
     /** Drops cached article bodies and images, keeping the outbox and session. */
     internal suspend fun clearCache() {
+        if (_state.value.task != null) return
         _state.update { it.copy(task = SettingsTask.CLEAR_CACHE) }
-        database.localStoreDao().clearCachedPayloads()
-        clearImageCache()
-        refreshStorage()
-        _state.update { it.copy(task = null, notice = SettingsNotice.CacheCleared) }
+        try {
+            database.localStoreDao().clearCachedPayloads()
+            clearImageCache()
+            refreshStorage()
+            _state.update { it.copy(notice = SettingsNotice.CacheCleared) }
+        } finally {
+            _state.update { it.copy(task = null) }
+        }
     }
 
     /** Clears the sync cursor so the next pull is a full snapshot. */
     internal suspend fun forceFullResync() {
+        if (_state.value.task != null) return
         _state.update { it.copy(task = SettingsTask.FULL_RESYNC) }
-        database.syncStateDao().clearCursor()
-        val result = syncEngine.sync()
-        refreshStorage()
-        _state.update { it.copy(task = null, notice = result.toNotice()) }
+        try {
+            database.syncStateDao().clearCursor()
+            val result = syncEngine.sync()
+            refreshStorage()
+            _state.update { it.copy(notice = result.toNotice()) }
+        } finally {
+            _state.update { it.copy(task = null) }
+        }
     }
 
     private fun observeSnapshot() {
@@ -473,7 +518,11 @@ class SettingsViewModel @Inject constructor(
 
     private suspend fun clearImageCache() {
         withContext(Dispatchers.IO) {
-            runCatching { SingletonImageLoader.get(context).diskCache?.clear() }
+            runCatching {
+                val loader = SingletonImageLoader.get(context)
+                loader.diskCache?.clear()
+                loader.memoryCache?.clear()
+            }
         }
     }
 }

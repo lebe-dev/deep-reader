@@ -30,20 +30,29 @@ class ConnectivityNetworkMonitor @Inject constructor(
     private val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
     private val online = MutableStateFlow(connectivityManager.hasValidatedInternet())
 
+    @Volatile
+    private var currentNetwork: Network? = connectivityManager?.activeNetwork
+
     override val isOnline: StateFlow<Boolean> = online.asStateFlow()
 
     init {
-        connectivityManager?.registerDefaultNetworkCallback(
-            object : ConnectivityManager.NetworkCallback() {
-                override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
-                    online.value = capabilities.hasValidatedInternet()
-                }
+        runCatching {
+            connectivityManager?.registerDefaultNetworkCallback(
+                object : ConnectivityManager.NetworkCallback() {
+                    override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
+                        currentNetwork = network
+                        online.value = capabilities.hasValidatedInternet()
+                    }
 
-                override fun onLost(network: Network) {
-                    online.value = connectivityManager.hasValidatedInternet()
+                    override fun onLost(network: Network) {
+                        if (network == currentNetwork) {
+                            currentNetwork = null
+                            online.value = false
+                        }
+                    }
                 }
-            }
-        )
+            )
+        }
     }
 }
 

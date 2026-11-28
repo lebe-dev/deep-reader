@@ -15,6 +15,7 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.staticCompositionLocalOf
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalInspectionMode
 
 /**
  * Whether the OS animation scale is turned off. Screens use it to collapse
@@ -42,6 +43,7 @@ fun DeepReaderTheme(variant: ThemeVariant = ThemeVariant.LIGHT, content: @Compos
 /** Reads the OS reduced-motion preference and keeps it current while composed. */
 @Composable
 fun rememberReducedMotion(): Boolean {
+    if (LocalInspectionMode.current) return false
     val resolver = LocalContext.current.contentResolver
     var reducedMotion by remember(resolver) { mutableStateOf(readReducedMotion(resolver)) }
     DisposableEffect(resolver) {
@@ -50,12 +52,16 @@ fun rememberReducedMotion(): Boolean {
                 reducedMotion = readReducedMotion(resolver)
             }
         }
-        resolver.registerContentObserver(
-            Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
-            false,
-            observer
-        )
-        onDispose { resolver.unregisterContentObserver(observer) }
+        val registered = runCatching {
+            resolver.registerContentObserver(
+                Settings.Global.getUriFor(Settings.Global.ANIMATOR_DURATION_SCALE),
+                false,
+                observer
+            )
+        }.isSuccess
+        onDispose {
+            if (registered) runCatching { resolver.unregisterContentObserver(observer) }
+        }
     }
     return reducedMotion
 }
