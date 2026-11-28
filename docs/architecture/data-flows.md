@@ -1,6 +1,6 @@
 # Data Flows
 
-## 1. Ingestion and Two-Stage Enrichment Pipeline
+## 1. Server Ingestion and Two-Stage Enrichment Pipeline
 
 ```mermaid
 stateDiagram-v2
@@ -37,20 +37,80 @@ stateDiagram-v2
    - `full` mode resets the article to `fetched` and re-runs enrichment from scratch.
    - `topup` mode sets `topup_queued`, identifies token spans not covered by existing sentence translations, and merges new translations into the existing payload.
 
-## 2. Vocabulary Capture and Reader Overlay
+## 2. On-Device Ingestion and Enrichment (Standalone Mode)
 
-1. **Passive capture**: Tapping an annotated word or phrase in the reader records a lookup event locally (`applyTranslationLocally`), inserts/updates the `vocab_entries` cache in IndexedDB, and queues a `lookup` event in the outbox.
-2. **Manual save**: Long-pressing or right-clicking any word (or selecting a phrase range) creates a `manual_lookup` outbox entry. When online, the sync drain calls `POST /api/translate` to fetch an in-context translation and persists the entry.
-3. **Matching & overlay**: Entries are keyed canonically (`internal/vocab`, `frontend/src/lib/vocab/key.ts`) by dictionary lemma (falling back to lowercased surface text). During future article enrichments, known lemmas are excluded from model prompts, and the reader overlays saved vocabulary hints directly onto matching tokens.
-4. **Deletion**: Deleting a word at `/words` creates a soft-delete tombstone (`vocab_delete`), which is synced to the server and pruned after its retention window.
+Standalone mode runs the same state machine on the device, with Room as the only source of truth:
 
-## 3. Offline-First Sync
+```mermaid
+stateDiagram-v2
+    [*] --> queued: addByUrl in LOCAL
+    [*] --> fetched: addText in LOCAL
+    queued --> fetching: LocalPipelineWorker claims row
+    fetching --> fetch_failed: Network or parse error
+    fetching --> blocked: Bot-wall signature matched
+    fetching --> fetched: Extracted, normalized, tokenized, lemmatized
+    fetched --> enriching: Summary and chunked enrichment
+    enriching --> enrich_failed: Permanent error or retries exhausted
+    enriching --> enriched: All chunks validated and merged
+    enriched --> topup_queued: Re-enrich top-up
+    enriched --> fetched: Re-enrich full
+    topup_queued --> enriched: Gaps merged
+    fetch_failed --> queued: Retry
+    blocked --> queued: Retry
+    enrich_failed --> fetched: Retry resumes remaining chunks
+```
 
-1. On app load, focus, reconnect, or periodic timer, the sync engine drains the IndexedDB `outbox` (batched `lookup` events first, then FIFO for progress, thread collapse, settings, article actions, and manual lookups).
-2. After draining, it calls `GET /api/config?since=<last_server_time>` to pull server changes and updates local IndexedDB tables.
+1. **Adding content**: `addByUrl` normalizes the link, deduplicates by `url_hash`, inserts a pinned `queued` row, and schedules `LocalPipelineWorker`. `addText` derives a title, detects Markdown, tokenizes and lemmatizes immediately, and writes metadata plus a readable payload as `fetched`, so pasted text can be opened before any network call.
+2. **Fetch stage**: the worker extracts through `LocalExtractorRouter`: Hacker News threads from the Algolia items API rendered as Markdown, otherwise `markdown.new` within the local daily budget with a `Readability4J` fallback. It checks bot-wall signatures on web content, decodes entities, optionally cleans the body through the active provider, tokenizes and lemmatizes, saves the payload as `fetched`, prefetches Markdown images, and continues into enrichment in the same run.
+3. **Enrich stage**: the worker generates a summary, loads the known vocabulary, splits the tokens into chunks, and annotates each uncovered chunk. It commits the merged enrichment and the `Translating (done/total)` stage to Room after every chunk, so a cancelled run resumes at the first uncovered chunk. The final commit stamps `enriched`, `enriched_at`, `llm_model`, `enrichment_version`, and the coverage.
+4. **Top-up**: uncovered spans are widened to whole sentences and only the gaps are sent to the provider; the answer is merged into the stored enrichment.
+5. **Failures**: a permanent error or an exhausted retry budget keeps completed chunks, sets `enrich_failed`, and stores the error and the truncated provider output for offline inspection. A retry resumes at the failed chunk.
+6. **Translation queue**: a manually saved term without a translation joins `pending_translations`; `LocalTranslationWorker` drains the queue through the same provider client and writes the answer back into `vocab_entries`.
+
+## 3. Vocabulary Capture and Reader Overlay
+
+1. **Passive capture**: Tapping an annotated word or phrase in the reader records a lookup event. Server mode merges the entry locally and queues a `lookup` event in the outbox; standalone mode counts the span through `local_lookup_dedupe` and increments the stored count directly.
+2. **Manual save**: Long-pressing or right-clicking any word (or selecting a phrase range) saves the term at once. Server mode queues a `manual_lookup` when no translation is known and the drain calls `POST /api/translate`; standalone mode inserts a `pending_translations` row and schedules the translation worker.
+3. **Matching & overlay**: Entries are keyed canonically (`internal/vocab`, `frontend/src/lib/vocab/key.ts`, `core/vocab/VocabKey.kt`) by dictionary lemma (falling back to lowercased surface text). During future article enrichments, known lemmas are excluded from model prompts, and the reader overlays saved vocabulary hints directly onto matching tokens.
+4. **Deletion**: Deleting a word at `/words` removes the local entry, queues a soft-delete tombstone (`vocab_delete`) in server mode, and drops any pending translation in standalone mode.
+
+## 4. Offline-First Sync (Server Mode)
+
+1. On app load, foreground, reconnect, mode change, or the periodic timer, the sync engine drains the outbox (batched `lookup` events first, then FIFO for progress, thread collapse, settings, article actions, and manual lookups).
+2. After draining, it calls `GET /api/config?since=<last_server_time>` to pull server changes and updates the local Room tables. A full pull also removes articles absent from the server.
 3. Reading progress (`PUT /api/articles/:id/progress`) and folded discussion branches (`PUT /api/articles/:id/collapse`) use last-write-wins semantics by client timestamp.
+4. After a Markdown payload is committed, the client prefetches its images into the persistent image cache, so the article stays readable with its images offline.
+5. Standalone mode never reaches the server: the same triggers wake the on-device pipeline and the translation worker when Room holds queued work.
 
-## 4. Public Page Publishing
+## 5. Mode Transitions
+
+### Server to standalone
+
+1. The pre-flight reports cached and total articles, missing bodies, outbox size, and connectivity.
+2. The migration optionally syncs pending changes and downloads the missing bodies plus their images while the session is still valid.
+3. It cancels both sync workers, attempts a best-effort logout with a two-second cap, and commits one transaction: untranslated `manual_lookup` rows become `pending_translations`, the outbox, cursor, server info, Sentry config, and public links are cleared, and `url_hash` is rebuilt from the source URL or the pasted text.
+4. The credentials switch to `LOCAL` non-cancellably after the transaction. Article bodies, progress, folded branches, vocabulary, settings, and cached images stay untouched.
+
+### Standalone to server, merge
+
+1. `ServerConnectService` probes, sets up, or logs in against the candidate server through a client bound to that address, so the local library is not cleared by a failed attempt.
+2. Every local article is uploaded through `POST /api/articles/import` with its text, tokens, enrichment, summary, model, and timestamps. A `201` insert and a `200` dedupe hit both return the canonical server article. An oversized body, an article without text or tokens, or a server without the endpoint falls back to `POST /api/articles`, which ingests and enriches it again.
+3. The local pin, reading progress, and folded branches are replayed against the returned server id.
+4. Vocabulary is uploaded as idempotent lookup events in batches, and the reading and prompt settings are optionally patched.
+5. Only after every step succeeds does the client cancel local work, clear pending translations, lookup dedupe rows, the outbox, and the sync cursor, write the session, schedule periodic sync, and run a full sync. Any failure stops before this step, so nothing is deleted locally.
+
+### Standalone to server, start fresh
+
+One transaction clears the library, vocabulary, pending queues, lookup dedupe rows, sync state, and outbox; the session is written next and a full sync starts from the server library.
+
+## 6. Backup Export and Restore
+
+1. The user picks a destination through `ActivityResultContracts.CreateDocument("application/zip")`. The exporter streams `manifest.json`, `settings.json`, `providers.json`, `vocab.json`, `lookups.json`, and one `articles/<id>.json` entry per article, so heap follows the largest single body.
+2. The archive contains library data, synced settings, device preferences, provider metadata, and counted lookup spans. It never contains the session token, the server URL, the account name, or provider API keys.
+3. On import the client validates the manifest and entry names, rejects oversized or unexpected entries, and previews the article, word, and provider counts.
+4. Merge keeps the local library and resolves conflicts per row: articles by `url_hash` or stored id with the local enriched body winning, progress and folded branches by timestamp, vocabulary by entry key with the higher count and the newest detail. Replace clears the library tables and restores the archive inside one transaction.
+
+## 7. Public Page Publishing
 
 1. `POST /api/articles/:id/publish` renders an enriched article into a self-contained HTML file with Open Graph metadata (`internal/publish`) and stores a record in `publications` with an unguessable token and configured TTL.
 2. `GET /p/:token` serves the static HTML file without authentication while valid, or `404` once expired or revoked (`DELETE /api/articles/:id/publish`).
