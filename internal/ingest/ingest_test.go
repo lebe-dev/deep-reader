@@ -7,6 +7,7 @@ import (
 	"sync/atomic"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"deep-reader/internal/config"
 	"deep-reader/internal/ingest"
@@ -323,7 +324,7 @@ func TestAddText_New(t *testing.T) {
 	ing := ingest.New(cfg, st, wk, nil)
 
 	const body = "First line is the title\nSecond paragraph with the body."
-	art, err := ing.AddText(context.Background(), "", "", body)
+	art, err := ing.AddText(context.Background(), "", "", body, ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText: unexpected error: %v", err)
 	}
@@ -346,9 +347,13 @@ func TestAddText_New(t *testing.T) {
 	if art.Title != "First line is the title" {
 		t.Errorf("derived title: got %q", art.Title)
 	}
-	// Plain prose is classified as plain (not Markdown).
+	// Plain prose is classified as plain (not Markdown) and stays an ordinary
+	// article, the default content kind.
 	if art.ContentFormat != model.ContentFormatPlain {
 		t.Errorf("content format: got %q, want %q", art.ContentFormat, model.ContentFormatPlain)
+	}
+	if art.SourceType != model.SourceTypeArticle {
+		t.Errorf("source type: got %q, want %q", art.SourceType, model.SourceTypeArticle)
 	}
 
 	// Persisted and retrievable under its content hash.
@@ -366,7 +371,7 @@ func TestAddText_MarkdownFormat(t *testing.T) {
 	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, nil)
 
 	const body = "# Title\n\nIntro paragraph.\n\n- one\n- two\n- three"
-	art, err := ing.AddText(context.Background(), "Title", "", body)
+	art, err := ing.AddText(context.Background(), "Title", "", body, ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText: unexpected error: %v", err)
 	}
@@ -385,7 +390,7 @@ func TestAddText_SourceURL(t *testing.T) {
 	ing := ingest.New(defaultCfg(), st, wk, nil)
 
 	// A valid source URL is normalized (utm_* stripped) and its host recorded.
-	art, err := ing.AddText(context.Background(), "T", "https://Example.com/post?utm_source=x", "Body text")
+	art, err := ing.AddText(context.Background(), "T", "https://Example.com/post?utm_source=x", "Body text", ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText: %v", err)
 	}
@@ -397,12 +402,12 @@ func TestAddText_SourceURL(t *testing.T) {
 	}
 
 	// An invalid source URL is rejected (no host) before a record is created.
-	if _, err := ing.AddText(context.Background(), "", "not a url", "Other text"); err == nil {
+	if _, err := ing.AddText(context.Background(), "", "not a url", "Other text", ports.AddTextOptions{}); err == nil {
 		t.Fatal("AddText: expected error for invalid source URL")
 	}
 
 	// An empty source URL is fine — the article just has no source metadata.
-	plain, err := ing.AddText(context.Background(), "", "", "Plain text")
+	plain, err := ing.AddText(context.Background(), "", "", "Plain text", ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText (no URL): %v", err)
 	}
@@ -416,7 +421,7 @@ func TestAddText_DedupAndEmpty(t *testing.T) {
 	wk := &fakeWorker{}
 	ing := ingest.New(defaultCfg(), st, wk, nil)
 
-	first, err := ing.AddText(context.Background(), "Custom title", "", "Same content")
+	first, err := ing.AddText(context.Background(), "Custom title", "", "Same content", ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText first: %v", err)
 	}
@@ -425,7 +430,7 @@ func TestAddText_DedupAndEmpty(t *testing.T) {
 	}
 
 	// Same text → dedup hit returns the existing article.
-	second, err := ing.AddText(context.Background(), "", "", "Same content")
+	second, err := ing.AddText(context.Background(), "", "", "Same content", ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText second: %v", err)
 	}
@@ -434,8 +439,100 @@ func TestAddText_DedupAndEmpty(t *testing.T) {
 	}
 
 	// Empty text is rejected before any record is created.
-	if _, err := ing.AddText(context.Background(), "", "", "   "); err == nil {
+	if _, err := ing.AddText(context.Background(), "", "", "   ", ports.AddTextOptions{}); err == nil {
 		t.Fatal("AddText: expected error for empty text")
+	}
+}
+
+func TestAddText_AudioTranscript(t *testing.T) {
+	st := newFakeStore()
+	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, nil)
+
+	// A short transcript carries a single timestamp link, below the prose
+	// heuristic's inline-signal threshold, so only the forced format keeps it
+	// Markdown.
+	const body = "Welcome to the talk.\n\n[00:00](https://youtu.be/abc?t=0) Intro."
+	opts := ports.AddTextOptions{
+		Author:     "  Example Channel  ",
+		SourceType: model.SourceTypeAudio,
+	}
+	art, err := ing.AddText(context.Background(), "Talk", "https://www.YouTube.com/watch?v=abc&t=42", body, opts)
+	if err != nil {
+		t.Fatalf("AddText: %v", err)
+	}
+	if art.SourceType != model.SourceTypeAudio {
+		t.Errorf("source type: got %q, want %q", art.SourceType, model.SourceTypeAudio)
+	}
+	if art.ContentFormat != model.ContentFormatMarkdown {
+		t.Errorf("content format: got %q, want %q", art.ContentFormat, model.ContentFormatMarkdown)
+	}
+	if art.Author != "Example Channel" {
+		t.Errorf("author: got %q, want %q", art.Author, "Example Channel")
+	}
+	if art.SourceDomain != "www.youtube.com" {
+		t.Errorf("source domain: got %q, want %q", art.SourceDomain, "www.youtube.com")
+	}
+
+	// Identical text deduplicates to the same record, like pasted prose.
+	dup, err := ing.AddText(context.Background(), "Other title", "", body, opts)
+	if err != nil {
+		t.Fatalf("AddText (dedup): %v", err)
+	}
+	if dup.ID != art.ID {
+		t.Errorf("dedup miss: got %q, want %q", dup.ID, art.ID)
+	}
+	if len(st.byID) != 1 {
+		t.Errorf("stored articles: got %d, want 1", len(st.byID))
+	}
+}
+
+func TestAddText_AuthorCapped(t *testing.T) {
+	st := newFakeStore()
+	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, nil)
+
+	long := strings.Repeat("é", 250)
+	art, err := ing.AddText(context.Background(), "T", "", "Body text", ports.AddTextOptions{Author: long})
+	if err != nil {
+		t.Fatalf("AddText: %v", err)
+	}
+	if !utf8.ValidString(art.Author) {
+		t.Errorf("author is not valid UTF-8: %q", art.Author)
+	}
+	if n := utf8.RuneCountInString(art.Author); n != 200 {
+		t.Errorf("author length: got %d runes, want 200", n)
+	}
+	if art.Author != strings.Repeat("é", 200) {
+		t.Errorf("author was not capped at the first 200 runes")
+	}
+
+	stored, err := st.GetArticleByHash(context.Background(), art.URLHash)
+	if err != nil {
+		t.Fatalf("GetArticleByHash: %v", err)
+	}
+	if stored.Author != art.Author {
+		t.Errorf("stored author: got %q, want %q", stored.Author, art.Author)
+	}
+}
+
+func TestAddText_InvalidSourceType(t *testing.T) {
+	st := newFakeStore()
+	wk := &fakeWorker{}
+	ing := ingest.New(defaultCfg(), st, wk, nil)
+
+	for _, sourceType := range []string{"video", model.SourceTypeComments, "Audio"} {
+		_, err := ing.AddText(context.Background(), "T", "", "Body text", ports.AddTextOptions{SourceType: sourceType})
+		if err == nil {
+			t.Fatalf("source_type %q: expected an error", sourceType)
+		}
+		if !strings.Contains(err.Error(), "unsupported source_type") {
+			t.Errorf("source_type %q: error = %q, want it to mention unsupported source_type", sourceType, err)
+		}
+	}
+	if len(st.byID) != 0 {
+		t.Errorf("rejected source types stored %d articles, want 0", len(st.byID))
+	}
+	if n := wk.notified.Load(); n != 0 {
+		t.Errorf("worker notified %d times for rejected requests, want 0", n)
 	}
 }
 
@@ -587,7 +684,7 @@ func TestAddText_NewArticleIsPinned(t *testing.T) {
 	st := newFakeStore()
 	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, nil)
 
-	art, err := ing.AddText(context.Background(), "T", "", "Some pasted body text.")
+	art, err := ing.AddText(context.Background(), "T", "", "Some pasted body text.", ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText: %v", err)
 	}
@@ -861,7 +958,7 @@ func TestAddText_AnnotatesTokensWithLemmas(t *testing.T) {
 	lem := stubLemmatizer{dict: map[string]string{"children": "child", "ran": "run"}}
 	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, lem)
 
-	art, err := ing.AddText(context.Background(), "T", "", "The children ran home")
+	art, err := ing.AddText(context.Background(), "T", "", "The children ran home", ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText: %v", err)
 	}
@@ -887,7 +984,7 @@ func TestAddText_WithoutLemmatizerStillTokenizes(t *testing.T) {
 	st := newFakeStore()
 	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, nil)
 
-	art, err := ing.AddText(context.Background(), "T", "", "The children ran home")
+	art, err := ing.AddText(context.Background(), "T", "", "The children ran home", ports.AddTextOptions{})
 	if err != nil {
 		t.Fatalf("AddText: %v", err)
 	}

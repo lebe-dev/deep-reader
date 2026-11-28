@@ -153,16 +153,24 @@ func (ing *Ingestor) Add(ctx context.Context, rawURL string) (*model.Article, er
 // It tokenizes the text, persists the article already in status=fetched (with
 // its content saved to the database), and notifies the worker, which runs the
 // enrich stage asynchronously. title is optional; when empty a heading is
-// derived from the first line of text. sourceURL is optional metadata — a link
+// derived from the first line of text. sourceURL is optional metadata - a link
 // back to the original article; when set it is normalized and its host recorded
 // as the source domain (the text is still used verbatim, never fetched).
+// opts.Author is an optional credit trimmed and capped at 200 runes.
+// opts.SourceType selects the content kind: empty or "article" for pasted prose,
+// "audio" for a transcript, which is always stored as Markdown so its timestamp
+// links and chapter headings render.
 //
 // Dedup is by a SHA-256 of the text (prefixed so it cannot collide with a URL
 // hash). A matching article at the current enrichment version is returned as-is.
-func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string) (*model.Article, error) {
+func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string, opts ports.AddTextOptions) (*model.Article, error) {
 	text = strings.TrimSpace(text)
 	if text == "" {
 		return nil, fmt.Errorf("ingest: empty text")
+	}
+	sourceType, err := resolveTextSourceType(opts.SourceType)
+	if err != nil {
+		return nil, err
 	}
 	title = strings.TrimSpace(title)
 	if title == "" {
@@ -199,6 +207,14 @@ func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string)
 		return nil, fmt.Errorf("ingest: dedup lookup: %w", err)
 	}
 
+	// A transcript is rendered as structure regardless of how many inline
+	// Markdown signals it happens to contain: a short one may hold a single
+	// timestamp link, which the prose heuristic would classify as plain.
+	contentFormat := markdown.DetectFormat(text)
+	if sourceType == model.SourceTypeAudio {
+		contentFormat = model.ContentFormatMarkdown
+	}
+
 	now := time.Now().UTC()
 	article := &model.Article{
 		ID:                ulid.Make().String(),
@@ -206,9 +222,11 @@ func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string)
 		SourceURL:         sourceURL,
 		SourceDomain:      sourceDomain,
 		Title:             title,
+		Author:            capAuthor(opts.Author),
 		Status:            model.StatusFetched,
 		OriginalText:      text,
-		ContentFormat:     markdown.DetectFormat(text),
+		ContentFormat:     contentFormat,
+		SourceType:        sourceType,
 		Tokens:            lemma.Apply(ing.lem, tokenize.Tokenize(text)),
 		EnrichmentVersion: ing.cfg.EnrichmentVersion,
 		// Same as [Ingestor.Add]: a newly added article starts pinned.
@@ -234,6 +252,33 @@ func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string)
 	ing.worker.Notify()
 
 	return article, nil
+}
+
+// maxAuthorRunes bounds the stored author credit so a runaway client cannot fill
+// the row with a display-only label. Truncation keeps whole runes.
+const maxAuthorRunes = 200
+
+// resolveTextSourceType validates the source type of a text-ingestion request
+// and returns the value to store. An empty value means an ordinary article.
+func resolveTextSourceType(sourceType string) (string, error) {
+	switch sourceType {
+	case "", model.SourceTypeArticle:
+		return model.SourceTypeArticle, nil
+	case model.SourceTypeAudio:
+		return model.SourceTypeAudio, nil
+	default:
+		return "", fmt.Errorf("ingest: unsupported source_type %q", sourceType)
+	}
+}
+
+// capAuthor trims the author credit and truncates it to maxAuthorRunes whole
+// runes, so a multi-byte character is never split.
+func capAuthor(author string) string {
+	author = strings.TrimSpace(author)
+	if r := []rune(author); len(r) > maxAuthorRunes {
+		return strings.TrimSpace(string(r[:maxAuthorRunes]))
+	}
+	return author
 }
 
 // requeue re-runs the pipeline for an already-stored article whose enrichment

@@ -25,8 +25,8 @@ func sendError(c fiber.Ctx, status int, msg string) error {
 //
 // Add no longer fetches content (that happens asynchronously in the worker, so
 // fetch failures surface as the fetch_failed stage on the article rather than
-// here). The only client error Add can return is a malformed URL; everything
-// else is a server-side failure (5xx).
+// here). The client errors Add can return are a malformed URL and an
+// unsupported source_type; everything else is a server-side failure (5xx).
 func mapAddError(err error) (status int, msg string) {
 	if errors.Is(err, ports.ErrNotFound) {
 		return fiber.StatusNotFound, "not found"
@@ -36,6 +36,9 @@ func mapAddError(err error) (status int, msg string) {
 	// dedicated helper below.
 	if isBadURL(err) {
 		return fiber.StatusBadRequest, "invalid URL"
+	}
+	if err != nil && strings.Contains(err.Error(), "unsupported source_type") {
+		return fiber.StatusBadRequest, "unsupported source_type"
 	}
 	return fiber.StatusInternalServerError, "failed to add the article"
 }
