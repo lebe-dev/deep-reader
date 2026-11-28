@@ -25,30 +25,73 @@ import androidx.compose.ui.text.input.KeyboardType
 import androidx.compose.ui.unit.dp
 import ru.tinyops.deepreader.BuildConfig
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
 
-/** Account, server address, connection actions, background interval, and app version. */
+/**
+ * Account and server controls in server mode, the standalone notice in local
+ * mode, and the shared offline image prefetch toggles in both modes.
+ *
+ * The standalone switch and the connect action are host callbacks: the screen
+ * only offers them, and the caller decides where the flow leads.
+ */
 @Composable
 internal fun DeviceSettingsSection(
     state: SettingsUiState,
     onEvent: (SettingsEvent) -> Unit,
-    modifier: Modifier = Modifier
+    modifier: Modifier = Modifier,
+    onSwitchToStandalone: (() -> Unit)? = null,
+    onConnectToServer: (() -> Unit)? = null
 ) {
+    val local = state.mode == AppMode.LOCAL
     SettingsSectionScaffold(modifier = modifier) {
         SettingsSectionHeader(
             title = stringResource(R.string.settings_device_title),
             description = stringResource(R.string.settings_device_description)
         )
-        AccountCard(state = state, onEvent = onEvent)
-        ServerUrlCard(state = state, onEvent = onEvent)
-        ConnectionCard(state = state, onEvent = onEvent)
-        BackgroundSyncCard(minutes = state.devicePrefs.backgroundSyncIntervalMinutes, onEvent = onEvent)
+        if (local) {
+            StandaloneCard(onConnectToServer = onConnectToServer)
+        } else {
+            AccountCard(state = state, onEvent = onEvent)
+            ServerUrlCard(state = state, onEvent = onEvent)
+            ConnectionCard(state = state, onEvent = onEvent)
+            BackgroundSyncCard(minutes = state.devicePrefs.backgroundSyncIntervalMinutes, onEvent = onEvent)
+            onSwitchToStandalone?.let { StandaloneSwitchCard(onSwitch = it) }
+        }
+        PrefetchCard(state = state, onEvent = onEvent)
         SettingsGroupCard {
             Text(
                 text = stringResource(R.string.settings_app_version, BuildConfig.VERSION_NAME),
                 style = MaterialTheme.typography.bodySmall,
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
+        }
+    }
+}
+
+@Composable
+private fun StandaloneCard(onConnectToServer: (() -> Unit)?) {
+    SettingsGroupCard {
+        Text(
+            text = stringResource(R.string.settings_device_standalone),
+            style = MaterialTheme.typography.bodyLarge
+        )
+        SettingsHint(stringResource(R.string.settings_device_standalone_body))
+        if (onConnectToServer != null) {
+            OutlinedButton(onClick = onConnectToServer) {
+                Text(text = stringResource(R.string.settings_device_connect_server))
+            }
+        }
+    }
+}
+
+@Composable
+private fun StandaloneSwitchCard(onSwitch: () -> Unit) {
+    SettingsGroupCard {
+        SettingsLabel(stringResource(R.string.settings_device_switch_standalone))
+        SettingsHint(stringResource(R.string.settings_device_switch_standalone_hint))
+        OutlinedButton(onClick = onSwitch) {
+            Text(text = stringResource(R.string.settings_device_switch_standalone))
         }
     }
 }
@@ -151,6 +194,25 @@ private fun BackgroundSyncCard(minutes: Int, onEvent: (SettingsEvent) -> Unit) {
             }
         )
         SettingsHint(stringResource(R.string.settings_background_sync_hint))
+    }
+}
+
+@Composable
+private fun PrefetchCard(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
+    SettingsGroupCard(title = stringResource(R.string.settings_prefetch_title)) {
+        SettingsSwitchRow(
+            label = stringResource(R.string.settings_prefetch_images),
+            description = stringResource(R.string.settings_prefetch_images_hint),
+            checked = state.devicePrefs.prefetchImages,
+            onCheckedChange = { onEvent(SettingsEvent.Device.SetPrefetchImages(it)) }
+        )
+        SettingsSwitchRow(
+            label = stringResource(R.string.settings_prefetch_wifi_only),
+            description = stringResource(R.string.settings_prefetch_wifi_only_hint),
+            checked = state.devicePrefs.prefetchImagesWifiOnly,
+            onCheckedChange = { onEvent(SettingsEvent.Device.SetPrefetchImagesWifiOnly(it)) },
+            enabled = state.devicePrefs.prefetchImages
+        )
     }
 }
 

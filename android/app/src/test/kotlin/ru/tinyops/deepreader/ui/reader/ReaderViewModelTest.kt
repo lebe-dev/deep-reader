@@ -33,6 +33,7 @@ import org.robolectric.annotation.Config
 import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.DifficultWord
 import ru.tinyops.deepreader.core.model.Enrichment
+import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.LookupKind
 import ru.tinyops.deepreader.core.model.Phrase
 import ru.tinyops.deepreader.core.model.PhraseType
@@ -48,8 +49,12 @@ import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.VocabEntryEntity
 import ru.tinyops.deepreader.data.db.toModel
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
@@ -57,6 +62,7 @@ import ru.tinyops.deepreader.data.repo.VocabRepository
 import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
+import ru.tinyops.deepreader.data.sync.PassThroughCipher
 import ru.tinyops.deepreader.data.sync.RecordingSyncErrorReporter
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncHarness
@@ -86,6 +92,8 @@ class ReaderViewModelTest {
     private lateinit var networkMonitor: FakeNetworkMonitor
     private lateinit var scope: CoroutineScope
     private lateinit var viewModel: ReaderViewModel
+    private lateinit var localProviders: LocalLlmProviderStore
+    private lateinit var pipelineScheduler: FakeLocalPipelineScheduler
 
     @Before
     fun setUp() {
@@ -111,12 +119,13 @@ class ReaderViewModelTest {
         val outboxWriter = OutboxWriter(database, scheduler)
         settingsRepository = SettingsRepository(database, outboxWriter, harness.authStore)
         val chat = testChatClient(database, tempFolder.root, scope)
+        pipelineScheduler = FakeLocalPipelineScheduler()
         articleRepository = ArticleRepository(
             database,
             harness.api,
             outboxWriter,
             harness.authStore,
-            FakeLocalPipelineScheduler()
+            pipelineScheduler
         )
         vocabRepository = VocabRepository(
             database,
@@ -129,6 +138,12 @@ class ReaderViewModelTest {
         )
         devicePrefs = DevicePrefsStore(
             createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
+        )
+        localProviders = LocalLlmProviderStore(
+            database.localProviderDao(),
+            EncryptedProviderSecretsStore(
+                createEncryptedProviderSecretsDataStore(File(tempFolder.root, "secrets.enc"), PassThroughCipher, scope)
+            )
         )
         networkMonitor = FakeNetworkMonitor(online = true)
     }
@@ -393,6 +408,50 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun localModeWithoutAProviderBlocksReEnrichment() = runTest(dispatcher) {
+        seedPayload()
+        harness.authStore.setMode(AppMode.LOCAL)
+        start()
+        val ready = awaitState { it.load is ReaderLoad.Ready && it.mode == AppMode.LOCAL && !it.hasActiveLocalProvider }
+        assertFalse(ready.hasActiveLocalProvider)
+
+        viewModel.reEnrich(ReEnrichMode.TOPUP)
+        runCurrent()
+
+        assertEquals(0, database.outboxDao().count())
+        assertEquals(ArticleStatus.ENRICHED, database.articleMetaDao().getById(ARTICLE_ID)?.status)
+        assertTrue(viewModel.overlays.value.localMode)
+        assertFalse(viewModel.overlays.value.hasActiveLocalProvider)
+    }
+
+    @Test
+    fun localModeWithAProviderQueuesReEnrichmentOffline() = runTest(dispatcher) {
+        seedPayload()
+        harness.authStore.setMode(AppMode.LOCAL)
+        createLocalProvider()
+        networkMonitor.isOnline.value = false
+        start()
+        awaitState { it.load is ReaderLoad.Ready && it.hasActiveLocalProvider }
+
+        try {
+            viewModel.reEnrich(ReEnrichMode.TOPUP)
+            awaitStatus(ArticleStatus.TOPUP_QUEUED)
+
+            assertEquals(1, pipelineScheduler.pipelineRequests)
+            assertTrue(viewModel.overlays.value.hasActiveLocalProvider)
+        } finally {
+            viewModel.viewModelScope.cancel()
+        }
+    }
+
+    @Test
+    fun theProviderHintOnlyAppearsInLocalModeWithoutAProvider() {
+        assertTrue(providerHintVisible(localMode = true, hasActiveLocalProvider = false))
+        assertFalse(providerHintVisible(localMode = true, hasActiveLocalProvider = true))
+        assertFalse(providerHintVisible(localMode = false, hasActiveLocalProvider = false))
+    }
+
+    @Test
     fun topUpOfflineKeepsTheBodyAndBannersTheQueuedStage() = runTest(dispatcher) {
         seedPayload()
         networkMonitor.isOnline.value = false
@@ -511,7 +570,9 @@ class ReaderViewModelTest {
             settingsRepository = settingsRepository,
             devicePrefsStore = devicePrefs,
             networkMonitor = networkMonitor,
-            syncEngine = syncEngine
+            syncEngine = syncEngine,
+            authStore = harness.authStore,
+            localProviders = localProviders
         )
         backgroundScope.launch { viewModel.state.collect { } }
         backgroundScope.launch { viewModel.overlays.collect { } }
@@ -537,6 +598,18 @@ class ReaderViewModelTest {
 
     private fun rawPayloadEntity(status: String): ArticlePayloadEntity =
         payloadEntity().copy(status = status, enrichment = null, enrichmentCoverage = 0.0)
+
+    private suspend fun createLocalProvider() {
+        localProviders.create(
+            LlmProviderCreateRequest(
+                name = "Local",
+                baseUrl = "http://localhost:11434/v1",
+                model = "llama3",
+                forceJsonObject = false,
+                apiKey = null
+            )
+        )
+    }
 
     private suspend fun seedVocabWord(lemma: String, translation: String) {
         database.vocabDao().upsert(
@@ -621,6 +694,11 @@ class ReaderViewModelTest {
 
     private suspend fun TestScope.awaitProgress(predicate: (Progress?) -> Boolean) =
         awaitSuspending({ database.progressDao().getById(ARTICLE_ID)?.toModel() }, predicate)
+
+    private suspend fun TestScope.awaitStatus(status: String) = awaitSuspending(
+        { database.articleMetaDao().getById(ARTICLE_ID)?.status },
+        { it == status }
+    )
 
     private suspend fun TestScope.awaitOutbox(
         kind: OutboxKind,

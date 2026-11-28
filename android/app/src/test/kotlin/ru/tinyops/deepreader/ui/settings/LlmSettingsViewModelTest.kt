@@ -15,6 +15,7 @@ import kotlinx.coroutines.runBlocking
 import kotlinx.coroutines.test.StandardTestDispatcher
 import kotlinx.coroutines.test.resetMain
 import kotlinx.coroutines.test.setMain
+import okhttp3.OkHttpClient
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -23,14 +24,19 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.ServerInfo
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.local.ChatCompletionsClient
 import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
+import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
+import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.repo.LlmProviderRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
@@ -49,17 +55,20 @@ class LlmSettingsViewModelTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
+    private val dispatcher = StandardTestDispatcher()
     private lateinit var harness: SyncHarness
     private lateinit var scope: CoroutineScope
     private lateinit var network: FakeNetworkMonitor
     private lateinit var settingsRepository: SettingsRepository
+    private lateinit var devicePrefs: DevicePrefsStore
+    private lateinit var localStore: LocalLlmProviderStore
     private lateinit var viewModel: LlmSettingsViewModel
 
     private val database get() = harness.database
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(StandardTestDispatcher())
+        Dispatchers.setMain(dispatcher)
         harness = SyncHarness(File(tempFolder.root, "llm"))
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         network = FakeNetworkMonitor(online = true)
@@ -68,16 +77,24 @@ class LlmSettingsViewModelTest {
             OutboxWriter(database, FakeSyncWorkScheduler()),
             harness.authStore
         )
-        val localStore = LocalLlmProviderStore(
+        devicePrefs = DevicePrefsStore(
+            createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
+        )
+        localStore = LocalLlmProviderStore(
             database.localProviderDao(),
             EncryptedProviderSecretsStore(
                 createEncryptedProviderSecretsDataStore(File(tempFolder.root, "secrets.enc"), PassThroughCipher, scope)
             )
         )
+        val chatClient = ChatCompletionsClient(localStore, devicePrefs, OkHttpClient(), DeepReaderJson)
         viewModel = LlmSettingsViewModel(
             providerRepository = LlmProviderRepository(harness.api, harness.authStore, localStore),
             settingsRepository = settingsRepository,
             networkMonitor = network,
+            authStore = harness.authStore,
+            chatClient = chatClient,
+            devicePrefsStore = devicePrefs,
+            markdownUsageDao = database.markdownUsageDao(),
             database = database
         )
     }
@@ -118,6 +135,103 @@ class LlmSettingsViewModelTest {
         assertTrue(state.providersOffline)
         assertFalse(state.providersLoaded)
         assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun standaloneProviderCrudWorksWithNoNetwork() = runBlocking {
+        network.isOnline.value = false
+        harness.authStore.setMode(AppMode.LOCAL)
+
+        viewModel.refreshProviders()
+        val loaded = viewModel.state.value
+        assertTrue(loaded.providersLoaded)
+        assertFalse(loaded.providersOffline)
+        assertEquals(AppMode.LOCAL, loaded.mode)
+        assertEquals(0, harness.server.requestCount)
+
+        createProvider(name = "Local", baseUrl = "http://localhost:11434/v1")
+
+        val created = viewModel.state.value
+        assertNull(created.providerForm)
+        assertEquals(LlmNotice.ProviderSaved, created.notice)
+        assertTrue(created.providers.single().isActive)
+        assertTrue(database.outboxDao().getAll().isEmpty())
+        assertEquals(0, harness.server.requestCount)
+
+        val id = created.providers.single().id
+        viewModel.openEditProvider(id)
+        viewModel.onEvent(LlmSettingsEvent.SetFormName("Renamed"))
+        viewModel.saveProvider()
+        assertEquals("Renamed", viewModel.state.value.providers.single().name)
+
+        viewModel.deleteProvider(id)
+        assertTrue(viewModel.state.value.providers.isEmpty())
+        assertEquals(LlmNotice.ProviderDeleted, viewModel.state.value.notice)
+        assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun standaloneConnectionTestReportsTheAnsweringModel() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        network.isOnline.value = false
+        viewModel.refreshProviders()
+        val provider = createStoredProvider(baseUrl = harness.server.url("/v1").toString().trimEnd('/'))
+        harness.enqueue("""{"choices":[{"message":{"role":"assistant","content":"pong"}}]}""")
+
+        viewModel.testProvider(provider.id)
+
+        assertEquals(LlmNotice.ProviderTested("llama3"), viewModel.state.value.notice)
+        assertNull(viewModel.state.value.testingProviderId)
+        assertEquals("/v1/chat/completions", harness.takeRequest().path)
+    }
+
+    @Test
+    fun standaloneConnectionFailureIsReported() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        viewModel.refreshProviders()
+        val provider = createStoredProvider(baseUrl = harness.server.url("/v1").toString().trimEnd('/'))
+        harness.enqueue("""{"error":"nope"}""", code = 500)
+
+        viewModel.testProvider(provider.id)
+
+        assertEquals(LlmNotice.ProviderTestFailed, viewModel.state.value.notice)
+        assertNull(viewModel.state.value.testingProviderId)
+    }
+
+    @Test
+    fun connectionTestIsIgnoredInServerMode() = runBlocking {
+        harness.enqueue(providersResponse(providerJson(id = "p1")))
+        viewModel.refreshProviders()
+        harness.takeRequest()
+
+        viewModel.testProvider("p1")
+
+        assertEquals(1, harness.server.requestCount)
+        assertNull(viewModel.state.value.notice)
+    }
+
+    @Test
+    fun localPipelinePreferencesAreStoredOnTheDevice() = runBlocking {
+        viewModel.applyLocalMarkdownNew(false)
+        viewModel.applyLocalNormalize(false)
+        viewModel.applyLocalChunkTokens("600")
+        viewModel.applyLocalMaxRetries("5")
+        viewModel.applyLocalRequestTimeout("90")
+
+        val prefs = devicePrefs.current()
+        assertFalse(prefs.localMarkdownNewEnabled)
+        assertFalse(prefs.localNormalizeEnabled)
+        assertEquals(600, prefs.localChunkTokensDefault)
+        assertEquals(5, prefs.localMaxRetries)
+        assertEquals(90, prefs.localRequestTimeoutSeconds)
+        assertTrue(database.outboxDao().getAll().isEmpty())
+
+        viewModel.applyLocalChunkTokens("10")
+        assertEquals(LlmNotice.InvalidLocalValue, viewModel.state.value.notice)
+        viewModel.applyLocalMaxRetries("11")
+        assertEquals(LlmNotice.InvalidLocalValue, viewModel.state.value.notice)
+        viewModel.applyLocalRequestTimeout("4")
+        assertEquals(LlmNotice.InvalidLocalValue, viewModel.state.value.notice)
     }
 
     @Test
@@ -331,6 +445,25 @@ class LlmSettingsViewModelTest {
         assertEquals(PipelineDefaults.DEFAULT_SUMMARY_PROMPT, LlmPromptKind.SUMMARY.defaultFrom(serverInfo))
         assertEquals("server translate", LlmPromptKind.TRANSLATE.defaultFrom(serverInfo))
     }
+
+    private suspend fun createProvider(name: String, baseUrl: String) {
+        viewModel.onEvent(LlmSettingsEvent.OpenCreateProvider)
+        viewModel.onEvent(LlmSettingsEvent.SetFormName(name))
+        viewModel.onEvent(LlmSettingsEvent.SetFormBaseUrl(baseUrl))
+        viewModel.onEvent(LlmSettingsEvent.SetFormModel("llama3"))
+        viewModel.onEvent(LlmSettingsEvent.SetFormApiKey("sk-local"))
+        viewModel.saveProvider()
+    }
+
+    private suspend fun createStoredProvider(baseUrl: String) = localStore.create(
+        LlmProviderCreateRequest(
+            name = "Local",
+            baseUrl = baseUrl,
+            model = "llama3",
+            forceJsonObject = false,
+            apiKey = null
+        )
+    )
 
     private suspend fun seedSettings() {
         val settings = DeepReaderJson.decodeFromString<Settings>(settingsJson())

@@ -16,14 +16,21 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import java.util.Locale
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.data.prefs.AppMode
 
-/** Cache metrics and the two local maintenance actions. */
+/**
+ * Cache metrics and the maintenance actions for the current mode.
+ *
+ * Standalone installs only expose the image cache: the cached article bodies
+ * are the library itself and must never be wiped by a cache action.
+ */
 @Composable
 internal fun StorageSettingsSection(
     state: SettingsUiState,
     onEvent: (SettingsEvent) -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val local = state.mode == AppMode.LOCAL
     var confirmingClear by remember { mutableStateOf(false) }
     var confirmingResync by remember { mutableStateOf(false) }
     LaunchedEffect(Unit) { onEvent(SettingsEvent.Storage.Refresh) }
@@ -34,39 +41,19 @@ internal fun StorageSettingsSection(
             description = stringResource(R.string.settings_storage_description)
         )
         StorageMetricsCard(state)
-        OfflineDownloadCard(state = state, onEvent = onEvent)
-        SettingsGroupCard {
-            SettingsLabel(stringResource(R.string.settings_storage_clear))
-            SettingsHint(stringResource(R.string.settings_storage_clear_hint))
-            OutlinedButton(
-                onClick = { confirmingClear = true },
-                enabled = state.task == null && state.storage.loaded
-            ) {
-                Text(text = stringResource(R.string.settings_storage_clear))
-            }
-        }
-        SettingsGroupCard {
-            SettingsLabel(stringResource(R.string.settings_storage_resync))
-            SettingsHint(stringResource(R.string.settings_storage_resync_hint))
-            OutlinedButton(
-                onClick = { confirmingResync = true },
-                enabled = state.task == null
-            ) {
-                Text(text = stringResource(R.string.settings_storage_resync))
-            }
+        if (local) {
+            ClearImagesCard(state = state, onClear = { confirmingClear = true })
+        } else {
+            OfflineDownloadCard(state = state, onEvent = onEvent)
+            ClearCacheCard(state = state, onClear = { confirmingClear = true })
+            ResyncCard(state = state, onResync = { confirmingResync = true })
         }
     }
     if (confirmingClear) {
-        SettingsConfirmDialog(
-            title = stringResource(R.string.settings_clear_cache_title),
-            body = stringResource(R.string.settings_clear_cache_body),
-            confirmLabel = stringResource(R.string.settings_confirm_clear),
-            onConfirm = {
-                confirmingClear = false
-                onEvent(SettingsEvent.Storage.ClearCache)
-            },
-            onDismiss = { confirmingClear = false }
-        )
+        ClearCacheDialog(local = local, onConfirm = {
+            confirmingClear = false
+            onEvent(SettingsEvent.Storage.ClearCache)
+        }, onDismiss = { confirmingClear = false })
     }
     if (confirmingResync) {
         SettingsConfirmDialog(
@@ -80,6 +67,65 @@ internal fun StorageSettingsSection(
             onDismiss = { confirmingResync = false }
         )
     }
+}
+
+@Composable
+private fun ClearImagesCard(state: SettingsUiState, onClear: () -> Unit) {
+    SettingsGroupCard {
+        SettingsLabel(stringResource(R.string.settings_storage_clear_images))
+        SettingsHint(stringResource(R.string.settings_storage_clear_images_hint))
+        OutlinedButton(
+            onClick = onClear,
+            enabled = state.task == null && state.storage.loaded
+        ) {
+            Text(text = stringResource(R.string.settings_storage_clear_images))
+        }
+    }
+}
+
+@Composable
+private fun ClearCacheCard(state: SettingsUiState, onClear: () -> Unit) {
+    SettingsGroupCard {
+        SettingsLabel(stringResource(R.string.settings_storage_clear))
+        SettingsHint(stringResource(R.string.settings_storage_clear_hint))
+        OutlinedButton(
+            onClick = onClear,
+            enabled = state.task == null && state.storage.loaded
+        ) {
+            Text(text = stringResource(R.string.settings_storage_clear))
+        }
+    }
+}
+
+@Composable
+private fun ResyncCard(state: SettingsUiState, onResync: () -> Unit) {
+    SettingsGroupCard {
+        SettingsLabel(stringResource(R.string.settings_storage_resync))
+        SettingsHint(stringResource(R.string.settings_storage_resync_hint))
+        OutlinedButton(
+            onClick = onResync,
+            enabled = state.task == null
+        ) {
+            Text(text = stringResource(R.string.settings_storage_resync))
+        }
+    }
+}
+
+@Composable
+private fun ClearCacheDialog(local: Boolean, onConfirm: () -> Unit, onDismiss: () -> Unit) {
+    SettingsConfirmDialog(
+        title = stringResource(
+            if (local) R.string.settings_clear_image_cache_title else R.string.settings_clear_cache_title
+        ),
+        body = stringResource(
+            if (local) R.string.settings_clear_image_cache_body else R.string.settings_clear_cache_body
+        ),
+        confirmLabel = stringResource(
+            if (local) R.string.settings_confirm_clear_images else R.string.settings_confirm_clear
+        ),
+        onConfirm = onConfirm,
+        onDismiss = onDismiss
+    )
 }
 
 @Composable

@@ -257,4 +257,55 @@
     <string name="share_saved_local_offline">Saved offline - will be processed when online</string>
     <string name="share_setup_title">Set up Deep Reader first</string>
     <string name="share_setup_body">Open Deep Reader and choose how to use it: on this device or with your server.</string>
+
+    <!-- T15 mode-aware UI -->
+    <string name="library_local_idle">On-device mode</string>
+    <string name="library_local_no_provider">No model provider configured</string>
+    <string name="library_process_now">Process now</string>
+    <plurals name="library_local_processing">
+        <item quantity="one">Processing %1$d article...</item>
+        <item quantity="other">Processing %1$d articles...</item>
+    </plurals>
+    <plurals name="library_local_queued">
+        <item quantity="one">%1$d queued (offline)</item>
+        <item quantity="other">%1$d queued (offline)</item>
+    </plurals>
+    <string name="reader_publish_offline">Offline</string>
+    <string name="reader_reenrich_no_provider">Configure a model provider in Settings</string>
+    <string name="reader_popover_provider_hint">Configure a model provider in Settings to translate</string>
+    <string name="settings_device_standalone">Standalone mode (this device)</string>
+    <string name="settings_device_standalone_body">Articles, model providers, and reading progress stay on this device. Nothing is sent to a server.</string>
+    <string name="settings_device_connect_server">Connect to a server</string>
+    <string name="settings_device_switch_standalone">Switch to standalone mode</string>
+    <string name="settings_device_switch_standalone_hint">Keep the whole library on this device and process articles without a server.</string>
+    <string name="settings_prefetch_title">Offline images</string>
+    <string name="settings_prefetch_images">Prefetch article images</string>
+    <string name="settings_prefetch_images_hint">Download article images in the background so they stay available offline.</string>
+    <string name="settings_prefetch_wifi_only">Wi-Fi only</string>
+    <string name="settings_prefetch_wifi_only_hint">Prefetch images only on unmetered networks.</string>
+    <string name="settings_storage_clear_images">Clear image cache only</string>
+    <string name="settings_storage_clear_images_hint">Removes downloaded images. Articles, vocabulary, and progress stay on this device.</string>
+    <string name="settings_clear_image_cache_title">Clear the image cache?</string>
+    <string name="settings_clear_image_cache_body">Downloaded images are removed. Articles and their text stay available on this device.</string>
+    <string name="settings_confirm_clear_images">Clear images</string>
+    <string name="settings_image_cache_cleared">Image cache cleared. Articles and vocabulary are untouched.</string>
+    <string name="settings_llm_test_provider">Test connection</string>
+    <string name="settings_llm_testing">Testing</string>
+    <string name="settings_llm_notice_provider_tested">Connected to %1$s.</string>
+    <string name="settings_llm_notice_provider_test_failed">Could not reach the provider. Check the URL, model, and key.</string>
+    <string name="settings_llm_notice_local_invalid">Enter a value inside the supported range.</string>
+    <string name="settings_llm_local_title">Local extraction and pipeline</string>
+    <string name="settings_llm_local_description">How this device fetches and processes articles while it runs standalone.</string>
+    <string name="settings_llm_local_markdown_new">Use markdown.new fallback</string>
+    <string name="settings_llm_local_markdown_new_hint">Falls back to the external converter when the built-in extractor cannot read a page.</string>
+    <string name="settings_llm_local_budget">Today: %1$d of %2$d units used</string>
+    <string name="settings_llm_local_budget_off">External converter disabled</string>
+    <string name="settings_llm_local_normalize">Normalize content</string>
+    <string name="settings_llm_local_normalize_hint">Cleans the extracted text before it is split into chunks.</string>
+    <string name="settings_llm_local_chunk_tokens">Default chunk tokens</string>
+    <string name="settings_llm_local_chunk_hint">Used when the synced settings leave the chunk size at zero.</string>
+    <string name="settings_llm_local_max_retries">Max retries</string>
+    <string name="settings_llm_local_max_retries_hint">How many times a failed provider request is retried.</string>
+    <string name="settings_llm_local_timeout">Request timeout (seconds)</string>
+    <string name="settings_llm_local_timeout_hint">Upper bound for one provider request.</string>
 </resources>

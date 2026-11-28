@@ -1,6 +1,8 @@
 package ru.tinyops.deepreader.ui.library
 
 import java.io.File
+import java.time.LocalDate
+import java.time.ZoneOffset
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
@@ -22,20 +24,28 @@ import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.tinyops.deepreader.core.library.LibraryFilter
 import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.MarkdownBudget
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SourceType
+import ru.tinyops.deepreader.data.db.MarkdownUsageEntity
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
+import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
+import ru.tinyops.deepreader.data.sync.PassThroughCipher
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
@@ -53,12 +63,25 @@ class LibraryViewModelTest {
     private lateinit var network: FakeNetworkMonitor
     private lateinit var scope: CoroutineScope
     private lateinit var viewModel: LibraryViewModel
+    private lateinit var scheduler: FakeLocalPipelineScheduler
+    private lateinit var devicePrefs: DevicePrefsStore
+    private lateinit var localProviders: LocalLlmProviderStore
 
     @Before
     fun setUp() {
         harness = SyncHarness(File(tempFolder.root, "library"))
         network = FakeNetworkMonitor(online = true)
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
+        scheduler = FakeLocalPipelineScheduler()
+        devicePrefs = DevicePrefsStore(
+            createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
+        )
+        localProviders = LocalLlmProviderStore(
+            harness.database.localProviderDao(),
+            EncryptedProviderSecretsStore(
+                createEncryptedProviderSecretsDataStore(File(tempFolder.root, "secrets.enc"), PassThroughCipher, scope)
+            )
+        )
         val monitor = SyncStatusMonitor(
             networkMonitor = network,
             syncEngine = harness.engine,
@@ -70,7 +93,7 @@ class LibraryViewModelTest {
             api = harness.api,
             outboxWriter = OutboxWriter(harness.database, FakeSyncWorkScheduler()),
             authStore = harness.authStore,
-            localPipelineScheduler = FakeLocalPipelineScheduler()
+            localPipelineScheduler = scheduler
         )
         viewModel = LibraryViewModel(
             articles = repository,
@@ -78,7 +101,10 @@ class LibraryViewModelTest {
             syncStatusMonitor = monitor,
             syncEngine = harness.engine,
             api = harness.api,
-            authStore = harness.authStore
+            authStore = harness.authStore,
+            localProviders = localProviders,
+            localPipeline = scheduler,
+            devicePrefsStore = devicePrefs
         )
     }
 
@@ -333,6 +359,69 @@ class LibraryViewModelTest {
         assertEquals(0, harness.server.requestCount)
     }
 
+    @Test
+    fun localModeShowsTheProviderHintAndWakesThePipelineOnRefresh() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+
+        val state = awaitState { it.mode == AppMode.LOCAL }
+        assertFalse(state.hasActiveLocalProvider)
+        assertEquals(
+            LocalLibraryStatus.NoProvider,
+            localLibraryStatus(state.hasActiveLocalProvider, state.localPipelineActive, state.localQueuedCount, true)
+        )
+
+        viewModel.refreshNow()
+
+        assertEquals(1, scheduler.pipelineRequests)
+        assertEquals(1, scheduler.translationRequests)
+        assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun localStatusSwitchesBetweenProcessingAndQueued() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        createLocalProvider()
+        insert("queued", createdAt = "2026-01-01T00:00:00Z", status = ArticleStatus.QUEUED)
+
+        val processing = awaitState { it.localQueuedCount == 1 && it.hasActiveLocalProvider }
+        assertEquals(
+            LocalLibraryStatus.Processing(1),
+            localLibraryStatus(processing.hasActiveLocalProvider, processing.localPipelineActive, 1, true)
+        )
+
+        network.isOnline.value = false
+        val offline = awaitState { it.syncStatus == SyncStatus.Offline }
+        assertEquals(
+            LocalLibraryStatus.Queued(1),
+            localLibraryStatus(offline.hasActiveLocalProvider, offline.localPipelineActive, 1, false)
+        )
+
+        scheduler.isPipelineRunning.value = true
+        val running = awaitState { it.localPipelineActive }
+        assertEquals(
+            LocalLibraryStatus.Processing(1),
+            localLibraryStatus(running.hasActiveLocalProvider, running.localPipelineActive, 1, false)
+        )
+    }
+
+    @Test
+    fun localBudgetComesFromRoomUsageAndTheDeviceLimit() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        devicePrefs.setLocalMarkdownNewEnabled(true)
+        devicePrefs.setLocalMarkdownDailyLimit(10)
+        harness.database.markdownUsageDao().upsert(MarkdownUsageEntity(todayUtcDay(), unitsUsed = 8))
+
+        val state = awaitState { it.budget.dailyLimit == 10 && it.budget.remaining == 2 }
+
+        assertEquals(MarkdownBudgetLevel.WARNING, state.budget.level)
+        assertTrue(state.budgetBannerVisible)
+
+        devicePrefs.setLocalMarkdownNewEnabled(false)
+        val disabled = awaitState { !it.budget.enabled }
+        assertEquals(MarkdownBudgetLevel.HIDDEN, disabled.budget.level)
+        assertFalse(disabled.budgetBannerVisible)
+    }
+
     private suspend fun insert(
         id: String,
         createdAt: String,
@@ -360,6 +449,20 @@ class LibraryViewModelTest {
             )
         )
     }
+
+    private suspend fun createLocalProvider() {
+        localProviders.create(
+            LlmProviderCreateRequest(
+                name = "Local",
+                baseUrl = "http://localhost:11434/v1",
+                model = "llama3",
+                forceJsonObject = false,
+                apiKey = null
+            )
+        )
+    }
+
+    private fun todayUtcDay(): String = LocalDate.now(ZoneOffset.UTC).toString()
 
     private suspend fun setBudget(remaining: Int, threshold: Int, enabled: Boolean = true) {
         harness.database.syncStateDao().upsert(

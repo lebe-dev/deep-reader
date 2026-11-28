@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
@@ -35,6 +36,7 @@ import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
@@ -60,6 +62,7 @@ class SettingsViewModelTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
 
+    private val dispatcher = StandardTestDispatcher()
     private lateinit var harness: SyncHarness
     private lateinit var scope: CoroutineScope
     private lateinit var scheduler: FakeSyncWorkScheduler
@@ -72,7 +75,7 @@ class SettingsViewModelTest {
 
     @Before
     fun setUp() {
-        Dispatchers.setMain(StandardTestDispatcher())
+        Dispatchers.setMain(dispatcher)
         harness = SyncHarness(File(tempFolder.root, "settings"))
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         devicePrefs = DevicePrefsStore(
@@ -402,6 +405,71 @@ class SettingsViewModelTest {
 
         assertEquals(SettingsNotice.ConnectionOk, viewModel.state.value.notice)
         assertEquals(1, harness.server.requestCount)
+    }
+
+    @Test
+    fun standaloneClearCacheKeepsTheCachedArticleBodies() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        database.articleMetaDao().upsert(articleMetaEntity("a"))
+        database.articlePayloadDao().upsert(articlePayloadEntity("a"))
+
+        viewModel.clearCache()
+
+        val stats = database.localStoreDao().cacheStats()
+        assertEquals(1, stats.articles)
+        assertEquals(1, stats.payloads)
+        assertEquals(SettingsNotice.ImageCacheCleared, viewModel.state.value.notice)
+    }
+
+    @Test
+    fun serverClearCacheStillDropsTheCachedBodies() = runBlocking {
+        database.articleMetaDao().upsert(articleMetaEntity("a"))
+        database.articlePayloadDao().upsert(articlePayloadEntity("a"))
+
+        viewModel.clearCache()
+
+        assertEquals(0, database.localStoreDao().cacheStats().payloads)
+        assertEquals(SettingsNotice.CacheCleared, viewModel.state.value.notice)
+    }
+
+    @Test
+    fun standaloneHidesTheServerOnlySections() {
+        assertEquals(
+            listOf(
+                SettingsSection.READING,
+                SettingsSection.APPEARANCE,
+                SettingsSection.LLM,
+                SettingsSection.DEVICE,
+                SettingsSection.STORAGE
+            ),
+            settingsSectionsFor(AppMode.LOCAL)
+        )
+        assertEquals(SettingsSection.entries.toList(), settingsSectionsFor(AppMode.SERVER))
+        assertEquals(SettingsSection.entries.toList(), settingsSectionsFor(AppMode.UNCONFIGURED))
+    }
+
+    @Test
+    fun imagePrefetchTogglesStayOnTheDevice() = runBlocking {
+        viewModel.applyPrefetchImages(false)
+        viewModel.applyPrefetchImagesWifiOnly(true)
+
+        val prefs = devicePrefs.current()
+        assertFalse(prefs.prefetchImages)
+        assertTrue(prefs.prefetchImagesWifiOnly)
+        assertTrue(queuedKinds().isEmpty())
+    }
+
+    @Test
+    fun theHubStateTracksTheOperationMode() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+
+        val deadline = System.currentTimeMillis() + 5_000
+        while (System.currentTimeMillis() < deadline && viewModel.state.value.mode != AppMode.LOCAL) {
+            dispatcher.scheduler.runCurrent()
+            Thread.sleep(10)
+        }
+
+        assertEquals(AppMode.LOCAL, viewModel.state.value.mode)
     }
 
     private suspend fun seedSettings(cefr: String = "B1", minDifficulty: String = "B2", ttl: Int = 72) {

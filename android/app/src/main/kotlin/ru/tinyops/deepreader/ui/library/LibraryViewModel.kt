@@ -3,8 +3,6 @@ package ru.tinyops.deepreader.ui.library
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
-import java.time.LocalDate
-import java.time.ZoneOffset
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -21,6 +19,7 @@ import ru.tinyops.deepreader.core.library.readingProgressPercent
 import ru.tinyops.deepreader.core.library.sortLibrary
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.MarkdownBudget
 import ru.tinyops.deepreader.core.model.RawResponse
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.data.api.ApiError
@@ -28,18 +27,25 @@ import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.safeApiCall
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.MarkdownUsageEntity
 import ru.tinyops.deepreader.data.db.OutboxEntity
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
+import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.DevicePrefs
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.prefs.isLocalMode
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
+import ru.tinyops.deepreader.data.todayUtcDay
 import ru.tinyops.deepreader.data.truncateRawResponse
+import ru.tinyops.deepreader.data.work.LocalPipelineScheduler
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetStatus
 import ru.tinyops.deepreader.ui.components.markdownBudgetStatus
@@ -82,8 +88,31 @@ data class LibraryUiState(
     val budget: MarkdownBudgetStatus = markdownBudgetStatus(null, 0),
     val budgetBannerVisible: Boolean = false,
     /** True while the user-triggered pull-to-refresh runs. */
-    val refreshing: Boolean = false
+    val refreshing: Boolean = false,
+    /** How the install gets its data; the status line switches on it. */
+    val mode: AppMode = AppMode.UNCONFIGURED,
+    /** A standalone provider is active, so the pipeline can enrich new articles. */
+    val hasActiveLocalProvider: Boolean = true,
+    /** An on-device pipeline run is active right now. */
+    val localPipelineActive: Boolean = false,
+    /** Articles waiting for the on-device pipeline or a connection. */
+    val localQueuedCount: Int = 0
 )
+
+/** What the local status line says under the library title. */
+sealed interface LocalLibraryStatus {
+    /** No standalone provider is active; the hint opens the model settings. */
+    data object NoProvider : LocalLibraryStatus
+
+    /** Nothing is queued for the on-device pipeline. */
+    data object Idle : LocalLibraryStatus
+
+    /** Articles are being processed on the device. */
+    data class Processing(val count: Int) : LocalLibraryStatus
+
+    /** Articles wait for the on-device pipeline and a connection. */
+    data class Queued(val count: Int) : LocalLibraryStatus
+}
 
 /** Outcome of the online-only raw response fetch behind the failure card. */
 sealed interface RawResponseResult {
@@ -102,7 +131,8 @@ data class BannerDismissal(val day: String, val atRemaining: Int)
  *
  * Room is the source of truth for the list; every action writes locally first
  * and lands in the outbox, so the screen stays usable offline. Pull-to-refresh
- * runs the shared sync engine and the status strip reads [SyncStatusMonitor].
+ * runs the shared sync engine in server mode and wakes the on-device pipeline in
+ * standalone mode; the status strip reads [SyncStatusMonitor] or the local queue.
  */
 @Suppress("TooManyFunctions")
 @HiltViewModel
@@ -112,7 +142,10 @@ class LibraryViewModel @Inject constructor(
     private val syncStatusMonitor: SyncStatusMonitor,
     private val syncEngine: SyncEngine,
     private val api: DeepReaderApi,
-    private val authStore: EncryptedAuthStore
+    private val authStore: EncryptedAuthStore,
+    private val localProviders: LocalLlmProviderStore,
+    private val localPipeline: LocalPipelineScheduler,
+    private val devicePrefsStore: DevicePrefsStore
 ) : ViewModel() {
     private val filter = MutableStateFlow(LibraryFilter.ALL)
     private val dismissal = MutableStateFlow<BannerDismissal?>(null)
@@ -128,14 +161,14 @@ class LibraryViewModel @Inject constructor(
         articles.observeCachedArticleIds()
     ) { rows, progress, cachedIds -> LibraryData(rows, progress, cachedIds) }
 
-    val state: StateFlow<LibraryUiState> = combine(
+    private val snapshot = combine(
         library,
         database.syncStateDao().observe(),
         syncStatusMonitor.status,
         database.outboxDao().observeAll(),
         chrome
     ) { data, syncState, syncStatus, outbox, chrome ->
-        buildLibraryState(
+        LibrarySnapshot(
             articles = data.articles,
             progress = data.progress,
             cachedIds = data.cachedIds,
@@ -144,6 +177,30 @@ class LibraryViewModel @Inject constructor(
             outbox = outbox,
             chrome = chrome
         )
+    }
+
+    private val local = combine(
+        authStore.mode,
+        localProviders.observeAll(),
+        localPipeline.isPipelineRunning,
+        database.articleMetaDao().observePendingWork(),
+        devicePrefsStore.prefs
+    ) { mode, providers, running, pending, prefs ->
+        LocalSnapshot(
+            mode = mode,
+            hasActiveProvider = providers.any { it.isActive },
+            pipelineRunning = running,
+            queuedCount = pending.size,
+            prefs = prefs
+        )
+    }
+
+    val state: StateFlow<LibraryUiState> = combine(
+        snapshot,
+        local,
+        database.markdownUsageDao().observe(todayUtcDay())
+    ) { snapshot, local, usage ->
+        buildLibraryState(snapshot, local, usage)
     }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), LibraryUiState())
 
     fun selectFilter(selected: LibraryFilter) {
@@ -235,16 +292,20 @@ class LibraryViewModel @Inject constructor(
         if (refreshing.value) return
         refreshing.value = true
         try {
-            syncEngine.sync()
+            if (authStore.isLocalMode()) {
+                localPipeline.schedulePipeline()
+                localPipeline.scheduleTranslation()
+            } else {
+                syncEngine.sync()
+            }
         } finally {
             refreshing.value = false
         }
     }
 
     internal suspend fun dismissBudgetBannerNow() {
-        val syncState = database.syncStateDao().get()
-        val status = budgetStatus(syncState)
-        dismissal.value = BannerDismissal(day = utcDay(), atRemaining = status.remaining)
+        val status = currentBudgetStatus()
+        dismissal.value = BannerDismissal(day = todayUtcDay(), atRemaining = status.remaining)
     }
 
     internal suspend fun addUrlNow(url: String) {
@@ -270,10 +331,18 @@ class LibraryViewModel @Inject constructor(
 
     internal suspend fun deleteArticleNow(id: String) = articles.delete(id)
 
-    private fun budgetStatus(syncState: SyncStateEntity?): MarkdownBudgetStatus = markdownBudgetStatus(
-        budget = syncState?.markdownBudget,
-        threshold = syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD
-    )
+    private suspend fun currentBudgetStatus(): MarkdownBudgetStatus {
+        val syncState = database.syncStateDao().get()
+        val threshold = syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD
+        val budget = if (authStore.isLocalMode()) {
+            localMarkdownBudget(devicePrefsStore.current(), markdownUnitsUsed())
+        } else {
+            syncState?.markdownBudget
+        }
+        return markdownBudgetStatus(budget, threshold)
+    }
+
+    private suspend fun markdownUnitsUsed(): Int = database.markdownUsageDao().get(todayUtcDay())?.unitsUsed ?: 0
 
     private companion object {
         const val STOP_TIMEOUT_MS = 5_000L
@@ -292,6 +361,26 @@ internal data class LibraryData(
     val cachedIds: Set<String>
 )
 
+/** The data snapshot the library projects into rows. */
+internal data class LibrarySnapshot(
+    val articles: List<ArticleMeta>,
+    val progress: List<ProgressEntity>,
+    val cachedIds: Set<String>,
+    val syncState: SyncStateEntity?,
+    val syncStatus: SyncStatus,
+    val outbox: List<OutboxEntity>,
+    val chrome: LibraryChrome
+)
+
+/** The standalone state of the install, read from Room and the device preferences. */
+internal data class LocalSnapshot(
+    val mode: AppMode = AppMode.UNCONFIGURED,
+    val hasActiveProvider: Boolean = true,
+    val pipelineRunning: Boolean = false,
+    val queuedCount: Int = 0,
+    val prefs: DevicePrefs = DevicePrefs()
+)
+
 /**
  * Projects the database snapshot into the screen state.
  *
@@ -301,24 +390,20 @@ internal data class LibraryData(
  * server assigns an article id.
  */
 internal fun buildLibraryState(
-    articles: List<ArticleMeta>,
-    progress: List<ProgressEntity>,
-    cachedIds: Set<String>,
-    syncState: SyncStateEntity?,
-    syncStatus: SyncStatus,
-    outbox: List<OutboxEntity>,
-    chrome: LibraryChrome
+    snapshot: LibrarySnapshot,
+    local: LocalSnapshot,
+    markdownUsage: MarkdownUsageEntity?
 ): LibraryUiState {
-    val readIds = progress.filter { it.isRead }.map { it.articleId }.toSet()
-    val positionById = progress.associate { it.articleId to it.position }
-    val sorted = sortLibrary(articles, readIds)
-    val hasDiscussions = articles.any(::isDiscussion)
-    val effectiveFilter = if (hasDiscussions) chrome.filter else LibraryFilter.ALL
+    val readIds = snapshot.progress.filter { it.isRead }.map { it.articleId }.toSet()
+    val positionById = snapshot.progress.associate { it.articleId to it.position }
+    val sorted = sortLibrary(snapshot.articles, readIds)
+    val hasDiscussions = snapshot.articles.any(::isDiscussion)
+    val effectiveFilter = if (hasDiscussions) snapshot.chrome.filter else LibraryFilter.ALL
     val items = filterLibrary(sorted, effectiveFilter).map { article ->
         val progressPercent = positionById[article.id]?.let { position ->
             readingProgressPercent(position = position, tokenCount = article.tokenCount)
         } ?: 0
-        val isCachedOffline = article.id in cachedIds
+        val isCachedOffline = article.id in snapshot.cachedIds
         LibraryItem(
             article = article,
             isRead = article.id in readIds,
@@ -330,23 +415,67 @@ internal fun buildLibraryState(
     val pendingItems = if (effectiveFilter == LibraryFilter.DISCUSSIONS) {
         emptyList()
     } else {
-        projectPendingAdds(outbox)
+        projectPendingAdds(snapshot.outbox)
     }
-    val threshold = syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD
-    val budget = markdownBudgetStatus(syncState?.markdownBudget, threshold)
+    val threshold = snapshot.syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD
+    val budget = markdownBudgetStatus(budgetSnapshot(snapshot.syncState, local, markdownUsage), threshold)
     return LibraryUiState(
         items = items,
         pendingItems = pendingItems,
-        totalCount = articles.size,
+        totalCount = snapshot.articles.size,
         filter = effectiveFilter,
         hasDiscussions = hasDiscussions,
         initialLoading = false,
-        syncStatus = syncStatus,
-        lastSyncedAt = syncState?.lastSyncedAt,
+        syncStatus = snapshot.syncStatus,
+        lastSyncedAt = snapshot.syncState?.lastSyncedAt,
         budget = budget,
-        budgetBannerVisible = budgetBannerVisible(budget, chrome.dismissal, utcDay()),
-        refreshing = chrome.refreshing
+        budgetBannerVisible = budgetBannerVisible(budget, snapshot.chrome.dismissal, todayUtcDay()),
+        refreshing = snapshot.chrome.refreshing,
+        mode = local.mode,
+        hasActiveLocalProvider = local.hasActiveProvider,
+        localPipelineActive = local.pipelineRunning,
+        localQueuedCount = local.queuedCount
     )
+}
+
+/** The server budget in server mode and the Room counter in standalone mode. */
+private fun budgetSnapshot(
+    syncState: SyncStateEntity?,
+    local: LocalSnapshot,
+    markdownUsage: MarkdownUsageEntity?
+): MarkdownBudget? = if (local.mode == AppMode.LOCAL) {
+    localMarkdownBudget(local.prefs, markdownUsage?.unitsUsed ?: 0)
+} else {
+    syncState?.markdownBudget
+}
+
+/** Standalone budget built from the device limit and today's used units. */
+internal fun localMarkdownBudget(prefs: DevicePrefs, unitsUsed: Int): MarkdownBudget? {
+    val limit = prefs.localMarkdownDailyLimit
+    if (!prefs.localMarkdownNewEnabled || limit <= 0) return null
+    val used = unitsUsed.coerceAtLeast(0)
+    val remaining = (limit - used).coerceAtLeast(0)
+    return MarkdownBudget(
+        enabled = true,
+        dailyLimit = limit,
+        costPerArticle = 1,
+        unitsUsed = used,
+        unitsRemaining = remaining,
+        articlesRemaining = remaining
+    )
+}
+
+/** Picks the local status line copy from the standalone state. */
+internal fun localLibraryStatus(
+    hasActiveProvider: Boolean,
+    pipelineRunning: Boolean,
+    queuedCount: Int,
+    online: Boolean
+): LocalLibraryStatus = when {
+    !hasActiveProvider -> LocalLibraryStatus.NoProvider
+    queuedCount > 0 && (pipelineRunning || online) -> LocalLibraryStatus.Processing(queuedCount)
+    queuedCount > 0 -> LocalLibraryStatus.Queued(queuedCount)
+    else -> LocalLibraryStatus.Idle
 }
 
 /** Queued add rows without an article yet, in enqueue order. */
@@ -374,8 +503,6 @@ internal fun budgetBannerVisible(status: MarkdownBudgetStatus, dismissal: Banner
     if (dismissal == null) return true
     return dismissal.day != day || status.remaining < dismissal.atRemaining
 }
-
-private fun utcDay(): String = LocalDate.now(ZoneOffset.UTC).toString()
 
 /** Statuses whose cached body is readable before enrichment completes. */
 internal val RawReadableStatuses = setOf(

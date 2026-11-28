@@ -39,6 +39,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.SettingsLimits
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.ui.components.PromptEditor
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 
@@ -58,7 +59,15 @@ fun LlmSettingsSection(modifier: Modifier = Modifier, viewModel: LlmSettingsView
         state.notice?.let { notice ->
             LlmNoticeBanner(notice = notice, onDismiss = { onEvent(LlmSettingsEvent.DismissNotice) })
         }
-        ProvidersCard(state = state, onEvent = onEvent, onDelete = { deleteTarget = it })
+        ProvidersCard(
+            state = state,
+            onEvent = onEvent,
+            onDelete = { deleteTarget = it },
+            onTest = { id -> onEvent(LlmSettingsEvent.TestProvider(id)) }
+        )
+        if (state.mode == AppMode.LOCAL) {
+            LocalExtractionCard(state = state, onEvent = onEvent)
+        }
         EnrichmentSection(state = state, onEvent = onEvent)
     }
 
@@ -88,24 +97,26 @@ fun LlmSettingsSection(modifier: Modifier = Modifier, viewModel: LlmSettingsView
 private fun ProvidersCard(
     state: LlmSettingsUiState,
     onEvent: (LlmSettingsEvent) -> Unit,
-    onDelete: (LlmProvider) -> Unit
+    onDelete: (LlmProvider) -> Unit,
+    onTest: (String) -> Unit
 ) {
+    val local = state.mode == AppMode.LOCAL
     SettingsGroupCard(title = stringResource(R.string.settings_llm_providers_title)) {
         SettingsHint(stringResource(R.string.settings_llm_providers_description))
         when {
-            !state.online -> {
+            !local && !state.online -> {
                 SettingsHint(stringResource(R.string.settings_llm_offline))
             }
             state.providersLoading && !state.providersLoaded -> {
                 SettingsHint(stringResource(R.string.settings_llm_providers_loading))
             }
-            state.providersOffline -> {
+            !local && state.providersOffline -> {
                 SettingsHint(stringResource(R.string.settings_llm_providers_unreachable))
                 OutlinedButton(onClick = { onEvent(LlmSettingsEvent.RefreshProviders) }) {
                     Text(text = stringResource(R.string.settings_llm_action_retry))
                 }
             }
-            state.providersError -> {
+            !local && state.providersError -> {
                 SettingsHint(stringResource(R.string.settings_llm_providers_failed))
                 OutlinedButton(onClick = { onEvent(LlmSettingsEvent.RefreshProviders) }) {
                     Text(text = stringResource(R.string.settings_llm_action_retry))
@@ -119,9 +130,11 @@ private fun ProvidersCard(
                         ProviderRow(
                             provider = provider,
                             busy = state.busyProviderId == provider.id,
+                            testing = state.testingProviderId == provider.id,
                             onActivate = { onEvent(LlmSettingsEvent.ActivateProvider(provider.id)) },
                             onEdit = { onEvent(LlmSettingsEvent.OpenEditProvider(provider.id)) },
-                            onDelete = { onDelete(provider) }
+                            onDelete = { onDelete(provider) },
+                            onTest = if (local) ({ onTest(provider.id) }) else null
                         )
                     }
                 }
@@ -137,9 +150,11 @@ private fun ProvidersCard(
 private fun ProviderRow(
     provider: LlmProvider,
     busy: Boolean,
+    testing: Boolean,
     onActivate: () -> Unit,
     onEdit: () -> Unit,
-    onDelete: () -> Unit
+    onDelete: () -> Unit,
+    onTest: (() -> Unit)?
 ) {
     Surface(
         color = MaterialTheme.colorScheme.surfaceContainerHigh,
@@ -193,6 +208,15 @@ private fun ProviderRow(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
             ) {
+                if (onTest != null) {
+                    TextButton(onClick = onTest, enabled = !busy && !testing) {
+                        Text(
+                            text = stringResource(
+                                if (testing) R.string.settings_llm_testing else R.string.settings_llm_test_provider
+                            )
+                        )
+                    }
+                }
                 if (!provider.isActive) {
                     TextButton(onClick = onActivate, enabled = !busy) {
                         Text(text = stringResource(R.string.settings_llm_action_activate))
@@ -220,6 +244,57 @@ private fun providerKeyLabel(provider: LlmProvider): String {
         key + " - " + stringResource(R.string.settings_llm_provider_json)
     } else {
         key
+    }
+}
+
+@Composable
+private fun LocalExtractionCard(state: LlmSettingsUiState, onEvent: (LlmSettingsEvent) -> Unit) {
+    val prefs = state.devicePrefs
+    SettingsGroupCard(title = stringResource(R.string.settings_llm_local_title)) {
+        SettingsHint(stringResource(R.string.settings_llm_local_description))
+        SettingsSwitchRow(
+            label = stringResource(R.string.settings_llm_local_markdown_new),
+            description = stringResource(R.string.settings_llm_local_markdown_new_hint),
+            checked = prefs.localMarkdownNewEnabled,
+            onCheckedChange = { onEvent(LlmSettingsEvent.SetLocalMarkdownNew(it)) }
+        )
+        SettingsHint(
+            if (prefs.localMarkdownNewEnabled) {
+                stringResource(
+                    R.string.settings_llm_local_budget,
+                    state.markdownUnitsUsed,
+                    prefs.localMarkdownDailyLimit
+                )
+            } else {
+                stringResource(R.string.settings_llm_local_budget_off)
+            }
+        )
+        SettingsSwitchRow(
+            label = stringResource(R.string.settings_llm_local_normalize),
+            description = stringResource(R.string.settings_llm_local_normalize_hint),
+            checked = prefs.localNormalizeEnabled,
+            onCheckedChange = { onEvent(LlmSettingsEvent.SetLocalNormalize(it)) }
+        )
+        SettingsNumberField(
+            value = prefs.localChunkTokensDefault,
+            label = stringResource(R.string.settings_llm_local_chunk_tokens),
+            onApply = { onEvent(LlmSettingsEvent.SetLocalChunkTokens(it.toString())) },
+            hint = stringResource(R.string.settings_llm_local_chunk_hint)
+        )
+        SettingsNumberField(
+            value = prefs.localMaxRetries,
+            label = stringResource(R.string.settings_llm_local_max_retries),
+            onApply = { onEvent(LlmSettingsEvent.SetLocalMaxRetries(it.toString())) },
+            hint = stringResource(R.string.settings_llm_local_max_retries_hint),
+            maxDigits = 2
+        )
+        SettingsNumberField(
+            value = prefs.localRequestTimeoutSeconds,
+            label = stringResource(R.string.settings_llm_local_timeout),
+            onApply = { onEvent(LlmSettingsEvent.SetLocalRequestTimeout(it.toString())) },
+            hint = stringResource(R.string.settings_llm_local_timeout_hint),
+            maxDigits = 3
+        )
     }
 }
 
@@ -510,15 +585,23 @@ private fun LlmNoticeBanner(notice: LlmNotice, onDismiss: () -> Unit) {
 }
 
 @Composable
-private fun llmNoticeText(notice: LlmNotice): String = stringResource(
-    when (notice) {
-        LlmNotice.SettingsSaved -> R.string.settings_llm_notice_saved
-        LlmNotice.ProviderSaved -> R.string.settings_llm_notice_provider_saved
-        LlmNotice.ProviderDeleted -> R.string.settings_llm_notice_provider_deleted
-        LlmNotice.ProviderActivated -> R.string.settings_llm_notice_provider_activated
-        LlmNotice.ProviderActionFailed -> R.string.settings_llm_notice_provider_failed
-        LlmNotice.ProvidersOffline -> R.string.settings_llm_notice_offline
-        LlmNotice.InvalidChunkTokens -> R.string.settings_llm_notice_chunk_invalid
-        LlmNotice.PromptTooLong -> R.string.settings_llm_notice_prompt_too_long
+private fun llmNoticeText(notice: LlmNotice): String {
+    if (notice is LlmNotice.ProviderTested) {
+        return stringResource(R.string.settings_llm_notice_provider_tested, notice.model)
     }
-)
+    return stringResource(
+        when (notice) {
+            LlmNotice.SettingsSaved -> R.string.settings_llm_notice_saved
+            LlmNotice.ProviderSaved -> R.string.settings_llm_notice_provider_saved
+            LlmNotice.ProviderDeleted -> R.string.settings_llm_notice_provider_deleted
+            LlmNotice.ProviderActivated -> R.string.settings_llm_notice_provider_activated
+            LlmNotice.ProviderActionFailed -> R.string.settings_llm_notice_provider_failed
+            LlmNotice.ProvidersOffline -> R.string.settings_llm_notice_offline
+            LlmNotice.InvalidChunkTokens -> R.string.settings_llm_notice_chunk_invalid
+            LlmNotice.PromptTooLong -> R.string.settings_llm_notice_prompt_too_long
+            LlmNotice.InvalidLocalValue -> R.string.settings_llm_notice_local_invalid
+            LlmNotice.ProviderTestFailed -> R.string.settings_llm_notice_provider_test_failed
+            is LlmNotice.ProviderTested -> R.string.settings_llm_notice_provider_tested
+        }
+    )
+}

@@ -41,6 +41,7 @@ import ru.tinyops.deepreader.ui.connect.ConnectScreen
 import ru.tinyops.deepreader.ui.library.LibraryScreen
 import ru.tinyops.deepreader.ui.reader.ReaderScreen
 import ru.tinyops.deepreader.ui.settings.SettingsScreen
+import ru.tinyops.deepreader.ui.settings.SettingsSection
 import ru.tinyops.deepreader.ui.words.WordsScreen
 
 /**
@@ -110,6 +111,9 @@ private fun RootGraph(
             ) { padding ->
                 LibraryScreen(
                     onOpenArticle = { articleId -> navController.navigate(ReaderRoute(articleId)) },
+                    onOpenModelSettings = {
+                        navController.navigate(SettingsRoute(SettingsSection.LLM.name)) { launchSingleTop = true }
+                    },
                     modifier = Modifier.padding(padding)
                 )
             }
@@ -127,14 +131,17 @@ private fun RootGraph(
                 )
             }
         }
-        composable<SettingsRoute> {
+        composable<SettingsRoute> { entry ->
             TopLevelRoute(
                 destination = TopLevelDestination.SETTINGS,
                 navController = navController,
                 theme = theme,
                 onThemeSelected = onThemeSelected
             ) { padding ->
-                SettingsScreen(modifier = Modifier.padding(padding))
+                SettingsScreen(
+                    initialSection = entry.toRoute<SettingsRoute>().section.toSettingsSection(),
+                    modifier = Modifier.padding(padding)
+                )
             }
         }
         composable<ReaderRoute> { entry ->
@@ -238,7 +245,7 @@ private fun NavHostController.navigateToTopLevel(destination: TopLevelDestinatio
     val route: Any = when (destination) {
         TopLevelDestination.LIBRARY -> LibraryRoute
         TopLevelDestination.WORDS -> WordsRoute
-        TopLevelDestination.SETTINGS -> SettingsRoute
+        TopLevelDestination.SETTINGS -> SettingsRoute()
     }
     navigate(route) {
         popUpTo<LibraryRoute> { saveState = true }
@@ -246,3 +253,8 @@ private fun NavHostController.navigateToTopLevel(destination: TopLevelDestinatio
         restoreState = true
     }
 }
+
+/** Resolves the optional route argument into a section, defaulting to the first tab. */
+private fun String?.toSettingsSection(): SettingsSection = this
+    ?.let { name -> SettingsSection.entries.firstOrNull { it.name == name } }
+    ?: SettingsSection.READING

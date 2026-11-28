@@ -47,6 +47,7 @@ internal fun SettingsNoticeBanner(notice: SettingsNotice, onDismiss: () -> Unit)
 }
 
 @Composable
+@Suppress("CyclomaticComplexMethod")
 private fun noticeText(notice: SettingsNotice): String = when (notice) {
     SettingsNotice.SettingsSaved -> stringResource(R.string.settings_saved)
     SettingsNotice.SyncCompleted -> stringResource(R.string.settings_sync_completed)
@@ -55,6 +56,7 @@ private fun noticeText(notice: SettingsNotice): String = when (notice) {
     SettingsNotice.ConnectionOk -> stringResource(R.string.settings_connection_ok)
     SettingsNotice.ConnectionFailed -> stringResource(R.string.settings_connection_failed)
     SettingsNotice.CacheCleared -> stringResource(R.string.settings_cache_cleared)
+    SettingsNotice.ImageCacheCleared -> stringResource(R.string.settings_image_cache_cleared)
     SettingsNotice.SignedOut -> stringResource(R.string.settings_signed_out)
     SettingsNotice.ServerSwitched -> stringResource(R.string.settings_server_switched)
     is SettingsNotice.OfflineDownloaded -> stringResource(R.string.settings_offline_downloaded, notice.count)

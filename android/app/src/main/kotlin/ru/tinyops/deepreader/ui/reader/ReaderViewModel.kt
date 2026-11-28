@@ -47,8 +47,11 @@ import ru.tinyops.deepreader.core.vocab.buildVocabIndex
 import ru.tinyops.deepreader.core.vocab.emptyVocabIndex
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.ArticleFetchResult
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.repo.VocabRepository
@@ -114,7 +117,11 @@ data class ReaderUiState(
     val marks: ReaderMarks = ReaderMarks.EMPTY,
     /** Set while the cached body is readable but enrichment has not finished. */
     val banner: ReaderBanner? = null,
-    val online: Boolean = true
+    val online: Boolean = true,
+    /** How the install gets its data, which hides server-only actions. */
+    val mode: AppMode = AppMode.UNCONFIGURED,
+    /** A standalone provider is active, so enrichment can run on the device. */
+    val hasActiveLocalProvider: Boolean = true
 )
 
 /**
@@ -136,7 +143,9 @@ class ReaderViewModel @Inject constructor(
     private val settingsRepository: SettingsRepository,
     private val devicePrefsStore: DevicePrefsStore,
     private val networkMonitor: NetworkMonitor,
-    private val syncEngine: SyncEngine
+    private val syncEngine: SyncEngine,
+    authStore: EncryptedAuthStore,
+    localProviders: LocalLlmProviderStore
 ) : ViewModel() {
     private val articleId: String = checkNotNull(savedStateHandle.get<String>(ARTICLE_ID_ARG))
 
@@ -181,14 +190,29 @@ class ReaderViewModel @Inject constructor(
             initialValue = AppearanceSnapshot(DevicePrefs(), null)
         )
 
+    /** Operation mode and local provider presence, refreshed on every store change. */
+    private val account: StateFlow<AccountSnapshot> = combine(
+        authStore.mode,
+        localProviders.observeAll()
+    ) { mode, providers -> AccountSnapshot(mode = mode, hasActiveLocalProvider = providers.any { it.isActive }) }
+        .stateIn(
+            scope = viewModelScope,
+            started = SharingStarted.Eagerly,
+            initialValue = AccountSnapshot(AppMode.UNCONFIGURED, hasActiveLocalProvider = true)
+        )
+
+    private val runtime = combine(networkMonitor.isOnline, account) { online, account ->
+        RuntimeSnapshot(online = online, account = account)
+    }
+
     val state: StateFlow<ReaderUiState> = combine(
         content,
         appearance,
         palette,
         loadStatus,
-        networkMonitor.isOnline
-    ) { content, appearance, palette, load, online ->
-        Draft(content = content, appearance = appearance, palette = palette, load = load, online = online)
+        runtime
+    ) { content, appearance, palette, load, runtime ->
+        Draft(content = content, appearance = appearance, palette = palette, load = load, runtime = runtime)
     }
         .mapLatest { draft -> build(draft) }
         .stateIn(
@@ -201,9 +225,9 @@ class ReaderViewModel @Inject constructor(
         interaction,
         content,
         appearance,
-        networkMonitor.isOnline
-    ) { interaction, content, appearance, online ->
-        OverlayDraft(interaction, content, appearance, online)
+        runtime
+    ) { interaction, content, appearance, runtime ->
+        OverlayDraft(interaction, content, appearance, runtime)
     }
         .mapLatest { draft -> withContext(Dispatchers.Default) { buildOverlays(draft) } }
         .stateIn(
@@ -273,11 +297,14 @@ class ReaderViewModel @Inject constructor(
     /**
      * Queues a re-enrichment and follows it with the processing poll.
      *
-     * A full re-run needs the server, so it is ignored while offline; a top-up
-     * is queued in the outbox like any other offline write.
+     * A standalone install without an active provider cannot enrich, so the
+     * request is ignored there. A full re-run needs the network in server mode;
+     * a top-up is queued in the outbox like any other offline write.
      */
     fun reEnrich(mode: String) {
-        if (mode == ReEnrichMode.FULL && !networkMonitor.isOnline.value) return
+        val account = account.value
+        if (account.mode == AppMode.LOCAL && !account.hasActiveLocalProvider) return
+        if (mode == ReEnrichMode.FULL && !networkMonitor.isOnline.value && account.mode != AppMode.LOCAL) return
         interaction.value = InteractionState()
         cancelProgress()
         viewModelScope.launch {
@@ -680,7 +707,9 @@ class ReaderViewModel @Inject constructor(
                 load = load,
                 article = article,
                 appearance = loaded,
-                online = draft.online
+                online = draft.runtime.online,
+                mode = draft.runtime.account.mode,
+                hasActiveLocalProvider = draft.runtime.account.hasActiveLocalProvider
             )
         }
 
@@ -710,8 +739,10 @@ class ReaderViewModel @Inject constructor(
             items = flattened.items,
             textModels = flattened.models,
             marks = flattened.marks,
-            banner = readerBanner(payload, meta, online = draft.online),
-            online = draft.online
+            banner = readerBanner(payload, meta, online = draft.runtime.online),
+            online = draft.runtime.online,
+            mode = draft.runtime.account.mode,
+            hasActiveLocalProvider = draft.runtime.account.hasActiveLocalProvider
         )
     }
 
@@ -779,7 +810,9 @@ class ReaderViewModel @Inject constructor(
             sheet = draft.interaction.sheet,
             phraseAnchor = draft.interaction.phraseAnchor,
             highlight = highlight,
-            online = draft.online
+            online = draft.runtime.online,
+            localMode = draft.runtime.account.mode == AppMode.LOCAL,
+            hasActiveLocalProvider = draft.runtime.account.hasActiveLocalProvider
         )
     }
 
@@ -814,19 +847,23 @@ class ReaderViewModel @Inject constructor(
 
     private data class AppearanceSnapshot(val prefs: DevicePrefs, val settings: Settings?)
 
+    private data class AccountSnapshot(val mode: AppMode, val hasActiveLocalProvider: Boolean)
+
+    private data class RuntimeSnapshot(val online: Boolean, val account: AccountSnapshot)
+
     private data class Draft(
         val content: ContentSnapshot,
         val appearance: AppearanceSnapshot,
         val palette: ReaderPalette,
         val load: ReaderLoad,
-        val online: Boolean
+        val runtime: RuntimeSnapshot
     )
 
     private data class OverlayDraft(
         val interaction: InteractionState,
         val content: ContentSnapshot,
         val appearance: AppearanceSnapshot,
-        val online: Boolean
+        val runtime: RuntimeSnapshot
     )
 
     private data class Flattened(
