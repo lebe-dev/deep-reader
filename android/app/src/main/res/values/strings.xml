@@ -241,4 +241,11 @@
     <string name="settings_offline_downloaded">Offline download finished: %1$d downloaded.</string>
     <string name="settings_offline_download_offline">Download stopped: no connection. Try again when you are online.</string>
     <string name="settings_offline_download_failed">Some articles could not be downloaded.</string>
+
+    <!-- T12 local pipeline worker -->
+    <string name="local_pipeline_channel_name">On-device processing</string>
+    <string name="local_pipeline_channel_description">Progress of article fetching and translation performed on this device.</string>
+    <string name="local_pipeline_notification_title">Deep Reader is processing articles</string>
+    <string name="local_pipeline_notification_text">Processing article: %1$s</string>
+    <string name="local_pipeline_cancel">Cancel</string>
 </resources>
