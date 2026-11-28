@@ -23,15 +23,21 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.ServerInfo
 import ru.tinyops.deepreader.core.model.Settings
+import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
+import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.repo.LlmProviderRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
+import ru.tinyops.deepreader.data.sync.PassThroughCipher
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.settingsJson
 import ru.tinyops.deepreader.ui.components.utf8ByteCount
@@ -58,8 +64,14 @@ class LlmSettingsViewModelTest {
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         network = FakeNetworkMonitor(online = true)
         settingsRepository = SettingsRepository(database, OutboxWriter(database, FakeSyncWorkScheduler()))
+        val localStore = LocalLlmProviderStore(
+            database.localProviderDao(),
+            EncryptedProviderSecretsStore(
+                createEncryptedProviderSecretsDataStore(File(tempFolder.root, "secrets.enc"), PassThroughCipher, scope)
+            )
+        )
         viewModel = LlmSettingsViewModel(
-            providerRepository = LlmProviderRepository(harness.api),
+            providerRepository = LlmProviderRepository(harness.api, harness.authStore, localStore),
             settingsRepository = settingsRepository,
             networkMonitor = network,
             database = database
@@ -299,6 +311,23 @@ class LlmSettingsViewModelTest {
         assertEquals(0, harness.server.requestCount)
     }
 
+    @Test
+    fun promptDefaultsComeFromTheCorePipelineWithoutServerInfo() {
+        assertEquals(PipelineDefaults.DEFAULT_NORMALIZE_PROMPT, LlmPromptKind.NORMALIZE.defaultFrom(null))
+        assertEquals(PipelineDefaults.DEFAULT_TRANSLATE_PROMPT, LlmPromptKind.TRANSLATE.defaultFrom(null))
+        assertEquals(PipelineDefaults.DEFAULT_SUMMARY_PROMPT, LlmPromptKind.SUMMARY.defaultFrom(null))
+        assertEquals(PipelineDefaults.DEFAULT_ENRICHMENT_PROMPT, LlmPromptKind.ENRICHMENT.defaultFrom(null))
+    }
+
+    @Test
+    fun blankServerInfoFallsBackToTheCorePipelineDefaults() {
+        val serverInfo = serverInfoJson(normalizePromptDefault = "", summaryPromptDefault = " ")
+
+        assertEquals(PipelineDefaults.DEFAULT_NORMALIZE_PROMPT, LlmPromptKind.NORMALIZE.defaultFrom(serverInfo))
+        assertEquals(PipelineDefaults.DEFAULT_SUMMARY_PROMPT, LlmPromptKind.SUMMARY.defaultFrom(serverInfo))
+        assertEquals("server translate", LlmPromptKind.TRANSLATE.defaultFrom(serverInfo))
+    }
+
     private suspend fun seedSettings() {
         val settings = DeepReaderJson.decodeFromString<Settings>(settingsJson())
         database.syncStateDao().upsert(SyncStateEntity(settings = settings))
@@ -306,6 +335,30 @@ class LlmSettingsViewModelTest {
 
     private suspend fun settingsKinds(): List<OutboxKind> = database.outboxDao().getAll().map { it.kind }
 }
+
+private fun serverInfoJson(
+    normalizePromptDefault: String = "",
+    translatePromptDefault: String = "server translate",
+    summaryPromptDefault: String = "",
+    enrichmentPromptDefault: String = ""
+): ServerInfo = DeepReaderJson.decodeFromString(
+    """
+    {
+      "http_port": 8080, "database_path": "deep_reader.db", "trust_proxy": false,
+      "trusted_proxies": [], "login_max_attempts": 5, "login_attempt_window": "15m",
+      "login_lockout_duration": "15m", "llm_api_base_url": "https://openrouter.ai/api/v1",
+      "llm_model": "gpt-4o-mini", "llm_max_concurrent": 2, "llm_request_timeout": "2m",
+      "llm_max_retries": 3, "llm_chunk_tokens": 400, "readability_timeout": "30s",
+      "enrichment_version": 1, "enrichment_prompt_default": "$enrichmentPromptDefault",
+      "summary_prompt_default": "$summaryPromptDefault", "normalize_prompt_default": "$normalizePromptDefault",
+      "translate_prompt_default": "$translatePromptDefault", "bot_wall_signatures_default": "",
+      "markdown_enabled": true, "markdown_base_url": "https://markdown.new", "markdown_timeout": "30s",
+      "markdown_daily_limit": 500, "markdown_cost_per_article": 1, "log_level": "info",
+      "log_format": "json", "sentry_dsn": "", "sentry_frontend_dsn": "", "sentry_environment": "",
+      "version": "1.2.0-dev"
+    }
+    """.trimIndent()
+)
 
 private fun providersResponse(vararg providers: String): String = """{"providers":[${providers.joinToString(",")}]}"""
 private fun providerJson(

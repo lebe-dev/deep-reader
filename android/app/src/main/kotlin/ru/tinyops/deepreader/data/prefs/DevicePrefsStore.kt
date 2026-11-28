@@ -45,10 +45,22 @@ data class DevicePrefs(
     val lastLoginUsername: String = "",
     val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
     val prefetchImages: Boolean = true,
-    val prefetchImagesWifiOnly: Boolean = false
+    val prefetchImagesWifiOnly: Boolean = false,
+    val localMarkdownNewEnabled: Boolean = true,
+    val localMarkdownBaseUrl: String = DEFAULT_LOCAL_MARKDOWN_BASE_URL,
+    val localMarkdownDailyLimit: Int = DEFAULT_LOCAL_MARKDOWN_DAILY_LIMIT,
+    val localNormalizeEnabled: Boolean = true,
+    val localChunkTokensDefault: Int = DEFAULT_LOCAL_CHUNK_TOKENS,
+    val localMaxRetries: Int = DEFAULT_LOCAL_MAX_RETRIES,
+    val localRequestTimeoutSeconds: Int = DEFAULT_LOCAL_REQUEST_TIMEOUT_SECONDS
 ) {
     companion object {
         const val DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES: Int = 30
+        const val DEFAULT_LOCAL_MARKDOWN_BASE_URL: String = "https://markdown.new"
+        const val DEFAULT_LOCAL_MARKDOWN_DAILY_LIMIT: Int = 500
+        const val DEFAULT_LOCAL_CHUNK_TOKENS: Int = 400
+        const val DEFAULT_LOCAL_MAX_RETRIES: Int = 3
+        const val DEFAULT_LOCAL_REQUEST_TIMEOUT_SECONDS: Int = 120
     }
 }
 
@@ -104,6 +116,36 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         dataStore.edit { it[Keys.PREFETCH_IMAGES_WIFI_ONLY] = wifiOnly }
     }
 
+    /** Enables the markdown.new fallback used by the on-device pipeline. */
+    suspend fun setLocalMarkdownNewEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.LOCAL_MARKDOWN_NEW_ENABLED] = enabled }
+    }
+
+    suspend fun setLocalMarkdownBaseUrl(baseUrl: String) {
+        dataStore.edit { it[Keys.LOCAL_MARKDOWN_BASE_URL] = baseUrl }
+    }
+
+    suspend fun setLocalMarkdownDailyLimit(limit: Int) {
+        dataStore.edit { it[Keys.LOCAL_MARKDOWN_DAILY_LIMIT] = limit }
+    }
+
+    suspend fun setLocalNormalizeEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.LOCAL_NORMALIZE_ENABLED] = enabled }
+    }
+
+    /** Chunk size used on device when the synced settings leave it at zero. */
+    suspend fun setLocalChunkTokensDefault(tokens: Int) {
+        dataStore.edit { it[Keys.LOCAL_CHUNK_TOKENS_DEFAULT] = tokens }
+    }
+
+    suspend fun setLocalMaxRetries(retries: Int) {
+        dataStore.edit { it[Keys.LOCAL_MAX_RETRIES] = retries }
+    }
+
+    suspend fun setLocalRequestTimeoutSeconds(seconds: Int) {
+        dataStore.edit { it[Keys.LOCAL_REQUEST_TIMEOUT_SECONDS] = seconds }
+    }
+
     private fun Preferences.toDevicePrefs(): DevicePrefs = DevicePrefs(
         readerTheme = this[Keys.READER_THEME].toReaderTheme(),
         readerFont = this[Keys.READER_FONT].toReaderFont(),
@@ -114,7 +156,18 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         backgroundSyncIntervalMinutes = this[Keys.BACKGROUND_SYNC_INTERVAL_MINUTES]
             ?: DevicePrefs.DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
         prefetchImages = this[Keys.PREFETCH_IMAGES] ?: true,
-        prefetchImagesWifiOnly = this[Keys.PREFETCH_IMAGES_WIFI_ONLY] ?: false
+        prefetchImagesWifiOnly = this[Keys.PREFETCH_IMAGES_WIFI_ONLY] ?: false,
+        localMarkdownNewEnabled = this[Keys.LOCAL_MARKDOWN_NEW_ENABLED] ?: true,
+        localMarkdownBaseUrl = this[Keys.LOCAL_MARKDOWN_BASE_URL]
+            ?: DevicePrefs.DEFAULT_LOCAL_MARKDOWN_BASE_URL,
+        localMarkdownDailyLimit = this[Keys.LOCAL_MARKDOWN_DAILY_LIMIT]
+            ?: DevicePrefs.DEFAULT_LOCAL_MARKDOWN_DAILY_LIMIT,
+        localNormalizeEnabled = this[Keys.LOCAL_NORMALIZE_ENABLED] ?: true,
+        localChunkTokensDefault = this[Keys.LOCAL_CHUNK_TOKENS_DEFAULT]
+            ?: DevicePrefs.DEFAULT_LOCAL_CHUNK_TOKENS,
+        localMaxRetries = this[Keys.LOCAL_MAX_RETRIES] ?: DevicePrefs.DEFAULT_LOCAL_MAX_RETRIES,
+        localRequestTimeoutSeconds = this[Keys.LOCAL_REQUEST_TIMEOUT_SECONDS]
+            ?: DevicePrefs.DEFAULT_LOCAL_REQUEST_TIMEOUT_SECONDS
     )
 
     private object Keys {
@@ -127,6 +180,13 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         val BACKGROUND_SYNC_INTERVAL_MINUTES = intPreferencesKey("background_sync_interval_minutes")
         val PREFETCH_IMAGES = booleanPreferencesKey("prefetch_images")
         val PREFETCH_IMAGES_WIFI_ONLY = booleanPreferencesKey("prefetch_images_wifi_only")
+        val LOCAL_MARKDOWN_NEW_ENABLED = booleanPreferencesKey("local_markdown_new_enabled")
+        val LOCAL_MARKDOWN_BASE_URL = stringPreferencesKey("local_markdown_base_url")
+        val LOCAL_MARKDOWN_DAILY_LIMIT = intPreferencesKey("local_markdown_daily_limit")
+        val LOCAL_NORMALIZE_ENABLED = booleanPreferencesKey("local_normalize_enabled")
+        val LOCAL_CHUNK_TOKENS_DEFAULT = intPreferencesKey("local_chunk_tokens_default")
+        val LOCAL_MAX_RETRIES = intPreferencesKey("local_max_retries")
+        val LOCAL_REQUEST_TIMEOUT_SECONDS = intPreferencesKey("local_request_timeout_seconds")
     }
 }
 
