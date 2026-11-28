@@ -1,9 +1,10 @@
 package ru.tinyops.deepreader.data.share
 
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
+import ru.tinyops.deepreader.core.transcript.YouTubeUrl
 
 /** Add mode the share sheet opens with. */
-enum class ShareMode { URL, TEXT }
+enum class ShareMode { YOUTUBE, URL, TEXT }
 
 /** Trimmed share intent content with the mode already suggested. */
 data class SharePayload(
@@ -18,10 +19,12 @@ data class SharePayload(
  *
  * A single link, or a short one-line share such as "Title - Site https://...",
  * opens in URL mode with the link extracted and the rest kept as the title.
- * Anything else becomes a text payload with the shared text as the body and the
- * share subject as the title. The sheet lets the user change the suggested
- * mode before saving.
+ * A YouTube video link in either shape opens in YOUTUBE mode with the canonical
+ * watch url and the resolved title. Anything else becomes a text payload with
+ * the shared text as the body and the share subject as the title. The sheet
+ * lets the user change the suggested mode before saving.
  */
+@Suppress("TooManyFunctions")
 object SharePayloadParser {
     private val URL_PATTERN = Regex("""https?://\S+""", RegexOption.IGNORE_CASE)
 
@@ -42,18 +45,23 @@ object SharePayloadParser {
         if (text.isEmpty()) return SharePayload(mode = ShareMode.TEXT, title = subject)
 
         val bareUrl = parseBareUrl(text)
-        if (bareUrl != null) return SharePayload(mode = ShareMode.URL, url = bareUrl, title = subject)
+        if (bareUrl != null) return payloadForUrl(url = bareUrl, title = subject)
 
         val shareLine = parseShareLine(text)
         if (shareLine != null) {
-            return SharePayload(
-                mode = ShareMode.URL,
+            return payloadForUrl(
                 url = shareLine.url,
                 title = subject.ifEmpty { shareLine.title }
             )
         }
 
         return SharePayload(mode = ShareMode.TEXT, title = subject, text = text)
+    }
+
+    /** A YouTube video link opens in YOUTUBE mode with its canonical url. */
+    private fun payloadForUrl(url: String, title: String): SharePayload {
+        val youtube = YouTubeUrl.parse(url) ?: return SharePayload(mode = ShareMode.URL, url = url, title = title)
+        return SharePayload(mode = ShareMode.YOUTUBE, url = youtube.canonicalUrl, title = title)
     }
 
     /** Accepts a link that fills the whole payload, with optional punctuation. */
@@ -90,6 +98,9 @@ object SharePayloadParser {
         val parsed = value.trim().toHttpUrlOrNull() ?: return false
         return parsed.host.isNotBlank()
     }
+
+    /** Whether [value] is a link to a single YouTube video. */
+    fun isValidYouTubeUrl(value: String): Boolean = YouTubeUrl.parse(value) != null
 
     private fun Char.isTrailingUrlPunctuation(): Boolean = this in TRAILING_URL_PUNCTUATION || this == ')' ||
         this == ']' || this == '}' || this == '>'

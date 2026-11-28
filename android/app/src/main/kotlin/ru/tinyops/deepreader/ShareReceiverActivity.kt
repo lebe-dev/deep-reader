@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package ru.tinyops.deepreader
 
 import android.content.Intent
@@ -46,14 +48,18 @@ import javax.inject.Inject
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.AuthState
+import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
+import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.share.ShareMode
 import ru.tinyops.deepreader.data.share.SharePayload
 import ru.tinyops.deepreader.data.share.SharePayloadParser
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
 import ru.tinyops.deepreader.ui.components.ExpressiveButtonGroup
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
+import ru.tinyops.deepreader.ui.navigation.DeepLink
+import ru.tinyops.deepreader.ui.settings.SettingsSection
 import ru.tinyops.deepreader.ui.theme.DeepReaderTheme
 import ru.tinyops.deepreader.ui.theme.SystemBarIconAppearance
 import ru.tinyops.deepreader.ui.theme.ThemeVariant
@@ -64,7 +70,8 @@ import ru.tinyops.deepreader.ui.theme.ThemeVariant
  * The activity reads the shared text once, shows a compact sheet over the
  * sending app, and stores the item before finishing, so the user never waits
  * for the network. Local mode writes the article to the device and starts the
- * on-device pipeline; server mode queues the item in the outbox.
+ * on-device pipeline; server mode queues the item in the outbox. A shared
+ * YouTube video is queued for transcription instead and works in both modes.
  */
 @AndroidEntryPoint
 class ShareReceiverActivity : ComponentActivity() {
@@ -75,9 +82,17 @@ class ShareReceiverActivity : ComponentActivity() {
     lateinit var articleRepository: ArticleRepository
 
     @Inject
+    lateinit var audioConfigStore: EncryptedAudioConfigStore
+
+    @Inject
+    lateinit var transcriptionRepository: TranscriptionRepository
+
+    @Inject
     lateinit var networkMonitor: NetworkMonitor
 
     private var authCheck by mutableStateOf<AuthCheck>(AuthCheck.Checking)
+
+    private var audioConfigured by mutableStateOf(false)
 
     private var saving = false
 
@@ -94,7 +109,9 @@ class ShareReceiverActivity : ComponentActivity() {
                 ShareSheet(
                     payload = payload,
                     authCheck = authCheck,
+                    audioConfigured = audioConfigured,
                     onSave = ::save,
+                    onOpenAudioSettings = ::openAudioSettings,
                     onOpenApp = ::openApp,
                     onDismiss = ::finish
                 )
@@ -102,18 +119,24 @@ class ShareReceiverActivity : ComponentActivity() {
         }
         lifecycleScope.launch {
             authCheck = authStore.snapshot().toAuthCheck()
+            audioConfigured = audioConfigStore.snapshot().isConfigured
         }
     }
 
     private fun save(payload: SharePayload) {
         if (saving) return
         saving = true
+        if (payload.mode == ShareMode.YOUTUBE) {
+            saveYoutube(payload)
+            return
+        }
         val local = (authCheck as? AuthCheck.Ready)?.mode == AppMode.LOCAL
         lifecycleScope.launch {
             val queued = runCatching {
                 when (payload.mode) {
                     ShareMode.URL -> articleRepository.addByUrl(payload.url)
                     ShareMode.TEXT -> articleRepository.addText(text = payload.text, title = payload.title)
+                    ShareMode.YOUTUBE -> Unit
                 }
             }
             val message = when {
@@ -126,6 +149,31 @@ class ShareReceiverActivity : ComponentActivity() {
             Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
             finish()
         }
+    }
+
+    private fun saveYoutube(payload: SharePayload) {
+        lifecycleScope.launch {
+            val queued = runCatching {
+                transcriptionRepository.enqueue(payload.url, initialTitle = payload.title)
+            }
+            val message = when {
+                queued.isFailure -> R.string.share_youtube_failed
+                !networkMonitor.isOnline.value -> R.string.share_youtube_queued
+                else -> R.string.share_youtube_started
+            }
+            Toast.makeText(applicationContext, message, Toast.LENGTH_SHORT).show()
+            finish()
+        }
+    }
+
+    private fun openAudioSettings() {
+        startActivity(
+            Intent(this, MainActivity::class.java)
+                .setAction(Intent.ACTION_VIEW)
+                .setData(DeepLink.settingsUri(SettingsSection.AUDIO))
+                .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
+        )
+        finish()
     }
 
     private fun openApp() {
@@ -168,7 +216,9 @@ private fun AuthState.toAuthCheck(): AuthCheck {
 private fun ShareSheet(
     payload: SharePayload?,
     authCheck: AuthCheck,
+    audioConfigured: Boolean,
     onSave: (SharePayload) -> Unit,
+    onOpenAudioSettings: () -> Unit,
     onOpenApp: () -> Unit,
     onDismiss: () -> Unit
 ) {
@@ -198,7 +248,13 @@ private fun ShareSheet(
                     authCheck == AuthCheck.Checking -> CheckingContent()
                     authCheck == AuthCheck.NeedsSetup -> SetupContent(onOpenApp = onOpenApp, onDismiss = onDismiss)
                     authCheck == AuthCheck.SignedOut -> SignedOutContent(onOpenApp = onOpenApp, onDismiss = onDismiss)
-                    else -> ShareEditor(payload = payload, onSave = onSave, onDismiss = onDismiss)
+                    else -> ShareEditor(
+                        payload = payload,
+                        audioConfigured = audioConfigured,
+                        onSave = onSave,
+                        onOpenAudioSettings = onOpenAudioSettings,
+                        onDismiss = onDismiss
+                    )
                 }
             }
         }
@@ -206,25 +262,37 @@ private fun ShareSheet(
 }
 
 @Composable
-private fun ShareEditor(payload: SharePayload, onSave: (SharePayload) -> Unit, onDismiss: () -> Unit) {
+private fun ShareEditor(
+    payload: SharePayload,
+    audioConfigured: Boolean,
+    onSave: (SharePayload) -> Unit,
+    onOpenAudioSettings: () -> Unit,
+    onDismiss: () -> Unit
+) {
     var mode by rememberSaveable { mutableStateOf(payload.mode) }
     var url by rememberSaveable { mutableStateOf(payload.url) }
     var title by rememberSaveable { mutableStateOf(payload.title) }
     var text by rememberSaveable { mutableStateOf(payload.text) }
 
     val canSave = when (mode) {
+        ShareMode.YOUTUBE -> audioConfigured && SharePayloadParser.isValidYouTubeUrl(url.trim())
         ShareMode.URL -> url.trim().isHttpUrl()
         ShareMode.TEXT -> text.isNotBlank()
     }
 
     SheetHeading(text = stringResource(R.string.share_sheet_title))
-    ExpressiveButtonGroup(
-        options = listOf(stringResource(R.string.share_mode_url), stringResource(R.string.share_mode_text)),
-        selectedIndex = if (mode == ShareMode.URL) 0 else 1,
-        onSelect = { mode = if (it == 0) ShareMode.URL else ShareMode.TEXT }
-    )
+    ShareModeSelector(mode = mode, onSelect = { mode = it })
     Spacer(Modifier.height(16.dp))
     when (mode) {
+        ShareMode.YOUTUBE -> YoutubeFields(
+            url = url,
+            onUrlChange = { url = it },
+            title = title,
+            onTitleChange = { title = it },
+            audioConfigured = audioConfigured,
+            onOpenAudioSettings = onOpenAudioSettings
+        )
+
         ShareMode.URL -> OutlinedTextField(
             value = url,
             onValueChange = { url = it },
@@ -233,26 +301,126 @@ private fun ShareEditor(payload: SharePayload, onSave: (SharePayload) -> Unit, o
             singleLine = true
         )
 
-        ShareMode.TEXT -> {
-            OutlinedTextField(
-                value = title,
-                onValueChange = { title = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.share_title_label)) },
-                singleLine = true
-            )
-            Spacer(Modifier.height(12.dp))
-            OutlinedTextField(
-                value = text,
-                onValueChange = { text = it },
-                modifier = Modifier.fillMaxWidth(),
-                label = { Text(stringResource(R.string.share_text_label)) },
-                minLines = 3,
-                maxLines = 8
-            )
-        }
+        ShareMode.TEXT -> TextFields(
+            title = title,
+            onTitleChange = { title = it },
+            text = text,
+            onTextChange = { text = it }
+        )
     }
     Spacer(Modifier.height(20.dp))
+    SaveRow(
+        mode = mode,
+        url = url,
+        title = title,
+        text = text,
+        canSave = canSave,
+        onSave = onSave,
+        onDismiss = onDismiss
+    )
+}
+
+@Composable
+private fun ShareModeSelector(mode: ShareMode, onSelect: (ShareMode) -> Unit) {
+    val modes = listOf(ShareMode.YOUTUBE, ShareMode.URL, ShareMode.TEXT)
+    ExpressiveButtonGroup(
+        options = listOf(
+            stringResource(R.string.share_mode_youtube),
+            stringResource(R.string.share_mode_url),
+            stringResource(R.string.share_mode_text)
+        ),
+        selectedIndex = modes.indexOf(mode),
+        onSelect = { onSelect(modes[it]) }
+    )
+}
+
+@Composable
+private fun YoutubeFields(
+    url: String,
+    onUrlChange: (String) -> Unit,
+    title: String,
+    onTitleChange: (String) -> Unit,
+    audioConfigured: Boolean,
+    onOpenAudioSettings: () -> Unit
+) {
+    val urlInvalid = url.isNotBlank() && !SharePayloadParser.isValidYouTubeUrl(url.trim())
+    OutlinedTextField(
+        value = url,
+        onValueChange = onUrlChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.share_youtube_url_label)) },
+        isError = urlInvalid,
+        supportingText = if (urlInvalid) {
+            { Text(stringResource(R.string.youtube_transcription_invalid_url)) }
+        } else {
+            null
+        },
+        singleLine = true
+    )
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(
+        value = title,
+        onValueChange = onTitleChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.share_title_label)) },
+        singleLine = true
+    )
+    if (!audioConfigured) {
+        Spacer(Modifier.height(16.dp))
+        AudioSetupWarning(onOpenAudioSettings = onOpenAudioSettings)
+    }
+}
+
+@Composable
+private fun AudioSetupWarning(onOpenAudioSettings: () -> Unit) {
+    Surface(
+        color = MaterialTheme.colorScheme.secondaryContainer,
+        shape = RoundedCornerShape(16.dp)
+    ) {
+        Column(modifier = Modifier.padding(16.dp)) {
+            Text(
+                text = stringResource(R.string.share_youtube_not_configured),
+                style = MaterialTheme.typography.bodyMedium,
+                color = MaterialTheme.colorScheme.onSecondaryContainer
+            )
+            Spacer(Modifier.height(8.dp))
+            TextButton(onClick = onOpenAudioSettings) {
+                Text(stringResource(R.string.share_youtube_open_settings))
+            }
+        }
+    }
+}
+
+@Composable
+private fun TextFields(title: String, onTitleChange: (String) -> Unit, text: String, onTextChange: (String) -> Unit) {
+    OutlinedTextField(
+        value = title,
+        onValueChange = onTitleChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.share_title_label)) },
+        singleLine = true
+    )
+    Spacer(Modifier.height(12.dp))
+    OutlinedTextField(
+        value = text,
+        onValueChange = onTextChange,
+        modifier = Modifier.fillMaxWidth(),
+        label = { Text(stringResource(R.string.share_text_label)) },
+        minLines = 3,
+        maxLines = 8
+    )
+}
+
+@Composable
+private fun SaveRow(
+    mode: ShareMode,
+    url: String,
+    title: String,
+    text: String,
+    canSave: Boolean,
+    onSave: (SharePayload) -> Unit,
+    onDismiss: () -> Unit
+) {
     Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.End) {
         TextButton(onClick = onDismiss) {
             Text(stringResource(R.string.share_cancel))
@@ -261,10 +429,10 @@ private fun ShareEditor(payload: SharePayload, onSave: (SharePayload) -> Unit, o
         Button(
             onClick = {
                 onSave(
-                    payload.copy(
+                    SharePayload(
                         mode = mode,
-                        url = if (mode == ShareMode.URL) url.trim() else "",
-                        title = if (mode == ShareMode.TEXT) title.trim() else "",
+                        url = if (mode == ShareMode.TEXT) "" else url.trim(),
+                        title = if (mode == ShareMode.URL) "" else title.trim(),
                         text = if (mode == ShareMode.TEXT) text.trim() else ""
                     )
                 )

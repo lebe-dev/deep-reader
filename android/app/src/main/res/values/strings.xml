@@ -20,6 +20,15 @@
     <string name="share_nothing_title">Nothing to share</string>
     <string name="share_nothing_body">The sending app did not include any text.</string>
 
+    <!-- Share: YouTube transcription -->
+    <string name="share_mode_youtube">YouTube</string>
+    <string name="share_youtube_url_label">Video URL</string>
+    <string name="share_youtube_not_configured">Set up an audio transcription provider to transcribe YouTube videos.</string>
+    <string name="share_youtube_open_settings">Open Audio Settings</string>
+    <string name="share_youtube_started">Transcription started</string>
+    <string name="share_youtube_queued">Queued for transcription - will start when online</string>
+    <string name="share_youtube_failed">Could not start transcription</string>
+
     <string name="nav_library">Library</string>
     <string name="nav_words">Words</string>
     <string name="nav_settings">Settings</string>
