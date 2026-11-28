@@ -3,8 +3,13 @@ package ru.tinyops.deepreader.ui.connect
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.runBlocking
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
@@ -16,17 +21,27 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.ingest.UrlNormalizer
 import ru.tinyops.deepreader.core.model.CefrLevel
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.data.auth.AuthRepository
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.images.ArticleImageFetcher
+import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.repo.ArticleRepository
+import ru.tinyops.deepreader.data.repo.OutboxWriter
+import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
+import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.SyncHarness
+import ru.tinyops.deepreader.data.sync.TEST_TOKEN
 import ru.tinyops.deepreader.data.sync.anonymousConfigJson
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
+import ru.tinyops.deepreader.data.sync.articlePayloadEntity
 import ru.tinyops.deepreader.ui.navigation.AuthDestination
 
 @RunWith(RobolectricTestRunner::class)
@@ -37,22 +52,46 @@ class ConnectViewModelTest {
 
     private lateinit var harness: SyncHarness
     private lateinit var repository: AuthRepository
+    private lateinit var migrator: ServerToLocalMigrator
+    private lateinit var scope: CoroutineScope
+    private lateinit var scheduler: FakeSyncWorkScheduler
 
     @Before
     fun setUp() {
         harness = SyncHarness(File(tempFolder.root, "connect"))
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        scheduler = FakeSyncWorkScheduler()
         val preferences = createDevicePreferencesDataStore(File(tempFolder.root, "connect.preferences_pb"))
+        val devicePrefs = DevicePrefsStore(preferences)
         repository = AuthRepository(
             api = harness.api,
             authStore = harness.authStore,
             database = harness.database,
-            devicePrefsStore = DevicePrefsStore(preferences),
-            syncWorkScheduler = FakeSyncWorkScheduler()
+            devicePrefsStore = devicePrefs,
+            syncWorkScheduler = scheduler
+        )
+        val articles = ArticleRepository(
+            harness.database,
+            harness.api,
+            OutboxWriter(harness.database, scheduler),
+            harness.authStore,
+            FakeLocalPipelineScheduler()
+        )
+        migrator = ServerToLocalMigrator(
+            api = harness.api,
+            database = harness.database,
+            authStore = harness.authStore,
+            syncEngine = harness.engine,
+            syncWorkScheduler = scheduler,
+            networkMonitor = FakeNetworkMonitor(),
+            articles = articles,
+            imagePrefetcher = ArticleImagePrefetcher(devicePrefs, FakeNetworkMonitor(), ArticleImageFetcher { })
         )
     }
 
     @After
     fun tearDown() {
+        scope.cancel()
         harness.close()
     }
 
@@ -232,7 +271,32 @@ class ConnectViewModelTest {
         assertEquals(AuthDestination.LIBRARY, viewModel.state.value.destination)
     }
 
-    private fun viewModel(): ConnectViewModel = ConnectViewModel(repository, harness.authStore, harness.database)
+    @Test
+    fun standaloneFromServerModeKeepsTheLibraryAndDropsServerState() = runBlocking {
+        harness.authStore.clearAll()
+        harness.authStore.setServerUrl(savedAddress())
+        harness.authStore.setSession(authToken = TEST_TOKEN, username = "eugene")
+        harness.database.articleMetaDao().upsert(
+            articleMetaEntity("a").copy(publicUrl = "https://public.example/a")
+        )
+        harness.database.articlePayloadDao().upsert(articlePayloadEntity("a"))
+        harness.enqueueNoContent()
+        val viewModel = viewModel()
+
+        viewModel.enterLocalMode()
+
+        val meta = assertNotNull(harness.database.articleMetaDao().getById("a"))
+        assertEquals("", meta.publicUrl)
+        assertEquals(UrlNormalizer.urlHash(meta.sourceUrl), meta.urlHash)
+        assertNotNull(harness.database.articlePayloadDao().getById("a"))
+        val auth = harness.authStore.snapshot()
+        assertEquals(AppMode.LOCAL, auth.mode)
+        assertNull(auth.serverUrl)
+        assertEquals(AuthDestination.LIBRARY, viewModel.state.value.destination)
+    }
+
+    private fun viewModel(): ConnectViewModel =
+        ConnectViewModel(repository, harness.authStore, harness.database, migrator)
 
     private fun savedAddress(): String = harness.server.url("/").toString().trimEnd('/')
 }

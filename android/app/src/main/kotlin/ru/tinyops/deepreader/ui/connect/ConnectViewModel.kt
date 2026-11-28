@@ -14,6 +14,7 @@ import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.auth.AuthRepository
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.ui.navigation.AuthDestination
@@ -33,13 +34,16 @@ data class ConnectUiState(
  * A successful probe saves the normalized address, dropping the local cache if
  * the address differs from the previous server, and remembers whether the
  * server reports passkey support. Starting standalone stores the seeded
- * settings once and switches the install to local mode.
+ * settings once and switches the install to local mode; a server install runs
+ * the disconnect cleanup first, so the retained library stays deduplicated and
+ * free of server-only state.
  */
 @HiltViewModel
 class ConnectViewModel @Inject constructor(
     private val authRepository: AuthRepository,
     private val authStore: EncryptedAuthStore,
-    private val database: DeepReaderDatabase
+    private val database: DeepReaderDatabase,
+    private val serverToLocal: ServerToLocalMigrator
 ) : ViewModel() {
     private val _state = MutableStateFlow(ConnectUiState())
     val state: StateFlow<ConnectUiState> = _state.asStateFlow()
@@ -67,8 +71,12 @@ class ConnectViewModel @Inject constructor(
     internal suspend fun enterLocalMode() {
         if (_state.value.connecting) return
         _state.update { it.copy(connecting = true, error = null) }
-        seedSettings()
-        authStore.setMode(AppMode.LOCAL)
+        if (authStore.snapshot().mode == AppMode.SERVER) {
+            serverToLocal.disconnectToLocal(syncPendingFirst = false, downloadMissingFirst = false) { }
+        } else {
+            seedSettings()
+            authStore.setMode(AppMode.LOCAL)
+        }
         _state.update { it.copy(connecting = false, destination = AuthDestination.LIBRARY) }
     }
 

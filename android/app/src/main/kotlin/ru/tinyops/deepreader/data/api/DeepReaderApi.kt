@@ -81,8 +81,22 @@ interface DeepReaderApi {
     @POST("api/setup")
     suspend fun setup(@Body request: SetupRequest): AuthResponse
 
+    /** `POST /api/setup` against a candidate server, before it is saved. */
+    @POST("api/setup")
+    suspend fun setupAt(
+        @Header(BaseUrlInterceptor.OVERRIDE_HEADER) baseUrl: String,
+        @Body request: SetupRequest
+    ): AuthResponse
+
     @POST("api/login")
     suspend fun login(@Body request: LoginRequest): AuthResponse
+
+    /** `POST /api/login` against a candidate server, before it is saved. */
+    @POST("api/login")
+    suspend fun loginAt(
+        @Header(BaseUrlInterceptor.OVERRIDE_HEADER) baseUrl: String,
+        @Body request: LoginRequest
+    ): AuthResponse
 
     @POST("api/passkeys/login/begin")
     suspend fun beginPasskeyLogin(): PasskeyBeginResponse

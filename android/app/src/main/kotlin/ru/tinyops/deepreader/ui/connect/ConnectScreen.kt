@@ -57,7 +57,7 @@ fun ConnectScreen(
             isError = state.error != null,
             onDone = viewModel::connect
         )
-        AuthErrorText(message = state.error?.message())
+        AuthErrorText(message = state.error?.let { stringResource(it.messageRes) })
         OutlinedButton(
             onClick = viewModel::connect,
             enabled = state.serverUrl.isNotBlank() && !state.connecting,
@@ -88,15 +88,3 @@ private fun StandaloneEntry(enabled: Boolean, onClick: () -> Unit) {
         modifier = Modifier.fillMaxWidth()
     )
 }
-
-@Composable
-private fun ConnectError.message(): String = stringResource(
-    when (this) {
-        ConnectError.InvalidUrl -> R.string.connect_error_invalid_url
-        ConnectError.Dns -> R.string.connect_error_dns
-        ConnectError.Tls -> R.string.connect_error_tls
-        ConnectError.Offline -> R.string.connect_error_offline
-        ConnectError.NotAServer -> R.string.connect_error_not_a_server
-        ConnectError.ServerFailure -> R.string.connect_error_server
-    }
-)

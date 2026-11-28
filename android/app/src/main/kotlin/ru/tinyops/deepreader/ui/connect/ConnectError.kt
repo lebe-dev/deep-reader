@@ -1,8 +1,10 @@
 package ru.tinyops.deepreader.ui.connect
 
+import androidx.annotation.StringRes
 import java.net.UnknownHostException
 import java.security.GeneralSecurityException
 import javax.net.ssl.SSLException
+import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.data.api.ApiError
 
 /** Why the candidate server could not be used. */
@@ -24,6 +26,9 @@ sealed interface ConnectError {
 
     /** The server answered with an error status. */
     data object ServerFailure : ConnectError
+
+    /** The server rejected the typed account credentials. */
+    data object Credentials : ConnectError
 }
 
 /** Classifies a probe failure into a message the user can act on. */
@@ -43,6 +48,19 @@ fun ApiError.toConnectError(): ConnectError = when (this) {
     is ApiError.UnauthorizedError -> ConnectError.NotAServer
     is ApiError.RateLimitedError -> ConnectError.ServerFailure
 }
+
+/** String resource that explains this failure to the user. */
+@get:StringRes
+val ConnectError.messageRes: Int
+    get() = when (this) {
+        ConnectError.InvalidUrl -> R.string.connect_error_invalid_url
+        ConnectError.Dns -> R.string.connect_error_dns
+        ConnectError.Tls -> R.string.connect_error_tls
+        ConnectError.Offline -> R.string.connect_error_offline
+        ConnectError.NotAServer -> R.string.connect_error_not_a_server
+        ConnectError.ServerFailure -> R.string.connect_error_server
+        ConnectError.Credentials -> R.string.settings_connect_error_credentials
+    }
 
 private const val HTTP_INTERNAL_ERROR = 500
 

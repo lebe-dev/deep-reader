@@ -308,4 +308,43 @@
     <string name="settings_llm_local_max_retries_hint">How many times a failed provider request is retried.</string>
     <string name="settings_llm_local_timeout">Request timeout (seconds)</string>
     <string name="settings_llm_local_timeout_hint">Upper bound for one provider request.</string>
+
+    <!-- T16 mode switching -->
+    <string name="settings_mode_switch_title">Mode switch</string>
+    <string name="settings_mode_working">Working...</string>
+    <string name="settings_disconnect_title">Switch to standalone mode</string>
+    <string name="settings_disconnect_cached">Articles cached on this device: %1$d of %2$d.</string>
+    <string name="settings_disconnect_download">Download missing articles first</string>
+    <string name="settings_disconnect_download_hint">Fetches the text of %1$d articles so they stay readable after the switch.</string>
+    <string name="settings_disconnect_sync">Sync pending changes before disconnecting</string>
+    <string name="settings_disconnect_sync_hint">Uploads %1$d queued changes while the server session is still valid.</string>
+    <string name="settings_disconnect_offline">No connection. Missing articles cannot be downloaded now.</string>
+    <string name="settings_disconnect_pending_offline">No connection. Queued changes cannot be uploaded and will be discarded.</string>
+    <string name="settings_disconnect_notice">Downloaded articles, reading progress, vocabulary, and reading settings stay on this device. Configure a model provider in Settings to process new articles locally.</string>
+    <string name="settings_disconnect_confirm">Switch to standalone</string>
+    <string name="settings_connect_title">Connect to a server</string>
+    <string name="settings_connect_body">Enter the address of your Deep Reader server. Nothing is uploaded until you choose what happens to the local library.</string>
+    <string name="settings_connect_continue">Continue</string>
+    <string name="settings_connect_error_credentials">Check the username and password and try again.</string>
+    <string name="settings_connect_setup_title">Create an account on %1$s</string>
+    <string name="settings_connect_login_title">Sign in to %1$s</string>
+    <string name="settings_migration_title">Move the local library to the server</string>
+    <string name="settings_migration_body">This device has %1$d articles and %2$d saved words. Choose what happens to them.</string>
+    <string name="settings_migration_overwrite">Overwrite server settings</string>
+    <string name="settings_migration_overwrite_hint">Sends this device\'s reading and prompt settings to the server. The server keeps its own model choice.</string>
+    <string name="settings_migration_merge">Merge and upload</string>
+    <string name="settings_migration_fresh">Start fresh from the server</string>
+    <string name="settings_migration_fresh_title">Start fresh from the server?</string>
+    <string name="settings_migration_fresh_body">The local library, vocabulary, and reading progress are removed from this device. This cannot be undone.</string>
+    <string name="settings_migration_fresh_confirm">Remove local data</string>
+    <string name="settings_mode_result_ok">OK</string>
+    <string name="settings_mode_result_local">Standalone mode is on. The library stays on this device.</string>
+    <string name="settings_mode_result_local_missing">Standalone mode is on. %1$d articles have no cached text and cannot be opened on this device.</string>
+    <string name="settings_mode_result_server">Connected. Uploaded %1$d articles and %2$d words; the library now syncs with the server.</string>
+    <string name="settings_mode_result_settings_failed">The reading settings could not be sent; the server keeps its own.</string>
+    <string name="settings_mode_result_fresh">Connected. The server library replaces the local one.</string>
+    <string name="settings_mode_result_incomplete">Migration stopped before the switch. Nothing was removed from this device.</string>
+    <string name="settings_mode_result_articles_failed">Articles not uploaded: %1$d.</string>
+    <string name="settings_mode_result_vocab_failed">Some saved words were not uploaded.</string>
+    <string name="settings_mode_result_failed">The switch did not happen. Nothing was changed on this device.</string>
 </resources>

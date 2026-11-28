@@ -36,6 +36,13 @@ import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.images.ArticleImageFetcher
+import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.local.LocalToServerMigrator
+import ru.tinyops.deepreader.data.local.MigrationApiFactory
+import ru.tinyops.deepreader.data.local.ServerConnectService
+import ru.tinyops.deepreader.data.local.ServerIngestUploadStrategy
+import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.ReaderFont
@@ -46,6 +53,7 @@ import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
+import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.TEST_TOKEN
@@ -54,6 +62,7 @@ import ru.tinyops.deepreader.data.sync.articlePayloadEntity
 import ru.tinyops.deepreader.data.sync.articlePayloadJson
 import ru.tinyops.deepreader.data.sync.configJson
 import ru.tinyops.deepreader.data.sync.settingsJson
+import ru.tinyops.deepreader.di.NetworkModule
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -108,7 +117,32 @@ class SettingsViewModelTest {
             syncWorkScheduler = scheduler,
             database = database,
             api = harness.api,
-            articles = articles
+            articles = articles,
+            serverToLocal = ServerToLocalMigrator(
+                api = harness.api,
+                database = database,
+                authStore = harness.authStore,
+                syncEngine = harness.engine,
+                syncWorkScheduler = scheduler,
+                networkMonitor = FakeNetworkMonitor(),
+                articles = articles,
+                imagePrefetcher = ArticleImagePrefetcher(
+                    devicePrefs,
+                    FakeNetworkMonitor(),
+                    ArticleImageFetcher { }
+                )
+            ),
+            localToServer = LocalToServerMigrator(
+                apiFactory = MigrationApiFactory(NetworkModule.providePlainOkHttpClient(), DeepReaderJson),
+                database = database,
+                authStore = harness.authStore,
+                settingsRepository = settingsRepository,
+                syncEngine = harness.engine,
+                syncWorkScheduler = scheduler,
+                localPipelineScheduler = FakeLocalPipelineScheduler(),
+                uploads = ServerIngestUploadStrategy()
+            ),
+            serverConnect = ServerConnectService(harness.api)
         )
     }
 
