@@ -26,19 +26,27 @@ interface AuthCipher {
  *
  * The primitive is built on first use, so app start never touches the Keystore,
  * and a master key invalidated by the system is replaced on demand.
+ *
+ * [associatedData] binds the ciphertext to a single store: Tink feeds it into
+ * the GCM tag, so a file cannot be decrypted by a store that does not use the
+ * same value.
  */
-class TinkAuthCipher(private val aeadFactory: () -> Aead) : AuthCipher {
+class TinkAuthCipher(
+    private val associatedData: ByteArray = CREDENTIALS_ASSOCIATED_DATA,
+    private val aeadFactory: () -> Aead
+) : AuthCipher {
     private val aead: Aead by lazy(aeadFactory)
 
-    override fun encrypt(plaintext: ByteArray): ByteArray = aead.encrypt(plaintext, ASSOCIATED_DATA)
+    override fun encrypt(plaintext: ByteArray): ByteArray = aead.encrypt(plaintext, associatedData)
 
-    override fun decrypt(ciphertext: ByteArray): ByteArray = aead.decrypt(ciphertext, ASSOCIATED_DATA)
-
-    private companion object {
-        /** Binds the ciphertext to this purpose; Tink feeds it into the GCM tag. */
-        val ASSOCIATED_DATA: ByteArray = "deep-reader/credentials/v1".encodeToByteArray()
-    }
+    override fun decrypt(ciphertext: ByteArray): ByteArray = aead.decrypt(ciphertext, associatedData)
 }
+
+/** Binds the session credentials and provider secrets. */
+private val CREDENTIALS_ASSOCIATED_DATA: ByteArray = "deep-reader/credentials/v1".encodeToByteArray()
+
+/** Binds the audio transcription provider settings. */
+private val AUDIO_CONFIG_ASSOCIATED_DATA: ByteArray = "deep-reader/audio-config/v1".encodeToByteArray()
 
 /** Builds the production cipher backed by an Android Keystore master key. */
 object AuthCiphers {
@@ -49,6 +57,9 @@ object AuthCiphers {
     private const val ANDROID_KEYSTORE = "AndroidKeyStore"
 
     fun androidKeystore(context: Context): AuthCipher = TinkAuthCipher { aead(context) }
+
+    /** Cipher for the audio config store, kept separate from the credentials. */
+    fun audioConfig(context: Context): AuthCipher = TinkAuthCipher(AUDIO_CONFIG_ASSOCIATED_DATA) { aead(context) }
 
     private fun aead(context: Context): Aead {
         AeadConfig.register()
