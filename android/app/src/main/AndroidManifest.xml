@@ -35,6 +35,7 @@
                 <data android:scheme="deepreader" />
                 <data android:host="article" />
                 <data android:host="library" />
+                <data android:host="settings" />
             </intent-filter>
         </activity>
 

@@ -3,6 +3,7 @@ package ru.tinyops.deepreader.ui.settings
 import android.content.Context
 import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
 import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertFalse
@@ -31,6 +32,10 @@ import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
+import ru.tinyops.deepreader.data.audio.AudioChunkSpec
+import ru.tinyops.deepreader.data.audio.VideoProbeMetadata
+import ru.tinyops.deepreader.data.audio.YoutubeAudioExtractor
+import ru.tinyops.deepreader.data.audio.YtDlpUpdateResult
 import ru.tinyops.deepreader.data.auth.AuthRepository
 import ru.tinyops.deepreader.data.backup.BackupExporter
 import ru.tinyops.deepreader.data.backup.BackupImporter
@@ -48,16 +53,20 @@ import ru.tinyops.deepreader.data.local.ServerIngestUploadStrategy
 import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedAudioConfigDataStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
+import ru.tinyops.deepreader.data.sync.PassThroughCipher
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.TEST_TOKEN
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
@@ -81,6 +90,7 @@ class SettingsViewModelTest {
     private lateinit var devicePrefs: DevicePrefsStore
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var articles: ArticleRepository
+    private lateinit var transcriptionRepository: TranscriptionRepository
     private lateinit var viewModel: SettingsViewModel
 
     private val database get() = harness.database
@@ -88,6 +98,7 @@ class SettingsViewModelTest {
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
+        WorkManagerTestInitHelper.initializeTestWorkManager(ApplicationProvider.getApplicationContext())
         harness = SyncHarness(File(tempFolder.root, "settings"))
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         devicePrefs = DevicePrefsStore(
@@ -102,6 +113,14 @@ class SettingsViewModelTest {
             outboxWriter,
             harness.authStore,
             FakeLocalPipelineScheduler()
+        )
+        transcriptionRepository = TranscriptionRepository(
+            context = ApplicationProvider.getApplicationContext<Context>(),
+            database = database,
+            extractor = NoopYoutubeAudioExtractor(),
+            audioConfigStore = EncryptedAudioConfigStore(
+                createEncryptedAudioConfigDataStore(File(tempFolder.root, "audio.pb"), PassThroughCipher, scope)
+            )
         )
         val authRepository = AuthRepository(
             api = harness.api,
@@ -119,6 +138,7 @@ class SettingsViewModelTest {
             syncEngine = harness.engine,
             syncWorkScheduler = scheduler,
             database = database,
+            transcriptionRepository = transcriptionRepository,
             api = harness.api,
             articles = articles,
             backupExporter = BackupExporter(database, devicePrefs),
@@ -359,6 +379,7 @@ class SettingsViewModelTest {
         seedSettings()
         database.articleMetaDao().upsert(articleMetaEntity("a"))
         settingsRepository.update(SettingsPatch(vocabAssist = false))
+        val audioDir = seedAudioCache("inactive-job", bytes = 1024)
 
         viewModel.switchServer("https://other.example.com")
 
@@ -368,8 +389,22 @@ class SettingsViewModelTest {
         assertNull(database.syncStateDao().get())
         assertEquals(0, database.localStoreDao().cacheStats().articles)
         assertTrue(database.outboxDao().getAll().isEmpty())
+        assertFalse(audioDir.exists())
         assertEquals(1, scheduler.cancellations)
         assertEquals(SettingsNotice.ServerSwitched, viewModel.state.value.notice)
+    }
+
+    @Test
+    fun storageCountsTemporaryAudioAndClearCacheDropsIt() = runBlocking {
+        val audioDir = seedAudioCache("old-job", bytes = 2048)
+        viewModel.refreshStorage()
+        assertEquals(2048L, viewModel.state.value.storage.audioCacheBytes)
+
+        viewModel.clearCache()
+
+        assertFalse(audioDir.exists())
+        assertEquals(0L, viewModel.state.value.storage.audioCacheBytes)
+        assertEquals(SettingsNotice.CacheCleared, viewModel.state.value.notice)
     }
 
     @Test
@@ -478,6 +513,7 @@ class SettingsViewModelTest {
                 SettingsSection.READING,
                 SettingsSection.APPEARANCE,
                 SettingsSection.LLM,
+                SettingsSection.AUDIO,
                 SettingsSection.DEVICE,
                 SettingsSection.STORAGE
             ),
@@ -511,6 +547,14 @@ class SettingsViewModelTest {
         assertEquals(AppMode.LOCAL, viewModel.state.value.mode)
     }
 
+    private fun seedAudioCache(jobId: String, bytes: Int): File {
+        val context = ApplicationProvider.getApplicationContext<Context>()
+        val dir = File(File(context.cacheDir, TranscriptionRepository.CACHE_DIR_NAME), jobId)
+        dir.mkdirs()
+        File(dir, "chunk_000.mp3").writeBytes(ByteArray(bytes))
+        return dir
+    }
+
     private suspend fun seedSettings(cefr: String = "B1", minDifficulty: String = "B2", ttl: Int = 72) {
         val settings = DeepReaderJson.decodeFromString<Settings>(settingsJson(cefrLevel = cefr)).copy(
             minDifficultyToHighlight = minDifficulty,
@@ -534,4 +578,28 @@ class SettingsViewModelTest {
 
     private suspend inline fun <reified T : OutboxPayload> queued(): T =
         OutboxPayloads.decode(database.outboxDao().getAll().last().payloadJson) as T
+}
+
+/** Extractor stub: the storage tests only measure and delete cached audio. */
+private class NoopYoutubeAudioExtractor : YoutubeAudioExtractor {
+    override suspend fun probe(canonicalUrl: String): VideoProbeMetadata = error("probe is not used here")
+
+    override suspend fun downloadAudio(
+        canonicalUrl: String,
+        workDir: File,
+        processId: String,
+        onProgress: (percent: Int) -> Unit
+    ): File = error("downloadAudio is not used here")
+
+    override suspend fun normalizeAndSplit(
+        rawAudioFile: File,
+        workDir: File,
+        durationSeconds: Int
+    ): List<AudioChunkSpec> = error("normalizeAndSplit is not used here")
+
+    override fun cancelProcess(processId: String) = Unit
+
+    override suspend fun installedVersion(): String? = null
+
+    override suspend fun updateYoutubeDl(): YtDlpUpdateResult = YtDlpUpdateResult.AlreadyUpToDate
 }

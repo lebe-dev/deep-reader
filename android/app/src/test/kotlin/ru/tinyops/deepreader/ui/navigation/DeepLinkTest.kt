@@ -8,6 +8,7 @@ import org.junit.Test
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.ui.settings.SettingsSection
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -23,6 +24,23 @@ class DeepLinkTest {
     @Test
     fun readsTheLibraryLink() {
         assertEquals(DeepLink.Library, Uri.parse("deepreader://library").toDeepLink())
+    }
+
+    @Test
+    fun readsTheSettingsLinkWithAndWithoutASection() {
+        assertEquals(DeepLink.Settings("AUDIO"), Uri.parse("deepreader://settings/AUDIO").toDeepLink())
+        assertEquals(DeepLink.Settings("AUDIO"), Uri.parse("deepreader://settings/audio").toDeepLink())
+        assertEquals(DeepLink.Settings(), Uri.parse("deepreader://settings").toDeepLink())
+        assertEquals(DeepLink.Settings(), Uri.parse("deepreader://settings/UNKNOWN").toDeepLink())
+    }
+
+    @Test
+    fun buildsTheSettingsLinkForASection() {
+        assertEquals(
+            "deepreader://settings/AUDIO",
+            DeepLink.settingsUri(SettingsSection.AUDIO).toString()
+        )
+        assertEquals(DeepLink.Settings("AUDIO"), DeepLink.settingsUri(SettingsSection.AUDIO).toDeepLink())
     }
 
     @Test

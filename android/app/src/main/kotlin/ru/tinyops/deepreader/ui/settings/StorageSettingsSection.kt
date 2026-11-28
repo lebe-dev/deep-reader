@@ -236,6 +236,7 @@ private fun StorageMetricsCard(state: SettingsUiState) {
         MetricRow(stringResource(R.string.settings_storage_pending), state.storage.pendingWrites.toString())
         MetricRow(stringResource(R.string.settings_storage_database), formatBytes(state.storage.databaseBytes))
         MetricRow(stringResource(R.string.settings_storage_images), formatBytes(state.storage.imageCacheBytes))
+        MetricRow(stringResource(R.string.settings_storage_audio), formatBytes(state.storage.audioCacheBytes))
     }
 }
 

@@ -153,6 +153,21 @@ private fun RootGraph(
     }
     // Deep links wait until a session is available; the graph is remounted
     // after sign in, so the effect runs again with the library start.
+    DeepLinkEffect(
+        start = start,
+        deepLink = deepLink,
+        navController = navController,
+        onDeepLinkConsumed = onDeepLinkConsumed
+    )
+}
+
+@Composable
+private fun DeepLinkEffect(
+    start: AuthDestination,
+    deepLink: DeepLink?,
+    navController: NavHostController,
+    onDeepLinkConsumed: () -> Unit
+) {
     LaunchedEffect(start, deepLink) {
         if (start != AuthDestination.LIBRARY || deepLink == null) return@LaunchedEffect
         when (deepLink) {
@@ -160,6 +175,9 @@ private fun RootGraph(
                 launchSingleTop = true
             }
             DeepLink.Library -> navController.navigateToTopLevel(TopLevelDestination.LIBRARY)
+            is DeepLink.Settings -> navController.navigate(SettingsRoute(deepLink.section)) {
+                launchSingleTop = true
+            }
         }
         onDeepLinkConsumed()
     }

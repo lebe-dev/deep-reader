@@ -48,6 +48,7 @@ import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncResult
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
@@ -59,6 +60,7 @@ enum class SettingsSection {
     READING,
     APPEARANCE,
     LLM,
+    AUDIO,
     PUBLIC_PAGES,
     SECURITY,
     DEVICE,
@@ -84,6 +86,7 @@ data class StorageMetrics(
     val pendingWrites: Int = 0,
     val databaseBytes: Long = 0,
     val imageCacheBytes: Long = 0,
+    val audioCacheBytes: Long = 0,
     val loaded: Boolean = false
 )
 
@@ -226,6 +229,7 @@ class SettingsViewModel @Inject constructor(
     private val syncEngine: SyncEngine,
     private val syncWorkScheduler: SyncWorkScheduler,
     private val database: DeepReaderDatabase,
+    private val transcriptionRepository: TranscriptionRepository,
     private val api: DeepReaderApi,
     private val articles: ArticleRepository,
     private val backupExporter: BackupExporter,
@@ -398,6 +402,7 @@ class SettingsViewModel @Inject constructor(
                 syncWorkScheduler.cancelAllSyncWork()
                 authStore.clearAll()
                 devicePrefsStore.setLastLoginUsername("")
+                transcriptionRepository.cancelAllAndClear()
                 withContext(Dispatchers.IO) { database.clearAllTables() }
                 authStore.setServerUrl(url)
             }
@@ -474,6 +479,7 @@ class SettingsViewModel @Inject constructor(
             dbFile.length() + walFile.length() + shmFile.length()
         }
         val imageBytes = imageCacheBytes()
+        val audioBytes = transcriptionRepository.audioCacheBytes()
         _state.update {
             it.copy(
                 storage = StorageMetrics(
@@ -482,6 +488,7 @@ class SettingsViewModel @Inject constructor(
                     pendingWrites = stats.outboxEntries,
                     databaseBytes = databaseBytes,
                     imageCacheBytes = imageBytes,
+                    audioCacheBytes = audioBytes,
                     loaded = true
                 )
             )
@@ -490,7 +497,8 @@ class SettingsViewModel @Inject constructor(
 
     /**
      * Drops cached article bodies and images in server mode, and only images in
-     * standalone mode, where the cached bodies are the library itself.
+     * standalone mode, where the cached bodies are the library itself. Temporary
+     * audio of jobs that are not running is always removed.
      */
     internal suspend fun clearCache() {
         if (_state.value.task != null) return
@@ -499,6 +507,7 @@ class SettingsViewModel @Inject constructor(
         try {
             if (!local) database.localStoreDao().clearCachedPayloads()
             clearImageCache()
+            transcriptionRepository.clearInactiveAudioCache()
             refreshStorage()
             _state.update {
                 it.copy(notice = if (local) SettingsNotice.ImageCacheCleared else SettingsNotice.CacheCleared)

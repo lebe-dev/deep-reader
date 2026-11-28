@@ -5,6 +5,7 @@ import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.CefrLevel
 import ru.tinyops.deepreader.core.model.FontSize
 import ru.tinyops.deepreader.core.model.LineHeight
+import ru.tinyops.deepreader.data.prefs.AudioProviderPreset
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
@@ -15,11 +16,20 @@ internal val SettingsSection.labelRes: Int
         SettingsSection.READING -> R.string.settings_tab_reading
         SettingsSection.APPEARANCE -> R.string.settings_tab_appearance
         SettingsSection.LLM -> R.string.settings_tab_llm
+        SettingsSection.AUDIO -> R.string.settings_tab_audio
         SettingsSection.PUBLIC_PAGES -> R.string.settings_tab_public
         SettingsSection.SECURITY -> R.string.settings_tab_security
         SettingsSection.DEVICE -> R.string.settings_tab_device
         SettingsSection.STORAGE -> R.string.settings_tab_storage
         SettingsSection.SERVER -> R.string.settings_tab_server
+    }
+
+@get:StringRes
+internal val AudioProviderPreset.labelRes: Int
+    get() = when (this) {
+        AudioProviderPreset.OPENROUTER -> R.string.settings_audio_preset_openrouter
+        AudioProviderPreset.OPENAI -> R.string.settings_audio_preset_openai
+        AudioProviderPreset.GROQ -> R.string.settings_audio_preset_groq
     }
 
 @get:StringRes
