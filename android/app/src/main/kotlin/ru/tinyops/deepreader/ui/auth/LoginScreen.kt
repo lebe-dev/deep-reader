@@ -16,6 +16,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
@@ -23,23 +24,23 @@ import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
+import ru.tinyops.deepreader.ui.components.findActivity
 
 /**
- * Signs in to the saved server with a password.
+ * Signs in to the saved server with a password or a passkey.
  *
- * [signInWithPasskey] is the passkey slot: it receives the view model so a
- * credential client can report progress and failures back to the form. When the
- * slot is null the passkey action stays hidden.
+ * The passkey action renders only when the server reports passkeys enabled and
+ * an activity is available to host the Credential Manager prompt.
  */
 @Composable
 fun LoginScreen(
     onChangeServer: () -> Unit,
     modifier: Modifier = Modifier,
-    signInWithPasskey: ((LoginViewModel) -> Unit)? = null,
     viewModel: LoginViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
     val serverUrl by viewModel.serverUrl.collectAsStateWithLifecycle(initialValue = null)
+    val activity = LocalContext.current.findActivity()
     LaunchedEffect(viewModel) { viewModel.loadSavedUsername() }
     AuthScreenScaffold(
         title = stringResource(R.string.app_name),
@@ -76,7 +77,7 @@ fun LoginScreen(
                 Text(text = stringResource(R.string.login_action))
             }
         }
-        if (state.passkeyEnabled && signInWithPasskey != null) {
+        if (state.passkeyEnabled && activity != null) {
             Row(verticalAlignment = Alignment.CenterVertically) {
                 HorizontalDivider(modifier = Modifier.weight(1f))
                 Text(
@@ -88,7 +89,7 @@ fun LoginScreen(
                 HorizontalDivider(modifier = Modifier.weight(1f))
             }
             OutlinedButton(
-                onClick = { signInWithPasskey(viewModel) },
+                onClick = { viewModel.signInWithPasskey(activity) },
                 enabled = !state.busy,
                 modifier = Modifier.fillMaxWidth()
             ) {
@@ -111,6 +112,9 @@ private fun LoginError.message(): String = when (this) {
     LoginError.Failed -> stringResource(R.string.login_error_failed)
     LoginError.PasskeyNotAccepted -> stringResource(R.string.login_error_passkey_not_accepted)
     LoginError.PasskeyFailed -> stringResource(R.string.login_error_passkey_failed)
+    LoginError.PasskeyUnsupported -> stringResource(R.string.login_error_passkey_unsupported)
+    LoginError.PasskeyNoCredential -> stringResource(R.string.login_error_passkey_no_credential)
+    LoginError.PasskeyConfiguration -> stringResource(R.string.login_error_passkey_configuration)
     is LoginError.RateLimited -> retryAfterSeconds?.let { seconds ->
         pluralStringResource(R.plurals.login_error_rate_limited, seconds.toInt(), seconds)
     } ?: stringResource(R.string.auth_error_rate_limited)

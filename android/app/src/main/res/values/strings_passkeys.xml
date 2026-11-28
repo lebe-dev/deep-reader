@@ -1,0 +1,39 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="login_error_passkey_unsupported">This device cannot use passkeys. Sign in with your password.</string>
+    <string name="login_error_passkey_no_credential">No passkey is saved for this server on this device. Sign in with your password.</string>
+    <string name="login_error_passkey_configuration">The passkey prompt could not start. Check that the server publishes passkey app links for this app.</string>
+
+    <string name="settings_security_list_title">Passkeys</string>
+    <string name="settings_security_not_configured">This server has no passkey relying party configured. Set PASSKEY_RP_ID (or PUBLIC_BASE_URL) and restart it.</string>
+    <string name="settings_security_offline">You are offline. Connect to the server to manage passkeys.</string>
+    <string name="settings_security_loading">Loading passkeys</string>
+    <string name="settings_security_load_failed">Could not load passkeys.</string>
+    <string name="settings_security_empty">No passkeys yet. Register one to sign in without your password.</string>
+    <string name="settings_security_action_retry">Retry</string>
+    <string name="settings_security_action_register">Register a passkey</string>
+    <string name="settings_security_registering">Waiting for your device</string>
+    <string name="settings_security_register_title">Register a passkey</string>
+    <string name="settings_security_register_body">Name this device, then confirm with your fingerprint, face or device PIN.</string>
+    <string name="settings_security_name_label">Name</string>
+    <string name="settings_security_action_continue">Continue</string>
+    <string name="settings_security_rename_title">Rename \"%1$s\"</string>
+    <string name="settings_security_revoke_title">Revoke \"%1$s\"?</string>
+    <string name="settings_security_revoke_body">That device will no longer be able to sign in with its passkey. Your password keeps working, and you can register the device again later.</string>
+    <string name="settings_security_action_rename">Rename</string>
+    <string name="settings_security_action_revoke">Revoke</string>
+    <string name="settings_security_added">Added %1$s</string>
+    <string name="settings_security_added_unknown">Added at an unknown date</string>
+    <string name="settings_security_last_used">Last used %1$s</string>
+    <string name="settings_security_never_used">Never used</string>
+    <string name="settings_security_default_name">Android device</string>
+
+    <string name="settings_security_notice_registered">Passkey registered</string>
+    <string name="settings_security_notice_renamed">Passkey renamed</string>
+    <string name="settings_security_notice_revoked">Passkey revoked</string>
+    <string name="settings_security_notice_duplicate">That authenticator already has a passkey for this account.</string>
+    <string name="settings_security_notice_unsupported">This device cannot create passkeys.</string>
+    <string name="settings_security_notice_configuration">The passkey prompt could not start. Check that the server publishes passkey app links for this app.</string>
+    <string name="settings_security_notice_offline">You are offline. Connect to the server to manage passkeys.</string>
+    <string name="settings_security_notice_failed">The passkey action failed. Try again.</string>
+</resources>
