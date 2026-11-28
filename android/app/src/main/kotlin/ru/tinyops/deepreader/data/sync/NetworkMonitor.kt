@@ -11,29 +11,43 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 
-/** Whether the device can currently reach the internet. */
+/** The reachability and cost of the device's active network. */
 interface NetworkMonitor {
+    /** True while a usable network is active; the gate for sync and online-only actions. */
     val isOnline: StateFlow<Boolean>
+
+    /** The reachability signal behind [isOnline]. */
+    val hasNetwork: StateFlow<Boolean>
+
+    /** True while the active network may charge for traffic, such as cellular. */
+    val isMetered: StateFlow<Boolean>
 }
 
 /**
  * Tracks the default network through [ConnectivityManager].
  *
- * A network counts as online only when it reports both INTERNET and VALIDATED,
- * so a captive portal does not look like connectivity. The callback lives as
- * long as the singleton, which is the whole process lifetime.
+ * A network counts as reachable when it is not a captive portal and either
+ * reports INTERNET or uses a Wi-Fi, Ethernet, VPN, or cellular transport, so a
+ * self-hosted server on a LAN, a Tailscale peer, or a local model endpoint stays
+ * usable without public internet validation. Actual request failures still map
+ * to `ApiError.OfflineError`. The callback lives as long as the singleton, which
+ * is the whole process lifetime.
  */
 @Singleton
 class ConnectivityNetworkMonitor @Inject constructor(
     @ApplicationContext context: Context
 ) : NetworkMonitor {
     private val connectivityManager = context.getSystemService(ConnectivityManager::class.java)
-    private val online = MutableStateFlow(connectivityManager.hasValidatedInternet())
+    private val initial = connectivityManager.activeNetworkCapabilities()
+    private val reachable = MutableStateFlow(initial.hasReachableNetwork())
+    private val metered = MutableStateFlow(initial.isMeteredNetwork())
 
     @Volatile
     private var currentNetwork: Network? = connectivityManager?.activeNetwork
 
-    override val isOnline: StateFlow<Boolean> = online.asStateFlow()
+    override val hasNetwork: StateFlow<Boolean> = reachable.asStateFlow()
+    override val isOnline: StateFlow<Boolean> = hasNetwork
+    override val isMetered: StateFlow<Boolean> = metered.asStateFlow()
 
     init {
         runCatching {
@@ -41,13 +55,15 @@ class ConnectivityNetworkMonitor @Inject constructor(
                 object : ConnectivityManager.NetworkCallback() {
                     override fun onCapabilitiesChanged(network: Network, capabilities: NetworkCapabilities) {
                         currentNetwork = network
-                        online.value = capabilities.hasValidatedInternet()
+                        reachable.value = capabilities.hasReachableNetwork()
+                        metered.value = capabilities.isMeteredNetwork()
                     }
 
                     override fun onLost(network: Network) {
                         if (network == currentNetwork) {
                             currentNetwork = null
-                            online.value = false
+                            reachable.value = false
+                            metered.value = false
                         }
                     }
                 }
@@ -56,11 +72,28 @@ class ConnectivityNetworkMonitor @Inject constructor(
     }
 }
 
-private fun ConnectivityManager?.hasValidatedInternet(): Boolean {
-    val capabilities = this?.getNetworkCapabilities(activeNetwork) ?: return false
-    return capabilities.hasValidatedInternet()
+private fun ConnectivityManager?.activeNetworkCapabilities(): NetworkCapabilities? =
+    this?.getNetworkCapabilities(activeNetwork)
+
+/**
+ * True when the network can reach a server. A captive portal is offline, an
+ * INTERNET capability is enough, and the transport fallback covers LANs, VPN
+ * tunnels, and other networks Android reports without validated internet.
+ */
+internal fun NetworkCapabilities?.hasReachableNetwork(): Boolean {
+    val capabilities = this ?: return false
+    if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_CAPTIVE_PORTAL)) return false
+    if (capabilities.hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET)) return true
+    return capabilities.hasTransport(NetworkCapabilities.TRANSPORT_WIFI) ||
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_ETHERNET) ||
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_VPN) ||
+        capabilities.hasTransport(NetworkCapabilities.TRANSPORT_CELLULAR)
 }
 
-private fun NetworkCapabilities.hasValidatedInternet(): Boolean =
-    hasCapability(NetworkCapabilities.NET_CAPABILITY_INTERNET) &&
-        hasCapability(NetworkCapabilities.NET_CAPABILITY_VALIDATED)
+/**
+ * True when the network may charge for traffic. A missing network counts as
+ * unmetered, so a Wi-Fi-only preference does not stay blocked after the device
+ * leaves a metered connection.
+ */
+internal fun NetworkCapabilities?.isMeteredNetwork(): Boolean =
+    this?.hasCapability(NetworkCapabilities.NET_CAPABILITY_NOT_METERED) == false

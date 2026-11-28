@@ -6,6 +6,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import ru.tinyops.deepreader.core.model.Settings
+import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.OutboxKind
@@ -18,9 +19,15 @@ class SettingsRepository @Inject constructor(
     private val database: DeepReaderDatabase,
     private val outboxWriter: OutboxWriter
 ) {
-    val settings: Flow<Settings?> = database.syncStateDao().observe().map { it?.settings }
+    /**
+     * The stored snapshot, or the seeded defaults while the first sync has not
+     * arrived yet, so a settings section is never without values.
+     */
+    val settings: Flow<Settings?> = database.syncStateDao().observe()
+        .map { it?.settings ?: SettingsDefaults.defaultSettings() }
 
-    suspend fun current(): Settings? = database.syncStateDao().get()?.settings
+    /** Same fallback as [settings], read once. */
+    suspend fun current(): Settings? = database.syncStateDao().get()?.settings ?: SettingsDefaults.defaultSettings()
 
     /** Applies a partial update locally and queues it for the server. */
     suspend fun update(patch: SettingsPatch) {
@@ -33,7 +40,7 @@ class SettingsRepository @Inject constructor(
 
     private suspend fun mergeLocally(patch: SettingsPatch) {
         val state = database.syncStateDao().get() ?: SyncStateEntity()
-        val current = state.settings ?: return
+        val current = state.settings ?: SettingsDefaults.defaultSettings()
         database.syncStateDao().upsert(state.copy(settings = current.mergedWith(patch)))
     }
 }

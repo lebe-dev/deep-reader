@@ -77,11 +77,34 @@ object TranslationSource {
 
 /** Seeded settings values. */
 object SettingsDefaults {
+    const val CEFR_LEVEL = CefrLevel.B2
     const val TARGET_LANGUAGE = "ru"
+    const val MIN_DIFFICULTY = CefrLevel.B2
     const val FONT_SIZE = FontSize.M
     const val LINE_HEIGHT = LineHeight.NORMAL
     const val MARKDOWN_WARN_THRESHOLD = 5
     const val PUBLIC_PAGE_TTL_HOURS = 72
+
+    /** The settings snapshot used before the first sync and without a server. */
+    fun defaultSettings(): Settings = Settings(
+        cefrLevel = CEFR_LEVEL,
+        targetLanguage = TARGET_LANGUAGE,
+        llmModel = "",
+        minDifficultyToHighlight = MIN_DIFFICULTY,
+        markdownWarnThreshold = MARKDOWN_WARN_THRESHOLD,
+        enrichmentPrompt = "",
+        summaryPrompt = "",
+        normalizePrompt = "",
+        translatePrompt = "",
+        botWallSignatures = "",
+        chunkTokens = 0,
+        fontSize = FONT_SIZE,
+        lineHeight = LINE_HEIGHT,
+        vocabAssist = true,
+        skipSummary = false,
+        publicPageTtlHours = 0,
+        updatedAt = ""
+    )
 }
 
 /** Accepted bounds for settings values. */

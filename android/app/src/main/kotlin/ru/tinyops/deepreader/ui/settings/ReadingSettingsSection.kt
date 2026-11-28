@@ -37,14 +37,14 @@ internal fun ReadingSettingsSection(
             description = stringResource(R.string.settings_reading_description)
         )
         val settings = state.settings
+        ReaderFontPicker(
+            selected = state.devicePrefs.readerFont,
+            onSelect = { onEvent(SettingsEvent.Appearance.SetFont(it)) }
+        )
         if (settings == null) {
             SettingsLoadingCard()
             SettingsUnavailableCard()
         } else {
-            ReaderFontPicker(
-                selected = state.devicePrefs.readerFont,
-                onSelect = { onEvent(SettingsEvent.Appearance.SetFont(it)) }
-            )
             CefrPicker(
                 cefrLevel = settings.cefrLevel,
                 onSelect = { onEvent(SettingsEvent.Reading.SetCefrLevel(it)) }

@@ -33,9 +33,22 @@ class VocabRepository @Inject constructor(
 
     suspend fun entry(entryKey: String): VocabEntry? = database.vocabDao().getByKey(entryKey)?.toModel()
 
-    /** Queues a lookup the reader observed while the user was reading. */
+    /**
+     * Records a lookup the reader observed while the user was reading.
+     *
+     * The entry is merged locally in the same transaction as the outbox row, so
+     * a tap offline immediately shows up in My Words and lights up the other
+     * occurrences of the same lemma. The stored count stays as it is; the
+     * pending outbox row supplies the extra occurrence until the drain returns
+     * the authoritative count.
+     */
     suspend fun recordLookup(event: LookupEvent) {
-        outboxWriter.enqueue(OutboxKind.LOOKUP, OutboxPayload.Lookup(event))
+        database.withTransaction {
+            val existing = database.vocabDao().getByKey(event.entryKey)?.toModel()
+            database.vocabDao().upsert(mergeLookupEntry(existing, event).toEntity())
+            outboxWriter.insertOnly(OutboxKind.LOOKUP, OutboxPayload.Lookup(event))
+        }
+        outboxWriter.scheduleDrain()
     }
 
     /**

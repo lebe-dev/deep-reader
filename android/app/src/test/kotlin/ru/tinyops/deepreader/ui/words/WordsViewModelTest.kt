@@ -198,6 +198,31 @@ class WordsViewModelTest {
     }
 
     @Test
+    fun anOfflineTapOnANewWordAppearsOnce() = runTest(dispatcher) {
+        repository.recordLookup(lookupEvent("apple"))
+        val viewModel = viewModel()
+
+        val row = viewModel.state.value.rows.single()
+        assertEquals("apple", row.entry.lemma)
+        assertEquals(0, row.entry.count)
+        assertEquals(1, row.count)
+        assertTrue(row.pending)
+        assertEquals(1, viewModel.state.value.totalCount)
+    }
+
+    @Test
+    fun anOfflineTapOnAKnownWordAddsOneToTheCount() = runTest(dispatcher) {
+        seed(word(key = "apple", lemma = "apple", count = 2))
+        repository.recordLookup(lookupEvent("apple"))
+        val viewModel = viewModel()
+
+        val row = viewModel.state.value.rows.single()
+        assertEquals(2, row.entry.count)
+        assertEquals(3, row.count)
+        assertTrue(row.pending)
+    }
+
+    @Test
     fun offlineDeleteRemovesTheRowAndQueuesTheServerDelete() = runTest(dispatcher) {
         seed(word(key = "apple", lemma = "apple"))
         val viewModel = viewModel()
@@ -339,25 +364,25 @@ class WordsViewModelTest {
     private fun lookupRow(kind: OutboxKind, entryKey: String): OutboxEntity = OutboxEntity(
         kind = kind,
         payloadJson = ru.tinyops.deepreader.data.db.OutboxPayloads.encode(
-            OutboxPayload.Lookup(
-                LookupEvent(
-                    id = "event-$entryKey",
-                    entryKey = entryKey,
-                    kind = LookupKind.WORD,
-                    articleId = "a1",
-                    articleTitle = "Article",
-                    spanStart = 0,
-                    spanEnd = 1,
-                    surface = entryKey,
-                    lemma = entryKey,
-                    translation = "перевод",
-                    context = "context",
-                    source = LookupSource.TAP,
-                    occurredAt = TIMESTAMP
-                )
-            )
+            OutboxPayload.Lookup(lookupEvent(entryKey))
         ),
         createdAt = TIMESTAMP
+    )
+
+    private fun lookupEvent(entryKey: String): LookupEvent = LookupEvent(
+        id = "event-$entryKey",
+        entryKey = entryKey,
+        kind = LookupKind.WORD,
+        articleId = "a1",
+        articleTitle = "Article",
+        spanStart = 0,
+        spanEnd = 1,
+        surface = entryKey,
+        lemma = entryKey,
+        translation = "перевод",
+        context = "context",
+        source = LookupSource.TAP,
+        occurredAt = TIMESTAMP
     )
 
     private fun word(

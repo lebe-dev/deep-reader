@@ -4,6 +4,7 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
 import org.junit.Before
@@ -16,12 +17,14 @@ import org.robolectric.annotation.Config
 import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.ReEnrichMode
+import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
+import ru.tinyops.deepreader.data.db.SyncStateEntity
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
@@ -29,6 +32,7 @@ import ru.tinyops.deepreader.data.sync.articlePayloadEntity
 import ru.tinyops.deepreader.data.sync.articlePayloadJson
 import ru.tinyops.deepreader.data.sync.configJson
 import ru.tinyops.deepreader.data.sync.lookupEventJson
+import ru.tinyops.deepreader.data.sync.vocabJson
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -198,11 +202,28 @@ class RepositoriesTest {
     }
 
     @Test
-    fun recordLookupQueuesATap() = runBlocking {
+    fun recordLookupUpsertsTheEntryAndQueuesATap() = runBlocking {
         vocabulary.recordLookup(lookupEvent())
 
+        val entry = database.vocabDao().getByKey("word:ru:resilient")
+        assertEquals("resilient", entry?.lemma)
+        assertEquals("устойчивый", entry?.latestTranslation)
+        assertEquals(0, entry?.count)
         assertEquals(OutboxKind.LOOKUP, queuedKinds().single())
-        assertNull(database.vocabDao().getByKey("word:ru:resilient"))
+        assertEquals(1, scheduler.drainRequests)
+    }
+
+    @Test
+    fun recordLookupOnAKnownWordKeepsTheServerCount() = runBlocking {
+        harness.enqueue(configJson(vocab = "[${vocabJson(count = 3)}]"))
+        harness.engine.pull()
+
+        vocabulary.recordLookup(lookupEvent())
+
+        val entry = database.vocabDao().getByKey("word:ru:resilient")
+        assertEquals(3, entry?.count)
+        assertEquals(listOf("resilient"), entry?.surfaceForms)
+        assertEquals(OutboxKind.LOOKUP, queuedKinds().single())
     }
 
     @Test
@@ -224,6 +245,30 @@ class RepositoriesTest {
 
         assertEquals("C1", settings.current()?.cefrLevel)
         assertEquals(OutboxKind.SETTINGS, queuedKinds().single())
+    }
+
+    @Test
+    fun settingsFallBackToTheSeededDefaultsWithoutARow() = runBlocking {
+        assertEquals(SettingsDefaults.defaultSettings(), settings.current())
+        assertEquals(SettingsDefaults.defaultSettings(), settings.settings.first())
+    }
+
+    @Test
+    fun settingsFallBackToTheSeededDefaultsWithAnEmptyRow() = runBlocking {
+        database.syncStateDao().upsert(SyncStateEntity(cursor = "2026-08-01T00:00:00Z"))
+
+        assertEquals(SettingsDefaults.defaultSettings(), settings.current())
+    }
+
+    @Test
+    fun settingsUpdateSeedsDefaultsAndKeepsThePatch() = runBlocking {
+        settings.update(SettingsPatch(cefrLevel = "C1"))
+
+        val expected = SettingsDefaults.defaultSettings().copy(cefrLevel = "C1")
+        assertEquals(expected, database.syncStateDao().get()?.settings)
+        assertEquals(expected, settings.current())
+        assertEquals(OutboxKind.SETTINGS, queuedKinds().single())
+        assertEquals(1, scheduler.drainRequests)
     }
 
     @Test
