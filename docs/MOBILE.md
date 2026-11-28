@@ -52,9 +52,9 @@ The app opens on a "connect to server" screen, validates the address against `GE
 
 ### Passkeys on Android
 
-Passkey sign-in and passkey management are **not enabled** in the app. The login screen has a passkey slot that the navigation layer leaves empty, and the Security settings section shows a placeholder.
+Passkeys use Android Credential Manager for both ceremonies: the login screen offers "Sign in with a passkey" when the server reports passkeys enabled, and Settings > Security lists, registers, renames, and revokes passkeys. Registration and sign-in confirm with the device biometric or PIN.
 
-The build already publishes the Android domain association: `PASSKEY_RP_ID` from `.env` becomes the `asset_statements` resource, which points at `https://<PASSKEY_RP_ID>`. The server side is the matching half and is served from `/.well-known/assetlinks.json` using:
+The app requires the server to publish the domain association. `PASSKEY_RP_ID` from `.env` becomes the `asset_statements` resource, which points at `https://<PASSKEY_RP_ID>`. The server serves the matching half from `/.well-known/assetlinks.json` using:
 
 | Server variable | Purpose |
 |---|---|
@@ -67,7 +67,7 @@ Both the debug and the release certificate must be listed so a debug sideload an
 keytool -list -v -keystore <keystore-file> -alias <alias> | grep SHA256
 ```
 
-The server must be reachable over real HTTPS on the RP ID's own domain. Since passkey sign-in is not enabled, this setup is not required for the app to work.
+The server must be reachable over real HTTPS on the RP ID's own domain. A missing or stale `assetlinks.json` makes the platform reject the ceremony before the biometric prompt appears.
 
 ## iOS (CapacitorJS)
 

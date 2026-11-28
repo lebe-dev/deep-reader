@@ -64,7 +64,15 @@ val gitShortHash: String = providers.exec {
 
 fun String.asBuildConfigString(): String = "\"" + replace("\\", "\\\\").replace("\"", "\\\"") + "\""
 
-fun String.asResourceText(): String = replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;")
+// Android string resources treat a bare quote or apostrophe as a formatting
+// delimiter and drop it, and a bare backslash starts an escape. JSON values need
+// all three escaped so the compiled string stays valid JSON.
+fun String.asResourceText(): String = replace("\\", "\\\\")
+    .replace("\"", "\\\"")
+    .replace("'", "\\'")
+    .replace("&", "&amp;")
+    .replace("<", "&lt;")
+    .replace(">", "&gt;")
 
 val sentryDsn: String = buildProperty("SENTRY_ANDROID_DSN")
 val sentryEnvironment: String = buildProperty("SENTRY_ENVIRONMENT")
