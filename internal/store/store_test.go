@@ -1401,6 +1401,287 @@ func TestSaveContent_NotFound(t *testing.T) {
 	}
 }
 
+// ── Article import ────────────────────────────────────────────────────────────
+
+// makeImport builds a pre-enriched import for a small two-token article. The
+// token offsets index importText.
+const importText = "Hello world"
+
+func makeImport(hash string) ports.ArticleImport {
+	enrichedAt := time.Date(2026, 2, 3, 4, 5, 6, 0, time.UTC)
+	return ports.ArticleImport{
+		Article: model.Article{
+			URLHash:           hash,
+			SourceURL:         "https://example.com/imported",
+			Title:             "Imported",
+			Author:            "Ann",
+			SourceDomain:      "example.com",
+			Lang:              "en",
+			OriginalText:      importText,
+			Tokens:            []model.Token{{Index: 0, Text: "Hello", Start: 0, End: 5}, {Index: 1, Text: "world", Start: 6, End: 11}},
+			Summary:           "An imported summary.",
+			ContentFormat:     model.ContentFormatPlain,
+			SourceType:        model.SourceTypeArticle,
+			EnrichmentVersion: 3,
+			LLMModel:          "local-model",
+			Pinned:            true,
+			CreatedAt:         time.Date(2026, 2, 1, 0, 0, 0, 0, time.UTC),
+			EnrichedAt:        enrichedAt,
+			Status:            model.StatusEnriched,
+		},
+		Enrichment: &model.Enrichment{
+			DifficultWords: []model.DifficultWord{{
+				TokenIndex:  0,
+				Lemma:       "hello",
+				Translation: "privet",
+				CEFRLevel:   model.CEFRA2,
+			}},
+			Sentences: []model.Sentence{{StartIndex: 0, EndIndex: 1, Translation: "Privet mir"}},
+		},
+		EnrichmentCoverage: 1,
+		LemmaVersion:       1,
+	}
+}
+
+func TestImportArticle_CreatesEnrichedRow(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+
+	imp := makeImport("hash-enriched")
+	meta, created, err := s.ImportArticle(ctx, imp)
+	if err != nil {
+		t.Fatalf("ImportArticle: %v", err)
+	}
+	if !created {
+		t.Fatal("created = false, want true")
+	}
+	if meta.ID == "" {
+		t.Fatal("meta.ID is empty")
+	}
+	if meta.Status != model.StatusEnriched {
+		t.Errorf("status = %q, want %q", meta.Status, model.StatusEnriched)
+	}
+	if meta.TokenCount != 2 {
+		t.Errorf("token count = %d, want 2", meta.TokenCount)
+	}
+	if meta.Summary != imp.Article.Summary || meta.LLMModel != "local-model" {
+		t.Errorf("summary/model = %q/%q", meta.Summary, meta.LLMModel)
+	}
+	if meta.EnrichmentVersion != imp.Article.EnrichmentVersion {
+		t.Errorf("enrichment version = %d, want %d", meta.EnrichmentVersion, imp.Article.EnrichmentVersion)
+	}
+	if meta.EnrichmentCoverage != 1 {
+		t.Errorf("coverage = %v, want 1", meta.EnrichmentCoverage)
+	}
+	if !meta.Pinned {
+		t.Error("pinned = false, want true")
+	}
+	if !meta.CreatedAt.Equal(imp.Article.CreatedAt) {
+		t.Errorf("created_at = %v, want %v", meta.CreatedAt, imp.Article.CreatedAt)
+	}
+	if !meta.EnrichedAt.Equal(imp.Article.EnrichedAt) {
+		t.Errorf("enriched_at = %v, want %v", meta.EnrichedAt, imp.Article.EnrichedAt)
+	}
+
+	payload, err := s.GetArticlePayload(ctx, meta.ID)
+	if err != nil {
+		t.Fatalf("GetArticlePayload: %v", err)
+	}
+	if payload.OriginalText != importText || len(payload.Tokens) != 2 {
+		t.Errorf("payload content = %q/%d tokens", payload.OriginalText, len(payload.Tokens))
+	}
+	if payload.Enrichment == nil || len(payload.Enrichment.Sentences) != 1 {
+		t.Fatalf("payload enrichment = %+v, want one sentence", payload.Enrichment)
+	}
+	if payload.Summary != imp.Article.Summary {
+		t.Errorf("payload summary = %q", payload.Summary)
+	}
+
+	// The imported tokens carry lemmas, so the row is stamped at the current
+	// lemmatizer generation and the backfill leaves it alone.
+	backfill, err := s.ListArticlesForLemmaBackfill(ctx, imp.LemmaVersion, 10)
+	if err != nil {
+		t.Fatalf("ListArticlesForLemmaBackfill: %v", err)
+	}
+	if len(backfill) != 0 {
+		t.Errorf("backfill selected %d imported articles, want 0", len(backfill))
+	}
+
+	metas, err := s.ListArticleMeta(ctx, time.Time{})
+	if err != nil {
+		t.Fatalf("ListArticleMeta: %v", err)
+	}
+	if len(metas) != 1 {
+		t.Errorf("library has %d articles, want 1", len(metas))
+	}
+}
+
+func TestImportArticle_CreatesFetchedRowWithoutEnrichment(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+
+	imp := makeImport("hash-fetched")
+	imp.Enrichment = nil
+	imp.Article.EnrichedAt = time.Time{}
+	imp.LemmaVersion = 0
+
+	meta, created, err := s.ImportArticle(ctx, imp)
+	if err != nil {
+		t.Fatalf("ImportArticle: %v", err)
+	}
+	if !created {
+		t.Fatal("created = false, want true")
+	}
+	if meta.Status != model.StatusFetched {
+		t.Errorf("status = %q, want %q", meta.Status, model.StatusFetched)
+	}
+	if !meta.EnrichedAt.IsZero() {
+		t.Errorf("enriched_at = %v, want zero", meta.EnrichedAt)
+	}
+	if meta.EnrichmentCoverage != 0 {
+		t.Errorf("coverage = %v, want 0", meta.EnrichmentCoverage)
+	}
+
+	payload, err := s.GetArticlePayload(ctx, meta.ID)
+	if err != nil {
+		t.Fatalf("GetArticlePayload: %v", err)
+	}
+	if payload.Enrichment != nil {
+		t.Error("enrichment should be nil for a fetched import")
+	}
+
+	// Without lemmas the article stays eligible for the startup backfill.
+	backfill, err := s.ListArticlesForLemmaBackfill(ctx, 1, 10)
+	if err != nil {
+		t.Fatalf("ListArticlesForLemmaBackfill: %v", err)
+	}
+	if len(backfill) != 1 {
+		t.Errorf("backfill selected %d articles, want 1", len(backfill))
+	}
+}
+
+func TestImportArticle_PromotesExistingUnenrichedRow(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+
+	existing := makeArticle("https://example.com/queued")
+	existing.Status = model.StatusQueued
+	existing.OriginalText = ""
+	existing.Tokens = nil
+	existing.Pinned = true
+	createdAt := time.Date(2026, 1, 5, 6, 7, 8, 0, time.UTC)
+	existing.CreatedAt = createdAt
+	existing.UpdatedAt = createdAt
+	if err := s.CreateArticle(ctx, existing); err != nil {
+		t.Fatalf("CreateArticle: %v", err)
+	}
+
+	imp := makeImport(existing.URLHash)
+	imp.Article.Pinned = false
+
+	meta, created, err := s.ImportArticle(ctx, imp)
+	if err != nil {
+		t.Fatalf("ImportArticle: %v", err)
+	}
+	if created {
+		t.Error("created = true, want false for a promoted article")
+	}
+	if meta.ID != existing.ID {
+		t.Errorf("id = %q, want the existing %q", meta.ID, existing.ID)
+	}
+	if meta.Status != model.StatusEnriched {
+		t.Errorf("status = %q, want %q", meta.Status, model.StatusEnriched)
+	}
+	if !meta.CreatedAt.Equal(createdAt) {
+		t.Errorf("created_at = %v, want the original %v", meta.CreatedAt, createdAt)
+	}
+	if !meta.Pinned {
+		t.Error("pinned = false, want the existing user state preserved")
+	}
+
+	payload, err := s.GetArticlePayload(ctx, existing.ID)
+	if err != nil {
+		t.Fatalf("GetArticlePayload: %v", err)
+	}
+	if payload.OriginalText != importText || len(payload.Tokens) != 2 {
+		t.Errorf("promoted content = %q/%d tokens", payload.OriginalText, len(payload.Tokens))
+	}
+	if payload.Enrichment == nil || len(payload.Enrichment.DifficultWords) != 1 {
+		t.Fatalf("promoted enrichment = %+v", payload.Enrichment)
+	}
+	if payload.Summary != imp.Article.Summary {
+		t.Errorf("promoted summary = %q", payload.Summary)
+	}
+
+	// Promotion updates the existing row instead of inserting a second one.
+	metas, err := s.ListArticleMeta(ctx, time.Time{})
+	if err != nil {
+		t.Fatalf("ListArticleMeta: %v", err)
+	}
+	if len(metas) != 1 {
+		t.Errorf("library has %d articles, want 1", len(metas))
+	}
+}
+
+func TestImportArticle_IsIdempotentForEnrichedRows(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+
+	first := makeImport("hash-idempotent")
+	meta, created, err := s.ImportArticle(ctx, first)
+	if err != nil {
+		t.Fatalf("first ImportArticle: %v", err)
+	}
+	if !created {
+		t.Fatal("first import created = false, want true")
+	}
+
+	second := makeImport("hash-idempotent")
+	second.Article.Title = "Overwritten?"
+	second.Article.Summary = "Overwritten summary."
+	second.Enrichment.Sentences = nil
+	second.EnrichmentCoverage = 0
+
+	again, created, err := s.ImportArticle(ctx, second)
+	if err != nil {
+		t.Fatalf("second ImportArticle: %v", err)
+	}
+	if created {
+		t.Error("second import created = true, want false")
+	}
+	if again.ID != meta.ID {
+		t.Errorf("second id = %q, want %q", again.ID, meta.ID)
+	}
+
+	payload, err := s.GetArticlePayload(ctx, meta.ID)
+	if err != nil {
+		t.Fatalf("GetArticlePayload: %v", err)
+	}
+	if payload.Title != "Imported" {
+		t.Errorf("title = %q, want the first import preserved", payload.Title)
+	}
+	if payload.Summary != first.Article.Summary {
+		t.Errorf("summary = %q, want the first import preserved", payload.Summary)
+	}
+	if payload.Enrichment == nil || len(payload.Enrichment.Sentences) != 1 {
+		t.Error("the first enrichment was overwritten")
+	}
+
+	// An import without enrichment must not demote an enriched article.
+	third := makeImport("hash-idempotent")
+	third.Enrichment = nil
+	if _, created, err := s.ImportArticle(ctx, third); err != nil || created {
+		t.Fatalf("third ImportArticle created=%v err=%v, want created=false", created, err)
+	}
+	payload, err = s.GetArticlePayload(ctx, meta.ID)
+	if err != nil {
+		t.Fatalf("GetArticlePayload after third: %v", err)
+	}
+	if payload.Status != model.StatusEnriched || payload.Enrichment == nil {
+		t.Errorf("article was demoted: status=%q enrichment=%v", payload.Status, payload.Enrichment)
+	}
+}
+
 // ── GetArticlePayload — no enrichment ─────────────────────────────────────────
 
 func TestGetArticlePayload_NoEnrichment(t *testing.T) {

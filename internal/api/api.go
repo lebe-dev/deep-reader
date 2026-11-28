@@ -21,6 +21,7 @@
 //	GET    /api/articles/:id                full enriched payload (409 if not enriched)
 //	GET    /api/articles/:id/raw            raw LLM response captured on enrich failure
 //	POST   /api/articles                    {url} -> {id,status} (rate limited)
+//	POST   /api/articles/import             pre-extracted article -> ArticleMeta (200 on dedup)
 //	DELETE /api/articles/:id                remove from library
 //	POST   /api/articles/:id/retry          resume failed article from its stage
 //	POST   /api/articles/:id/reenrich       {mode:full|topup} -> re-run enrichment
@@ -249,6 +250,11 @@ func (s *Server) buildApp(siteFS fs.FS) *fiber.App {
 	// registered after it would never execute. Putting it first throttles the
 	// endpoint as intended.
 	api.Post("/articles", s.ingestRateLimiter(), s.addArticle)
+	// Library migration fast path: the client uploads an article it already
+	// extracted (and optionally enriched) locally. It fetches nothing and calls
+	// no provider, so it needs no rate limiter; the article path is registered
+	// ahead of the parameterised ones below like every other static segment.
+	api.Post("/articles/import", s.importArticle)
 	api.Delete("/articles/:id", s.deleteArticle)
 	api.Post("/articles/:id/retry", s.retryArticle)
 	api.Post("/articles/:id/reenrich", s.reEnrichArticle)

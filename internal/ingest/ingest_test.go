@@ -190,6 +190,16 @@ func (f *fakeStore) TryConsumeMarkdownUnits(_ context.Context, _, _ int) (bool, 
 }
 func (f *fakeStore) RefundMarkdownUnits(_ context.Context, _ int) error { return nil }
 
+func (f *fakeStore) ImportArticle(_ context.Context, imp ports.ArticleImport) (model.ArticleMeta, bool, error) {
+	return model.ArticleMeta{
+		ID:         imp.Article.ID,
+		SourceURL:  imp.Article.SourceURL,
+		Title:      imp.Article.Title,
+		Status:     imp.Article.Status,
+		TokenCount: len(imp.Article.Tokens),
+	}, true, nil
+}
+
 func (f *fakeStore) ReplacePublication(context.Context, model.Publication) (string, error) {
 	return "", nil
 }
