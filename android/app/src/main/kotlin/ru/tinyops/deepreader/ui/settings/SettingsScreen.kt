@@ -45,6 +45,7 @@ fun SettingsScreen(
     val sections = remember(state.mode) { settingsSectionsFor(state.mode) }
     var selectedName by rememberSaveable { mutableStateOf(initialSection.name) }
     val selectedIndex = sections.indexOfFirst { it.name == selectedName }.coerceAtLeast(0)
+    LaunchedEffect(initialSection) { selectedName = initialSection.name }
     LaunchedEffect(sections) {
         if (sections.none { it.name == selectedName }) selectedName = SettingsSection.READING.name
     }
@@ -94,6 +95,7 @@ private fun SettingsSectionContent(
         SettingsSection.READING -> ReadingSettingsSection(state, onEvent, modifier)
         SettingsSection.APPEARANCE -> AppearanceSettingsSection(state, onEvent, modifier)
         SettingsSection.LLM -> LlmSettingsSection(modifier)
+        SettingsSection.AUDIO -> AudioSettingsSection(modifier)
         SettingsSection.PUBLIC_PAGES -> PublicPagesSettingsSection(state, onEvent, modifier)
         SettingsSection.SECURITY -> SecuritySettingsSection(modifier)
         SettingsSection.DEVICE -> DeviceSettingsSection(state = state, onEvent = onEvent, modifier = modifier)

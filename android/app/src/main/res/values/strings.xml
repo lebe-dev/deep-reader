@@ -379,4 +379,60 @@
     <string name="youtube_transcription_cancel">Cancel</string>
     <string name="youtube_transcription_invalid_url">Enter a valid YouTube video link</string>
     <string name="youtube_transcription_failed">Transcription failed</string>
+
+    <!-- Audio settings -->
+    <string name="settings_tab_audio">Audio</string>
+    <string name="settings_storage_audio">Audio cache</string>
+
+    <string name="settings_audio_title">Audio transcription</string>
+    <string name="settings_audio_description">Transcribe YouTube videos on this device with a Whisper provider.</string>
+    <string name="settings_audio_provider_title">Transcription provider</string>
+    <string name="settings_audio_provider_hint">Stored encrypted on this device; used for YouTube transcription.</string>
+    <string name="settings_audio_preset_openrouter">OpenRouter</string>
+    <string name="settings_audio_preset_openai">OpenAI</string>
+    <string name="settings_audio_preset_groq">Groq</string>
+    <string name="settings_audio_field_base_url">Base URL</string>
+    <string name="settings_audio_field_model">Model</string>
+    <string name="settings_audio_field_model_hint">For example openai/whisper-large-v3.</string>
+    <string name="settings_audio_field_api_key">API key</string>
+    <string name="settings_audio_api_key_placeholder">sk-...</string>
+    <string name="settings_audio_api_key_keep">Leave blank to keep the stored key. The key is never shown.</string>
+    <string name="settings_audio_api_key_optional">Optional for self-hosted endpoints without authentication.</string>
+    <string name="settings_audio_action_clear_key">Clear key</string>
+    <string name="settings_audio_action_test">Test connection</string>
+    <string name="settings_audio_action_testing">Testing...</string>
+    <string name="settings_audio_error_required">Base URL and model are required.</string>
+    <string name="settings_audio_error_base_url">Base URL must start with http:// or https://.</string>
+    <string name="settings_audio_notice_saved">Audio settings saved</string>
+    <string name="settings_audio_notice_key_cleared">API key removed</string>
+    <string name="settings_audio_notice_invalid_language">Use auto or a two-letter language code.</string>
+
+    <string name="settings_audio_connection_ok">Connected. The provider accepted the key and the model.</string>
+    <string name="settings_audio_connection_unauthorized">Unauthorized. Check the API key.</string>
+    <string name="settings_audio_connection_model_not_found">Model not found. Check the model name.</string>
+    <string name="settings_audio_connection_unreachable">Unreachable. Check the base URL and your connection.</string>
+
+    <string name="settings_audio_options_title">Transcript options</string>
+    <string name="settings_audio_language_label">Language</string>
+    <string name="settings_audio_language_auto">Auto-detect</string>
+    <string name="settings_audio_language_english">English (en)</string>
+    <string name="settings_audio_language_custom">Custom code</string>
+    <string name="settings_audio_language_apply">Apply</string>
+    <string name="settings_audio_language_custom_hint">Two-letter ISO-639-1 code, such as de or es.</string>
+    <string name="settings_audio_timestamps">Include clickable timestamps</string>
+    <string name="settings_audio_timestamps_hint">Adds [MM:SS] links to the video timeline.</string>
+    <string name="settings_audio_wifi_only">Download on Wi-Fi only</string>
+    <string name="settings_audio_wifi_only_hint">Waits for an unmetered network before downloading audio.</string>
+
+    <string name="settings_audio_extractor_title">Extractor (yt-dlp)</string>
+    <string name="settings_audio_extractor_description">Downloads audio from YouTube. Update it when a video fails to download.</string>
+    <string name="settings_audio_extractor_version">Installed version: %1$s</string>
+    <string name="settings_audio_extractor_version_loading">Reading the installed version...</string>
+    <string name="settings_audio_extractor_version_unavailable">Installed version unavailable</string>
+    <string name="settings_audio_action_update_extractor">Update yt-dlp</string>
+    <string name="settings_audio_action_updating_extractor">Updating...</string>
+    <string name="settings_audio_extractor_updated">Updated to %1$s</string>
+    <string name="settings_audio_extractor_updated_generic">yt-dlp updated</string>
+    <string name="settings_audio_extractor_up_to_date">Already up to date</string>
+    <string name="settings_audio_extractor_failed">Update failed: %1$s</string>
 </resources>
