@@ -24,7 +24,7 @@ func validateImportArticleRequest(req model.ImportArticleRequest) (string, bool)
 		return "tokens is required", false
 	}
 	if req.SourceType != "" && !slices.Contains(model.SourceTypes, req.SourceType) {
-		return "source_type must be \"article\" or \"comments\"", false
+		return "source_type must be \"article\", \"comments\", or \"audio\"", false
 	}
 	if req.ContentFormat != "" && !slices.Contains(model.ContentFormats, req.ContentFormat) {
 		return "content_format must be \"plain\" or \"markdown\"", false

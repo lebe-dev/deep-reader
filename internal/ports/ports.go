@@ -617,6 +617,16 @@ type ContentUpdate struct {
 	ContentFormat string
 }
 
+// AddTextOptions carries the optional metadata of a text-ingestion request.
+// Author is a display credit (trimmed and capped by the implementation).
+// SourceType selects the content kind: empty or model.SourceTypeArticle for
+// pasted prose, model.SourceTypeAudio for a transcript. Any other value is
+// rejected.
+type AddTextOptions struct {
+	Author     string
+	SourceType string
+}
+
 // Ingestor orchestrates the ingestion pipeline. Concrete constructor:
 // ingest.New(cfg, store, worker, lemmatizer) *ingest.Ingestor.
 type Ingestor interface {
@@ -628,9 +638,11 @@ type Ingestor interface {
 
 	// AddText ingests pasted raw text directly (no fetch stage): it tokenizes
 	// the text, persists the article in status=fetched, and notifies the worker
-	// to run enrichment. title is optional. On a dedup hit it returns the
-	// existing article. The returned article carries its current status.
-	AddText(ctx context.Context, title, sourceURL, text string) (*model.Article, error)
+	// to run enrichment. title is optional. opts carries the optional author and
+	// the content kind; an audio transcript is always stored as Markdown. On a
+	// dedup hit it returns the existing article. The returned article carries
+	// its current status.
+	AddText(ctx context.Context, title, sourceURL, text string, opts AddTextOptions) (*model.Article, error)
 
 	// Retry resumes a failed article from the stage that failed (re-fetch or
 	// re-enrich) and notifies the worker. Returns ErrNotFound for an unknown id.

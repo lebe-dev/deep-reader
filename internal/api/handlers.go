@@ -187,9 +187,10 @@ func (s *Server) getArticleRaw(c fiber.Ctx) error {
 	return c.JSON(raw)
 }
 
-// addArticle handles POST /api/articles. Body: {url}. It ingests via the
-// Ingestor (dedup-transparent) and returns {id,status}. Blocked-host,
-// unparseable, too-large, and malformed-URL conditions map to 4xx.
+// addArticle handles POST /api/articles. Body: {url} or {text,title,author,
+// source_type}. It ingests via the Ingestor (dedup-transparent) and returns
+// {id,status}. Blocked-host, unparseable, too-large, malformed-URL, and
+// unsupported-source-type conditions map to 4xx.
 func (s *Server) addArticle(c fiber.Ctx) error {
 	var req model.AddArticleRequest
 	if err := c.Bind().Body(&req); err != nil {
@@ -202,7 +203,10 @@ func (s *Server) addArticle(c fiber.Ctx) error {
 	)
 	switch {
 	case strings.TrimSpace(req.Text) != "":
-		article, err = s.ingest.AddText(c.Context(), req.Title, req.URL, req.Text)
+		article, err = s.ingest.AddText(c.Context(), req.Title, req.URL, req.Text, ports.AddTextOptions{
+			Author:     req.Author,
+			SourceType: req.SourceType,
+		})
 	case req.URL != "":
 		article, err = s.ingest.Add(c.Context(), req.URL)
 	default:

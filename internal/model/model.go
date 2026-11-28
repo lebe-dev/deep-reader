@@ -216,8 +216,8 @@ var ContentFormats = []string{ContentFormatPlain, ContentFormatMarkdown}
 
 // Source type values for Article.SourceType / ArticleMeta.SourceType. They tell
 // the library what kind of content the record holds, which drives the card icon
-// and the "articles / discussions" filter. An empty value is treated as
-// SourceTypeArticle (every record predating the column).
+// and the content filter. An empty value is treated as SourceTypeArticle (every
+// record predating the column).
 const (
 	// SourceTypeArticle is an ordinary page fetched and extracted as prose, and
 	// pasted text. This is the default.
@@ -225,10 +225,14 @@ const (
 	// SourceTypeComments is a discussion thread pulled from a comment source
 	// (Hacker News today; see internal/comments) and rendered as Markdown.
 	SourceTypeComments = "comments"
+	// SourceTypeAudio is a speech transcript of a media item, submitted as text
+	// by the client. It is always stored as Markdown so its timestamp links and
+	// chapter headings render.
+	SourceTypeAudio = "audio"
 )
 
 // SourceTypes is the set of valid Article.SourceType values.
-var SourceTypes = []string{SourceTypeArticle, SourceTypeComments}
+var SourceTypes = []string{SourceTypeArticle, SourceTypeComments, SourceTypeAudio}
 
 // Token is a single deterministic token produced by the tokenizer. Start and
 // End are byte offsets into Article.OriginalText such that
@@ -266,8 +270,9 @@ type Article struct {
 	// Markdown); pasted text is classified at ingest. Empty is treated as plain.
 	ContentFormat string `json:"content_format,omitempty"`
 	// SourceType is the kind of content OriginalText holds: SourceTypeArticle
-	// (the default) or SourceTypeComments for a discussion thread. It is stamped
-	// by the fetch stage from the extractor that produced the content.
+	// (the default), SourceTypeComments for a discussion thread, or
+	// SourceTypeAudio for a submitted transcript. It is stamped by the fetch
+	// stage from the extractor, or by text ingestion from the request.
 	SourceType string `json:"source_type,omitempty"`
 	// Summary is a short LLM-produced abstract of the article, generated as the
 	// first step of the step-wise enrichment. Empty until summarized.
@@ -600,8 +605,9 @@ type ArticleMeta struct {
 	Title        string `json:"title"`
 	Author       string `json:"author"`
 	SourceDomain string `json:"source_domain"`
-	// SourceType is the content kind (see Article.SourceType): "article" or
-	// "comments". The library shows a discussion icon and filters on it.
+	// SourceType is the content kind (see Article.SourceType): "article",
+	// "comments", or "audio". The library shows the matching icon and filters
+	// on it.
 	SourceType string `json:"source_type,omitempty"`
 	Status     string `json:"status"`
 	// Pinned keeps the article at the top of the library (see Article.Pinned).
@@ -910,11 +916,16 @@ type MarkdownBudget struct {
 
 // AddArticleRequest is the POST /api/articles body. Either URL (fetch an
 // article from the web) or Text (ingest pasted raw content directly) is
-// provided. When Text is set, Title is an optional human-friendly heading.
+// provided. When Text is set, Title is an optional human-friendly heading,
+// Author an optional credit capped at 200 runes, and SourceType an optional
+// content kind: empty or "article" for prose, "audio" for a transcript (always
+// stored as Markdown). Any other SourceType is rejected.
 type AddArticleRequest struct {
-	URL   string `json:"url"`
-	Text  string `json:"text"`
-	Title string `json:"title"`
+	URL        string `json:"url"`
+	Text       string `json:"text"`
+	Title      string `json:"title"`
+	Author     string `json:"author,omitempty"`
+	SourceType string `json:"source_type,omitempty"`
 }
 
 // AddArticleResponse is the POST /api/articles response. Deduplication is
@@ -945,8 +956,8 @@ type ImportArticleRequest struct {
 	// SourceDomain is the display domain of the article; when empty and
 	// SourceURL is set it is derived from the URL host.
 	SourceDomain string `json:"source_domain"`
-	// SourceType is SourceTypeArticle (the default, also when empty) or
-	// SourceTypeComments.
+	// SourceType is SourceTypeArticle (the default, also when empty),
+	// SourceTypeComments, or SourceTypeAudio.
 	SourceType string `json:"source_type"`
 	// ContentFormat is ContentFormatPlain (the default, also when empty) or
 	// ContentFormatMarkdown.

@@ -15,6 +15,7 @@ import (
 	"testing"
 	"testing/fstest"
 	"time"
+	"unicode/utf8"
 
 	"github.com/gofiber/fiber/v3"
 
@@ -460,11 +461,12 @@ func (f *fakeStore) DeletePasskey(_ context.Context, id string) error {
 // fakeIngestor is an in-memory ports.Ingestor.
 type fakeIngestor struct {
 	add          func(string) (*model.Article, error)
-	addText      func(string, string, string) (*model.Article, error)
+	addText      func(string, string, string, ports.AddTextOptions) (*model.Article, error)
 	retry        func(string) error
 	reEnrich     func(string, string) error
 	lastAddURL   string
 	lastAddText  [3]string
+	lastTextOpts ports.AddTextOptions
 	lastReEnrich [2]string
 }
 
@@ -476,10 +478,11 @@ func (f *fakeIngestor) Add(_ context.Context, rawURL string) (*model.Article, er
 	return &model.Article{ID: "art-1", Status: model.StatusQueued}, nil
 }
 
-func (f *fakeIngestor) AddText(_ context.Context, title, sourceURL, text string) (*model.Article, error) {
+func (f *fakeIngestor) AddText(_ context.Context, title, sourceURL, text string, opts ports.AddTextOptions) (*model.Article, error) {
 	f.lastAddText = [3]string{title, sourceURL, text}
+	f.lastTextOpts = opts
 	if f.addText != nil {
-		return f.addText(title, sourceURL, text)
+		return f.addText(title, sourceURL, text, opts)
 	}
 	return &model.Article{ID: "art-1", Status: model.StatusFetched}, nil
 }
@@ -498,6 +501,13 @@ func (f *fakeIngestor) ReEnrich(_ context.Context, id, mode string) error {
 	}
 	return nil
 }
+
+// noopWorker satisfies ports.EnrichmentWorker for tests that wire the real
+// ingestor; it discards notifications.
+type noopWorker struct{}
+
+func (noopWorker) Start(context.Context) {}
+func (noopWorker) Notify()               {}
 
 // --- helpers ---------------------------------------------------------------
 
@@ -535,10 +545,9 @@ func newTestServerCfg(t *testing.T, st ports.Store, ing ports.Ingestor, tweak fu
 	return New(cfg, st, ing, append([]Option{WithStaticFS(testSiteFS()), WithLogger(log)}, opts...)...)
 }
 
-// newTestServerWithStore builds a server over a real SQLite store, so the
-// import endpoint is exercised end to end: persistence, deduplication and the
-// GET payload all go through the database rather than a fake.
-func newTestServerWithStore(t *testing.T) (*Server, *store.SQLite) {
+// newTestStore builds a real SQLite store with an initialized account and a
+// valid session for testToken.
+func newTestStore(t *testing.T) (*config.Config, *store.SQLite) {
 	t.Helper()
 	cfg := &config.Config{
 		HTTPPort:          8080,
@@ -558,8 +567,27 @@ func newTestServerWithStore(t *testing.T) (*Server, *store.SQLite) {
 	if err := st.CreateSession(context.Background(), auth.HashToken(testToken), time.Now().UTC()); err != nil {
 		t.Fatalf("CreateSession: %v", err)
 	}
+	return cfg, st
+}
+
+// newTestServerWithStore builds a server over a real SQLite store, so the
+// import endpoint is exercised end to end: persistence, deduplication and the
+// GET payload all go through the database rather than a fake.
+func newTestServerWithStore(t *testing.T) (*Server, *store.SQLite) {
+	t.Helper()
+	cfg, st := newTestStore(t)
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
 	return New(cfg, st, &fakeIngestor{}, WithStaticFS(testSiteFS()), WithLogger(log)), st
+}
+
+// newTestServerWithIngest builds a server over a real SQLite store wired to the
+// real ingestor, so text ingestion is exercised end to end through HTTP.
+func newTestServerWithIngest(t *testing.T) (*Server, *store.SQLite) {
+	t.Helper()
+	cfg, st := newTestStore(t)
+	log := slog.New(slog.NewTextHandler(io.Discard, nil))
+	ing := ingest.New(cfg, st, noopWorker{}, nil)
+	return New(cfg, st, ing, WithStaticFS(testSiteFS()), WithLogger(log)), st
 }
 
 func doReq(t *testing.T, s *Server, method, target string, body any, token string) *http.Response {
@@ -1078,6 +1106,151 @@ func TestAddArticleServerError(t *testing.T) {
 	}
 }
 
+// TestAddArticleTextAudio posts a short transcript through the text path and
+// verifies the stored record keeps its author and audio kind, and is forced to
+// Markdown even though a single timestamp link is below the prose heuristic's
+// threshold.
+func TestAddArticleTextAudio(t *testing.T) {
+	s, st := newTestServerWithIngest(t)
+	ctx := context.Background()
+
+	const body = "Welcome to the talk.\n\n[00:00](https://youtu.be/abc?t=0) Intro."
+	payload := model.AddArticleRequest{
+		Text:       body,
+		URL:        "https://www.youtube.com/watch?v=abc",
+		Title:      "Talk",
+		Author:     "Example Channel",
+		SourceType: model.SourceTypeAudio,
+	}
+
+	resp := doReq(t, s, http.MethodPost, "/api/articles", payload, testToken)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	created := decode[model.AddArticleResponse](t, resp)
+
+	stored, err := st.GetArticleByHash(ctx, ingest.URLHash("text:"+body))
+	if err != nil {
+		t.Fatalf("GetArticleByHash: %v", err)
+	}
+	if stored.ID != created.ID {
+		t.Errorf("stored id = %q, want %q", stored.ID, created.ID)
+	}
+	if stored.Author != "Example Channel" {
+		t.Errorf("author = %q, want %q", stored.Author, "Example Channel")
+	}
+	if stored.SourceType != model.SourceTypeAudio {
+		t.Errorf("source_type = %q, want %q", stored.SourceType, model.SourceTypeAudio)
+	}
+	if stored.ContentFormat != model.ContentFormatMarkdown {
+		t.Errorf("content_format = %q, want %q", stored.ContentFormat, model.ContentFormatMarkdown)
+	}
+	if stored.SourceDomain != "www.youtube.com" {
+		t.Errorf("source_domain = %q, want %q", stored.SourceDomain, "www.youtube.com")
+	}
+	if stored.URLHash != ingest.URLHash("text:"+body) {
+		t.Errorf("url_hash = %q, want the text hash", stored.URLHash)
+	}
+
+	// Re-posting the same transcript is transparently deduplicated.
+	dup := doReq(t, s, http.MethodPost, "/api/articles", payload, testToken)
+	if dup.StatusCode != http.StatusCreated {
+		t.Fatalf("duplicate status = %d, want 201", dup.StatusCode)
+	}
+	if again := decode[model.AddArticleResponse](t, dup); again.ID != created.ID {
+		t.Errorf("duplicate id = %q, want %q", again.ID, created.ID)
+	}
+	metas, err := st.ListArticleMeta(ctx, time.Time{})
+	if err != nil {
+		t.Fatalf("ListArticleMeta: %v", err)
+	}
+	if len(metas) != 1 {
+		t.Errorf("library has %d articles, want 1", len(metas))
+	}
+}
+
+// TestAddArticleTextRejectsUnsupportedSourceType covers the values the text path
+// does not accept: discussion threads are produced by the fetch pipeline, and
+// unknown kinds must not reach storage.
+func TestAddArticleTextRejectsUnsupportedSourceType(t *testing.T) {
+	s, st := newTestServerWithIngest(t)
+
+	for _, sourceType := range []string{"video", model.SourceTypeComments} {
+		resp := doReq(t, s, http.MethodPost, "/api/articles", model.AddArticleRequest{
+			Text:       "Body text",
+			SourceType: sourceType,
+		}, testToken)
+		if resp.StatusCode != http.StatusBadRequest {
+			t.Fatalf("source_type %q: status = %d, want 400", sourceType, resp.StatusCode)
+		}
+		if got := decode[apiError](t, resp); got.Error != "unsupported source_type" {
+			t.Errorf("source_type %q: error = %q, want %q", sourceType, got.Error, "unsupported source_type")
+		}
+	}
+
+	metas, err := st.ListArticleMeta(context.Background(), time.Time{})
+	if err != nil {
+		t.Fatalf("ListArticleMeta: %v", err)
+	}
+	if len(metas) != 0 {
+		t.Errorf("rejected requests stored %d articles, want 0", len(metas))
+	}
+}
+
+// TestAddArticleTextDefaultsToArticle keeps the pre-audio contract: an omitted
+// source_type stores an article and leaves format detection to the prose
+// heuristic.
+func TestAddArticleTextDefaultsToArticle(t *testing.T) {
+	s, st := newTestServerWithIngest(t)
+
+	const body = "Plain pasted prose without any structure."
+	resp := doReq(t, s, http.MethodPost, "/api/articles", model.AddArticleRequest{Text: body}, testToken)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+
+	stored, err := st.GetArticleByHash(context.Background(), ingest.URLHash("text:"+body))
+	if err != nil {
+		t.Fatalf("GetArticleByHash: %v", err)
+	}
+	if stored.SourceType != model.SourceTypeArticle {
+		t.Errorf("source_type = %q, want %q", stored.SourceType, model.SourceTypeArticle)
+	}
+	if stored.ContentFormat != model.ContentFormatPlain {
+		t.Errorf("content_format = %q, want %q", stored.ContentFormat, model.ContentFormatPlain)
+	}
+	if stored.Author != "" {
+		t.Errorf("author = %q, want empty", stored.Author)
+	}
+}
+
+// TestAddArticleTextAuthorCapped checks the 200-rune author bound over HTTP: a
+// long multi-byte label is truncated without splitting a rune.
+func TestAddArticleTextAuthorCapped(t *testing.T) {
+	s, st := newTestServerWithIngest(t)
+
+	const body = "Spoken words."
+	long := strings.Repeat("é", 250)
+	resp := doReq(t, s, http.MethodPost, "/api/articles", model.AddArticleRequest{
+		Text:   body,
+		Author: long,
+	}, testToken)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+
+	stored, err := st.GetArticleByHash(context.Background(), ingest.URLHash("text:"+body))
+	if err != nil {
+		t.Fatalf("GetArticleByHash: %v", err)
+	}
+	if !utf8.ValidString(stored.Author) {
+		t.Errorf("author is not valid UTF-8: %q", stored.Author)
+	}
+	if n := utf8.RuneCountInString(stored.Author); n != 200 {
+		t.Errorf("author length = %d runes, want 200", n)
+	}
+}
+
 // importBodyText is the text importPayload tokenizes. The token offsets in
 // importPayload index exactly this string.
 const importBodyText = "Hello world. A second sentence."
@@ -1258,6 +1431,37 @@ func TestImportArticleTextDeduplication(t *testing.T) {
 	}
 	if len(metas) != 1 {
 		t.Errorf("library has %d articles, want 1", len(metas))
+	}
+}
+
+// TestImportArticleAudioSourceType verifies the import path accepts a transcript
+// as audio and preserves its Markdown format.
+func TestImportArticleAudioSourceType(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	ctx := context.Background()
+
+	body := importPayload()
+	body.SourceType = model.SourceTypeAudio
+	body.ContentFormat = model.ContentFormatMarkdown
+
+	resp := doReq(t, s, http.MethodPost, "/api/articles/import", body, testToken)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("status = %d, want 201", resp.StatusCode)
+	}
+	meta := decode[model.ArticleMeta](t, resp)
+	if meta.SourceType != model.SourceTypeAudio {
+		t.Errorf("meta source_type = %q, want %q", meta.SourceType, model.SourceTypeAudio)
+	}
+
+	stored, err := st.GetArticle(ctx, meta.ID)
+	if err != nil {
+		t.Fatalf("GetArticle: %v", err)
+	}
+	if stored.SourceType != model.SourceTypeAudio {
+		t.Errorf("source_type = %q, want %q", stored.SourceType, model.SourceTypeAudio)
+	}
+	if stored.ContentFormat != model.ContentFormatMarkdown {
+		t.Errorf("content_format = %q, want %q", stored.ContentFormat, model.ContentFormatMarkdown)
 	}
 }
 
