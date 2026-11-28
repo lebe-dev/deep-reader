@@ -16,6 +16,14 @@ The frontend is a SvelteKit application (`frontend/`) compiled with `adapter-sta
 - `frontend/src/lib/platform/` - Runtime platform abstraction isolating CapacitorJS plugins from the rest of the app.
 - `frontend/src/lib/pwa/` - Service Worker registration, precache helpers, and update banner state.
 
+## Library Views
+
+The library groups records by `source_type`: `'article'` (the default, also when the field is absent), `'comments'` for discussion threads, and `'audio'` for speech transcripts.
+
+- An audio transcript card shows a headphones icon labelled "Audio transcript" next to the discussion icon.
+- The `Audio` filter tab appears once the library holds a transcript; the filter group itself stays hidden while the library holds only articles. `Articles` excludes both threads and transcripts, and an active filter falls back to `All` when its last record disappears.
+- The reader needs no audio-specific handling: a transcript arrives as Markdown with chapter headings and `[MM:SS]` links, so it renders through the normal Markdown block parser and the timestamp links open YouTube at that second.
+
 ## Offline Storage and Sync
 
 IndexedDB is a local cache; the server SQLite database is the source of truth.

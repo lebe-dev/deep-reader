@@ -14,7 +14,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 | `internal/api` | Fiber v3 HTTP server, middleware, route handlers, embedded PWA static serving (`web.FS()`) |
 | `internal/auth` | Password hashing (bcrypt), bearer session tokens (SHA-256 hashed in DB), per-IP login lockout |
 | `internal/passkey` | WebAuthn relying party for discoverable passkey login and device registration |
-| `internal/ingest` | URL normalization, deduplication by URL hash, article queueing, worker wakeup |
+| `internal/ingest` | URL normalization, deduplication by URL hash, article and pasted-text queueing, worker wakeup |
 | `internal/comments` | Extractor router (`comments.NewRouter`) and Hacker News thread fetcher/renderer |
 | `internal/markdown` | `markdown.new` extraction client with daily budget tracking and fallback chain |
 | `internal/extract` | HTTP fetcher with SSRF/private-IP guard and `go-readability` HTML extraction |
@@ -49,6 +49,17 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
   - Settings & providers: `PATCH /api/settings`, `GET /api/llm-providers`, `POST /api/llm-providers`, `PATCH /api/llm-providers/:id`, `DELETE /api/llm-providers/:id`, `POST /api/llm-providers/:id/activate`.
   - Stats: `GET /api/stats`.
 
+### Article text ingestion and the audio source type
+
+`POST /api/articles` also accepts pasted content: when `text` is set, the request skips the fetch stage and is stored already `fetched`, with tokenized text, so only enrichment runs.
+
+- `title` is optional; without it the heading is derived from the first line.
+- `author` is an optional display credit, trimmed and capped at 200 runes.
+- `source_type` is optional: empty or `"article"` for pasted prose, `"audio"` for a speech transcript. A transcript is always stored as Markdown, so its chapter headings and timestamp links render; any other value is rejected with `400`.
+- `url` remains optional metadata, a link back to the original page. Deduplication uses a hash of the text, so the same paste returns the existing article.
+
+`internal/model` defines the content kinds as `SourceTypeArticle`, `SourceTypeComments`, and `SourceTypeAudio`, and an empty `source_type` is read as `SourceTypeArticle`. The Android client produces audio transcripts on the device and submits them through this endpoint, or through `POST /api/articles/import` when moving a library onto a server.
+
 ### Article import fast path
 
 `POST /api/articles/import` accepts an article a client already extracted, and optionally enriched, locally, so moving a library onto a server does not repeat the provider spend. The body carries the metadata, the original text, its tokens, and (optionally) the enrichment, summary, model name and timestamps; the response is the stored `ArticleMeta`.
@@ -56,7 +67,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 - The record is deduplicated on the same `url_hash` the ingestion pipeline computes: a normalized source URL when one is supplied, otherwise a hash of the trimmed pasted text.
 - Importing an already-enriched article is a no-op answered with `200` and the existing metadata. Importing over a not-yet-enriched record promotes it in place to `enriched`, keeping its id, creation time, pin, progress and folded branches, and is answered with `200`. A new record is answered with `201`.
 - Without an enrichment the article is stored as `fetched` so server workers can enrich it later. An `enrichment_version` below one resolves to the deployment's current version.
-- Validation rejects missing text or tokens, token offsets that do not index the text, out-of-range enrichment spans, and unknown `source_type` / `content_format` values with `400`. The HTTP transport also caps a request body at 4 MiB, so a client sends larger articles through `POST /api/articles` instead.
+- Validation rejects missing text or tokens, token offsets that do not index the text, out-of-range enrichment spans, and unknown `source_type` / `content_format` values with `400`. `source_type` accepts `"article"`, `"comments"`, and `"audio"`. The HTTP transport also caps a request body at 4 MiB, so a client sends larger articles through `POST /api/articles` instead.
 
 ## Persistence (SQLite)
 
