@@ -55,15 +55,20 @@ fun sortLibrary(articles: List<ArticleMeta>, readSet: Set<String>): List<Article
 enum class LibraryFilter {
     ALL,
     ARTICLES,
-    DISCUSSIONS
+    DISCUSSIONS,
+    AUDIO
 }
 
 /** Whether the record is a comment thread rather than an article. */
 fun isDiscussion(article: ArticleMeta): Boolean = article.sourceType == SourceType.COMMENTS
 
+/** Whether the record is a transcribed audio source. */
+fun isAudio(article: ArticleMeta): Boolean = article.sourceType == SourceType.AUDIO
+
 /** Applies the library filter. [LibraryFilter.ALL] returns the input list unchanged. */
 fun filterLibrary(articles: List<ArticleMeta>, filter: LibraryFilter): List<ArticleMeta> = when (filter) {
     LibraryFilter.ALL -> articles
     LibraryFilter.DISCUSSIONS -> articles.filter(::isDiscussion)
-    LibraryFilter.ARTICLES -> articles.filter { !isDiscussion(it) }
+    LibraryFilter.AUDIO -> articles.filter(::isAudio)
+    LibraryFilter.ARTICLES -> articles.filter { !isDiscussion(it) && !isAudio(it) }
 }

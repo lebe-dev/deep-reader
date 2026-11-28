@@ -156,6 +156,32 @@ class LibraryUtilsTest {
     }
 
     @Test
+    fun treatsOnlyAudioRecordsAsAudio() {
+        assertTrue(isAudio(meta("talk", sourceType = SourceType.AUDIO)))
+        assertFalse(isAudio(meta("article")))
+        assertFalse(isAudio(meta("thread", sourceType = SourceType.COMMENTS)))
+    }
+
+    @Test
+    fun keepsOnlyAudioForTheAudioFilter() {
+        val items = listOf(
+            meta("legacy"),
+            meta("article"),
+            meta("thread", sourceType = SourceType.COMMENTS),
+            meta("talk", sourceType = SourceType.AUDIO)
+        )
+        assertEquals(listOf("talk"), filterLibrary(items, LibraryFilter.AUDIO).map { it.id })
+    }
+
+    @Test
+    fun keepsArticlesOutOfTheAudioFilterAndAudioOutOfTheArticlesFilter() {
+        val items = listOf(meta("article"), meta("talk", sourceType = SourceType.AUDIO))
+
+        assertEquals(listOf("article"), filterLibrary(items, LibraryFilter.ARTICLES).map { it.id })
+        assertEquals(listOf("talk"), filterLibrary(items, LibraryFilter.AUDIO).map { it.id })
+    }
+
+    @Test
     fun sortsTopupQueuedAsProcessing() {
         val items = listOf(
             meta("pinned", status = ArticleStatus.ENRICHED, pinned = true),

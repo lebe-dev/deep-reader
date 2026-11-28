@@ -16,6 +16,8 @@ import kotlinx.serialization.json.int
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import ru.tinyops.deepreader.core.model.AddTextRequest
+import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.ConfigResponse
@@ -237,6 +239,59 @@ class WireSerializationTest {
 
         assertEquals(setOf("original_text", "tokens"), body.keys)
         assertEquals(setOf("index", "text", "start", "end"), body.value("tokens").jsonArray.single().jsonObject.keys)
+    }
+
+    @Test
+    fun encodesAddTextRequestWithAuthorAndAudioSourceType() {
+        val request = AddTextRequest(
+            text = "Transcript",
+            title = "Video",
+            url = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            author = "Channel",
+            sourceType = SourceType.AUDIO
+        )
+
+        val body = DeepReaderJson.parseToJsonElement(DeepReaderJson.encodeToString(request)).jsonObject
+
+        assertEquals("Transcript", body.text("text"))
+        assertEquals("Video", body.text("title"))
+        assertEquals("Channel", body.text("author"))
+        assertEquals(SourceType.AUDIO, body.text("source_type"))
+        assertEquals(request, DeepReaderJson.decodeFromString<AddTextRequest>(DeepReaderJson.encodeToString(request)))
+    }
+
+    @Test
+    fun omitsUnsetAddTextFields() {
+        val request = AddTextRequest(text = "Pasted text")
+
+        val body = DeepReaderJson.parseToJsonElement(DeepReaderJson.encodeToString(request)).jsonObject
+
+        assertEquals(setOf("text"), body.keys)
+    }
+
+    @Test
+    fun roundTripsAnAudioArticleMeta() {
+        val meta = ArticleMeta(
+            id = "a1",
+            sourceUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+            title = "Memory allocators",
+            author = "Channel",
+            sourceDomain = "youtube.com",
+            sourceType = SourceType.AUDIO,
+            status = ArticleStatus.ENRICHED,
+            pinned = false,
+            createdAt = "2026-11-01T12:00:00Z",
+            enrichmentVersion = 1,
+            tokenCount = 1200,
+            enrichmentCoverage = 1.0
+        )
+
+        val encoded = DeepReaderJson.encodeToString(meta)
+        val body = DeepReaderJson.parseToJsonElement(encoded).jsonObject
+
+        assertEquals(SourceType.AUDIO, body.text("source_type"))
+        assertEquals("Channel", body.text("author"))
+        assertEquals(meta, DeepReaderJson.decodeFromString<ArticleMeta>(encoded))
     }
 
     @Test
