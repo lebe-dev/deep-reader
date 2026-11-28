@@ -5,6 +5,7 @@ import androidx.lifecycle.viewModelScope
 import androidx.test.core.app.ApplicationProvider
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertNotNull
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
@@ -24,6 +25,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SettingsPatch
@@ -38,6 +40,7 @@ import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
@@ -45,6 +48,7 @@ import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.TEST_TOKEN
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
 import ru.tinyops.deepreader.data.sync.articlePayloadEntity
+import ru.tinyops.deepreader.data.sync.articlePayloadJson
 import ru.tinyops.deepreader.data.sync.configJson
 import ru.tinyops.deepreader.data.sync.settingsJson
 
@@ -60,6 +64,7 @@ class SettingsViewModelTest {
     private lateinit var scheduler: FakeSyncWorkScheduler
     private lateinit var devicePrefs: DevicePrefsStore
     private lateinit var settingsRepository: SettingsRepository
+    private lateinit var articles: ArticleRepository
     private lateinit var viewModel: SettingsViewModel
 
     private val database get() = harness.database
@@ -73,7 +78,9 @@ class SettingsViewModelTest {
             createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
         )
         scheduler = FakeSyncWorkScheduler()
-        settingsRepository = SettingsRepository(database, OutboxWriter(database, scheduler))
+        val outboxWriter = OutboxWriter(database, scheduler)
+        settingsRepository = SettingsRepository(database, outboxWriter)
+        articles = ArticleRepository(database, harness.api, outboxWriter)
         val authRepository = AuthRepository(
             api = harness.api,
             authStore = harness.authStore,
@@ -90,7 +97,8 @@ class SettingsViewModelTest {
             syncEngine = harness.engine,
             syncWorkScheduler = scheduler,
             database = database,
-            api = harness.api
+            api = harness.api,
+            articles = articles
         )
     }
 
@@ -340,6 +348,46 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun downloadAllOfflineFetchesMissingBodiesAndReportsTheCount() = runBlocking {
+        seedEnrichedArticle("a", enrichedAt = "2026-01-01T00:00:00Z")
+        seedEnrichedArticle("b", enrichedAt = "2026-01-02T00:00:00Z")
+        harness.enqueue(articlePayloadJson("a"))
+        harness.enqueue(articlePayloadJson("b"))
+
+        viewModel.downloadAllOffline()
+
+        assertNotNull(database.articlePayloadDao().getById("a"))
+        assertNotNull(database.articlePayloadDao().getById("b"))
+        assertEquals(2, database.localStoreDao().cacheStats().payloads)
+        assertEquals(SettingsNotice.OfflineDownloaded(2), viewModel.state.value.notice)
+        assertNull(viewModel.state.value.task)
+        assertNull(viewModel.state.value.offlineDownload)
+    }
+
+    @Test
+    fun downloadAllOfflineStopsAtTheFirstOfflineFailure() = runBlocking {
+        seedEnrichedArticle("a", enrichedAt = "2026-01-01T00:00:00Z")
+        harness.enqueueDisconnect()
+
+        viewModel.downloadAllOffline()
+
+        assertNull(database.articlePayloadDao().getById("a"))
+        assertEquals(SettingsNotice.OfflineDownloadOffline, viewModel.state.value.notice)
+        assertNull(viewModel.state.value.task)
+    }
+
+    @Test
+    fun downloadAllOfflineWithNothingMissingReportsZero() = runBlocking {
+        database.articleMetaDao().upsert(articleMetaEntity("a"))
+        database.articlePayloadDao().upsert(articlePayloadEntity("a"))
+
+        viewModel.downloadAllOffline()
+
+        assertEquals(SettingsNotice.OfflineDownloaded(0), viewModel.state.value.notice)
+        assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
     fun testConnectionReportsAReachableServer() = runBlocking {
         harness.enqueue(configJson())
 
@@ -355,6 +403,17 @@ class SettingsViewModelTest {
             publicPageTtlHours = ttl
         )
         database.syncStateDao().upsert(SyncStateEntity(settings = settings, cursor = "seed-cursor"))
+    }
+
+    private suspend fun seedEnrichedArticle(id: String, enrichedAt: String) {
+        database.articleMetaDao().upsert(
+            articleMetaEntity(
+                id = id,
+                status = ArticleStatus.ENRICHED,
+                enrichedAt = enrichedAt,
+                enrichmentVersion = 1
+            )
+        )
     }
 
     private suspend fun queuedKinds(): List<OutboxKind> = database.outboxDao().getAll().map { it.kind }

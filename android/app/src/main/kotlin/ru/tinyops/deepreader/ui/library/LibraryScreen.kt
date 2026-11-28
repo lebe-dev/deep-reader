@@ -116,6 +116,7 @@ fun LibraryScreen(
                 state = state,
                 actions = actions,
                 onAddArticle = { sheetMode = AddArticleMode.URL },
+                onCancelPending = viewModel::cancelPendingAdd,
                 loadRawResponse = viewModel::loadRawResponse
             )
         }
@@ -137,6 +138,7 @@ private fun LibraryList(
     state: LibraryUiState,
     actions: ArticleCardActions,
     onAddArticle: () -> Unit,
+    onCancelPending: (Long) -> Unit,
     loadRawResponse: suspend (String) -> RawResponseResult
 ) {
     LazyColumn(
@@ -146,23 +148,26 @@ private fun LibraryList(
     ) {
         when {
             state.initialLoading ||
-                (state.totalCount == 0 && state.syncStatus == SyncStatus.Syncing) -> {
+                (state.totalCount == 0 && state.pendingItems.isEmpty() && state.syncStatus == SyncStatus.Syncing) -> {
                 items(SKELETON_COUNT) { SkeletonCard() }
             }
-            state.items.isEmpty() && state.totalCount > 0 -> item {
+            state.items.isEmpty() && state.pendingItems.isEmpty() && state.totalCount > 0 -> item {
                 FilteredEmptyState()
             }
-            state.items.isEmpty() -> item {
+            state.items.isEmpty() && state.pendingItems.isEmpty() -> item {
                 EmptyLibrary(onAddArticle = onAddArticle)
             }
-            else -> items(state.items, key = { it.article.id }) { item ->
-                ArticleCard(
-                    article = item.article,
-                    isRead = item.isRead,
-                    progressPercent = item.progressPercent,
-                    actions = actions,
-                    loadRawResponse = loadRawResponse
-                )
+            else -> {
+                items(state.pendingItems, key = { "pending-${it.outboxId}" }) { item ->
+                    PendingArticleCard(item = item, onCancel = { onCancelPending(item.outboxId) })
+                }
+                items(state.items, key = { it.article.id }) { item ->
+                    ArticleCard(
+                        item = item,
+                        actions = actions,
+                        loadRawResponse = loadRawResponse
+                    )
+                }
             }
         }
     }

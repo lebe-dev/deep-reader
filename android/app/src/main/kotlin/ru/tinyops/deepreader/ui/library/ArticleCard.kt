@@ -53,20 +53,23 @@ import ru.tinyops.deepreader.ui.theme.motionPolicy
  *
  * A processing card animates a gradient border unless the system asks for
  * reduced motion; a failed card explains the failure and offers a retry. The
- * body opens the reader only once the article is enriched.
+ * body opens the reader once the article is enriched or a raw cached body
+ * exists, and an enriched card without a cached body shows a download hint.
  */
 @Composable
 fun ArticleCard(
-    article: ArticleMeta,
-    isRead: Boolean,
-    progressPercent: Int,
+    item: LibraryItem,
     actions: ArticleCardActions,
     loadRawResponse: suspend (String) -> RawResponseResult,
     modifier: Modifier = Modifier
 ) {
+    val article = item.article
+    val isRead = item.isRead
+    val progressPercent = item.progressPercent
     val isProcessing = article.status in ProcessingStatuses
     val isFailed = article.status in FailedStatuses
     val isEnriched = article.status == ArticleStatus.ENRICHED
+    val canOpen = isEnriched || item.canReadRaw
     val shape = RoundedCornerShape(16.dp)
     val colors = MaterialTheme.colorScheme
     val borderModifier = when {
@@ -80,7 +83,7 @@ fun ArticleCard(
             .clip(shape)
             .background(colors.surfaceContainerLow)
             .then(borderModifier)
-            .clickable(enabled = isEnriched) { actions.onOpen(article.id) }
+            .clickable(enabled = canOpen) { actions.onOpen(article.id) }
             .padding(horizontal = 16.dp, vertical = 12.dp)
     ) {
         ArticleHeader(
@@ -98,7 +101,11 @@ fun ArticleCard(
                 onViewRaw = { dialogs.raw = true }
             )
         }
-        ArticleMetaRow(article = article, isEnriched = isEnriched)
+        ArticleMetaRow(
+            article = article,
+            isEnriched = isEnriched,
+            isCachedOffline = item.isCachedOffline
+        )
         if (!isRead && progressPercent in 1..99) {
             val label = stringResource(R.string.article_reading_progress)
             LinearProgressIndicator(
@@ -199,7 +206,7 @@ private fun ArticleHeader(
 }
 
 @Composable
-private fun ArticleMetaRow(article: ArticleMeta, isEnriched: Boolean) {
+private fun ArticleMetaRow(article: ArticleMeta, isEnriched: Boolean, isCachedOffline: Boolean) {
     val colors = MaterialTheme.colorScheme
     val context = LocalContext.current
     Row(
@@ -212,6 +219,13 @@ private fun ArticleMetaRow(article: ArticleMeta, isEnriched: Boolean) {
             CoverageBadge(coverage = article.enrichmentCoverage)
         }
         if (isEnriched) Spacer(Modifier.width(8.dp))
+        if (isEnriched && !isCachedOffline) {
+            val notCachedDescription = stringResource(R.string.article_not_cached_offline)
+            Box(modifier = Modifier.semantics { contentDescription = notCachedDescription }) {
+                CloudOffGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
+            }
+            Spacer(Modifier.width(8.dp))
+        }
         if (article.publicUrl.isNotBlank()) {
             val publicPageDescription = stringResource(R.string.article_open_public_page)
             IconButton(

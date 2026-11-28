@@ -225,4 +225,20 @@
     <!-- T07 offline image fallback -->
     <string name="reader_image_unavailable">Image unavailable offline</string>
     <string name="reader_image_retry">Retry</string>
+
+    <!-- T02 offline queue and reader -->
+    <string name="article_not_cached_offline">Not downloaded for offline reading</string>
+    <string name="library_pending_badge">Queued offline</string>
+    <string name="library_pending_cancel">Cancel</string>
+    <string name="reader_queued_title">Waiting to be processed</string>
+    <string name="reader_queued_body">This article has no cached text yet. It opens as soon as the server delivers the body.</string>
+    <string name="reader_banner_queued">Queued - waiting for a connection</string>
+    <string name="reader_banner_failed">Translation failed. The article text is still available.</string>
+    <string name="settings_storage_download">Download all articles for offline</string>
+    <string name="settings_storage_download_hint">Fetches every article body that is missing on this device.</string>
+    <string name="settings_storage_downloading">Downloading</string>
+    <string name="settings_storage_download_progress">Downloaded %1$d of %2$d articles</string>
+    <string name="settings_offline_downloaded">Offline download finished: %1$d downloaded.</string>
+    <string name="settings_offline_download_offline">Download stopped: no connection. Try again when you are online.</string>
+    <string name="settings_offline_download_failed">Some articles could not be downloaded.</string>
 </resources>

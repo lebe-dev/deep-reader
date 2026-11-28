@@ -126,24 +126,57 @@ class RepositoriesTest {
     }
 
     @Test
-    fun reEnrichTopupMarksEnrichingAndBustsThePayload() = runBlocking {
+    fun reEnrichTopupKeepsTheBodyAndMarksTheArticleQueued() = runBlocking {
         database.articleMetaDao().upsert(articleMetaEntity("a", status = ArticleStatus.ENRICHED))
         database.articlePayloadDao().upsert(articlePayloadEntity("a"))
 
         articles.reEnrich("a", ReEnrichMode.TOPUP)
 
-        assertEquals(ArticleStatus.ENRICHING, database.articleMetaDao().getById("a")?.status)
-        assertNull(database.articlePayloadDao().getById("a"))
+        assertEquals(ArticleStatus.TOPUP_QUEUED, database.articleMetaDao().getById("a")?.status)
+        assertEquals("a", database.articlePayloadDao().getById("a")?.id)
         assertEquals(OutboxKind.REENRICH, queuedKinds().single())
     }
 
     @Test
-    fun reEnrichFullMarksFetched() = runBlocking {
+    fun reEnrichFullKeepsTheBodyReadableUntilTheRefresh() = runBlocking {
         database.articleMetaDao().upsert(articleMetaEntity("a", status = ArticleStatus.ENRICHED))
+        database.articlePayloadDao().upsert(articlePayloadEntity("a"))
 
         articles.reEnrich("a", ReEnrichMode.FULL)
 
         assertEquals(ArticleStatus.FETCHED, database.articleMetaDao().getById("a")?.status)
+        assertEquals("a", database.articlePayloadDao().getById("a")?.id)
+    }
+
+    @Test
+    fun observeCachedArticleIdsReportsOnlyCachedBodies() = runBlocking {
+        database.articleMetaDao().upsert(articleMetaEntity("a"))
+        database.articleMetaDao().upsert(articleMetaEntity("b"))
+        database.articlePayloadDao().upsert(articlePayloadEntity("a"))
+
+        assertEquals(setOf("a"), articles.observeCachedArticleIds().first())
+    }
+
+    @Test
+    fun cancelPendingAddDropsOnlyTheQueuedAdd() = runBlocking {
+        articles.addByUrl("https://example.com/post")
+        articles.addText(text = "body", title = "T")
+        articles.setPinned("a", pinned = true)
+        val adds = database.outboxDao().getAll().filter { it.kind == OutboxKind.ADD_ARTICLE }
+
+        articles.cancelPendingAdd(adds.single().id)
+
+        assertEquals(listOf(OutboxKind.ADD_TEXT, OutboxKind.PIN), queuedKinds())
+    }
+
+    @Test
+    fun cancelPendingAddIgnoresOtherOutboxEntries() = runBlocking {
+        articles.setPinned("a", pinned = true)
+        val pin = database.outboxDao().getAll().single()
+
+        articles.cancelPendingAdd(pin.id)
+
+        assertEquals(listOf(OutboxKind.PIN), queuedKinds())
     }
 
     @Test

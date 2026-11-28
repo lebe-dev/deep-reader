@@ -20,6 +20,7 @@ import ru.tinyops.deepreader.core.model.SettingsLimits
 import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.core.publish.PublishUtils
 import ru.tinyops.deepreader.data.api.ApiError
+import ru.tinyops.deepreader.data.api.ArticleFetchResult
 import ru.tinyops.deepreader.data.api.ConfigResult
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.probeServer
@@ -33,6 +34,7 @@ import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
+import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncResult
@@ -69,8 +71,12 @@ enum class SettingsTask {
     TEST_CONNECTION,
     SYNC,
     CLEAR_CACHE,
-    FULL_RESYNC
+    FULL_RESYNC,
+    DOWNLOAD_OFFLINE
 }
+
+/** Progress of the bulk offline download, counted in articles. */
+data class OfflineDownloadProgress(val done: Int, val total: Int)
 
 /** Input that failed local validation. */
 enum class SettingsInput {
@@ -92,6 +98,9 @@ sealed interface SettingsNotice {
     data object CacheCleared : SettingsNotice
     data object SignedOut : SettingsNotice
     data object ServerSwitched : SettingsNotice
+    data class OfflineDownloaded(val count: Int) : SettingsNotice
+    data object OfflineDownloadOffline : SettingsNotice
+    data object OfflineDownloadFailed : SettingsNotice
     data class InvalidInput(val input: SettingsInput) : SettingsNotice
 }
 
@@ -104,6 +113,8 @@ data class SettingsUiState(
     val username: String? = null,
     val serverUrl: String? = null,
     val storage: StorageMetrics = StorageMetrics(),
+    /** Set while the bulk offline download runs. */
+    val offlineDownload: OfflineDownloadProgress? = null,
     val syncing: Boolean = false,
     val task: SettingsTask? = null,
     val notice: SettingsNotice? = null
@@ -144,6 +155,7 @@ sealed interface SettingsEvent {
     sealed interface Storage : SettingsEvent {
         data object ClearCache : Storage
         data object FullResync : Storage
+        data object DownloadAllOffline : Storage
         data object Refresh : Storage
     }
 
@@ -158,7 +170,7 @@ sealed interface SettingsEvent {
  * catches up on the next sync. Palettes, fonts, widths, and underlines are
  * device scoped and stay in [DevicePrefsStore].
  */
-@Suppress("TooManyFunctions")
+@Suppress("TooManyFunctions", "LongParameterList")
 @HiltViewModel
 class SettingsViewModel @Inject constructor(
     @param:ApplicationContext private val context: Context,
@@ -169,7 +181,8 @@ class SettingsViewModel @Inject constructor(
     private val syncEngine: SyncEngine,
     private val syncWorkScheduler: SyncWorkScheduler,
     private val database: DeepReaderDatabase,
-    private val api: DeepReaderApi
+    private val api: DeepReaderApi,
+    private val articles: ArticleRepository
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
@@ -429,6 +442,65 @@ class SettingsViewModel @Inject constructor(
         }
     }
 
+    /**
+     * Fetches every missing or stale body of an enriched article.
+     *
+     * The loop stops at the first offline failure and keeps the download
+     * resumable: the payload freshness query still reports the rows that were
+     * not cached.
+     */
+    internal suspend fun downloadAllOffline() {
+        if (_state.value.task != null) return
+        val ids = database.articlePayloadDao().stalePayloadIds()
+        if (ids.isEmpty()) {
+            _state.update { it.copy(notice = SettingsNotice.OfflineDownloaded(0)) }
+            return
+        }
+        _state.update {
+            it.copy(
+                task = SettingsTask.DOWNLOAD_OFFLINE,
+                offlineDownload = OfflineDownloadProgress(done = 0, total = ids.size)
+            )
+        }
+        var downloaded = 0
+        var failed = false
+        var offline = false
+        try {
+            for ((index, id) in ids.withIndex()) {
+                when (fetchPayload(id)) {
+                    PayloadFetch.READY -> downloaded++
+                    PayloadFetch.RETRY -> failed = true
+                    PayloadFetch.OFFLINE -> {
+                        offline = true
+                        break
+                    }
+                }
+                _state.update {
+                    it.copy(offlineDownload = OfflineDownloadProgress(done = index + 1, total = ids.size))
+                }
+            }
+            refreshStorage()
+            val notice = when {
+                offline -> SettingsNotice.OfflineDownloadOffline
+                failed -> SettingsNotice.OfflineDownloadFailed
+                else -> SettingsNotice.OfflineDownloaded(downloaded)
+            }
+            _state.update { it.copy(notice = notice) }
+        } finally {
+            _state.update { it.copy(task = null, offlineDownload = null) }
+        }
+    }
+
+    /** One bulk-download step, separating an offline stop from a retryable failure. */
+    @Suppress("SwallowedException")
+    private suspend fun fetchPayload(id: String): PayloadFetch = try {
+        if (articles.refreshPayload(id) is ArticleFetchResult.Ready) PayloadFetch.READY else PayloadFetch.RETRY
+    } catch (_: ApiError.OfflineError) {
+        PayloadFetch.OFFLINE
+    } catch (_: ApiError) {
+        PayloadFetch.RETRY
+    }
+
     private fun observeSnapshot() {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
@@ -498,6 +570,7 @@ class SettingsViewModel @Inject constructor(
         when (event) {
             SettingsEvent.Storage.ClearCache -> launchAction { clearCache() }
             SettingsEvent.Storage.FullResync -> launchAction { forceFullResync() }
+            SettingsEvent.Storage.DownloadAllOffline -> launchAction { downloadAllOffline() }
             SettingsEvent.Storage.Refresh -> launchAction { refreshStorage() }
         }
     }
@@ -537,3 +610,6 @@ private fun SyncResult.toNotice(): SettingsNotice = when (this) {
     SyncResult.OFFLINE -> SettingsNotice.SyncOffline
     else -> SettingsNotice.SyncFailed
 }
+
+/** Result of fetching one payload during a bulk offline download. */
+private enum class PayloadFetch { READY, RETRY, OFFLINE }

@@ -30,6 +30,7 @@ import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.Enrichment
 import ru.tinyops.deepreader.core.model.LookupKind
 import ru.tinyops.deepreader.core.model.Progress
+import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SourceType
@@ -77,6 +78,18 @@ sealed interface ReaderLoad {
 
     /** Processing did not finish within the polling window. */
     data object Stalled : ReaderLoad
+
+    /** The server-side pipeline has not delivered a body yet and the device is offline. */
+    data class Queued(val status: String) : ReaderLoad
+}
+
+/** Non-intrusive strip under the reader header while the body is still raw. */
+sealed interface ReaderBanner {
+    /** Enrichment is pending; [stage] is the pipeline step, when the server reported one. */
+    data class Processing(val stage: String, val queued: Boolean) : ReaderBanner
+
+    /** Enrichment failed; the cached body stays readable and can be retried. */
+    data object EnrichFailed : ReaderBanner
 }
 
 /** The stored article the screen renders. */
@@ -99,6 +112,8 @@ data class ReaderUiState(
     val items: List<ReaderListItem> = emptyList(),
     val textModels: Map<String, TokenTextModel> = emptyMap(),
     val marks: ReaderMarks = ReaderMarks.EMPTY,
+    /** Set while the cached body is readable but enrichment has not finished. */
+    val banner: ReaderBanner? = null,
     val online: Boolean = true
 )
 
@@ -247,8 +262,22 @@ class ReaderViewModel @Inject constructor(
         viewModelScope.launch { articleRepository.resetProgress(articleId) }
     }
 
-    /** Queues a re-enrichment and follows it with the processing poll. */
+    /** Queues a failed enrichment retry while the cached body stays readable. */
+    fun retryEnrichment() {
+        viewModelScope.launch {
+            articleRepository.retry(articleId)
+            startPolling()
+        }
+    }
+
+    /**
+     * Queues a re-enrichment and follows it with the processing poll.
+     *
+     * A full re-run needs the server, so it is ignored while offline; a top-up
+     * is queued in the outbox like any other offline write.
+     */
     fun reEnrich(mode: String) {
+        if (mode == ReEnrichMode.FULL && !networkMonitor.isOnline.value) return
         interaction.value = InteractionState()
         cancelProgress()
         viewModelScope.launch {
@@ -429,7 +458,7 @@ class ReaderViewModel @Inject constructor(
             return
         }
         if (!networkMonitor.isOnline.value) {
-            loadStatus.value = ReaderLoad.Offline
+            loadStatus.value = offlineLoad(articleRepository.article(articleId)?.status)
             return
         }
         loadStatus.value = ReaderLoad.Loading
@@ -518,6 +547,24 @@ class ReaderViewModel @Inject constructor(
 
     private fun ArticlePayload.processing(): ReaderLoad.Processing =
         ReaderLoad.Processing(stage = progressStage, coverage = enrichmentCoverage, status = status)
+
+    /** A missing body with a queued article waits for the server instead of failing as offline. */
+    private fun offlineLoad(status: String?): ReaderLoad =
+        if (status in PROCESSING_STATUSES) ReaderLoad.Queued(status.orEmpty()) else ReaderLoad.Offline
+
+    /**
+     * The raw reading banner: pending enrichment for a readable body, or the
+     * failure notice that keeps the raw text on screen with a retry.
+     */
+    private fun readerBanner(payload: ArticlePayload, meta: ArticleMeta?, online: Boolean): ReaderBanner? {
+        val status = meta?.status ?: payload.status
+        if (status == ArticleStatus.ENRICHED && payload.enrichment != null) return null
+        if (status == ArticleStatus.ENRICH_FAILED || payload.status == ArticleStatus.ENRICH_FAILED) {
+            return ReaderBanner.EnrichFailed
+        }
+        val stage = payload.progressStage.ifBlank { meta?.progressStage.orEmpty() }
+        return ReaderBanner.Processing(stage = stage, queued = !online)
+    }
 
     private fun activeVocabIndex(): VocabIndex =
         if (appearance.value.settings?.vocabAssist == false) noVocabIndex else vocabIndex.value
@@ -663,6 +710,7 @@ class ReaderViewModel @Inject constructor(
             items = flattened.items,
             textModels = flattened.models,
             marks = flattened.marks,
+            banner = readerBanner(payload, meta, online = draft.online),
             online = draft.online
         )
     }

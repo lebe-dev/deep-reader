@@ -15,6 +15,10 @@ abstract class ArticlePayloadDao {
     @Query("SELECT * FROM articles_payload WHERE id = :id")
     abstract suspend fun getById(id: String): ArticlePayloadEntity?
 
+    /** Ids with a cached body, used to mark library rows that are readable offline. */
+    @Query("SELECT id FROM articles_payload")
+    abstract fun observeCachedIds(): Flow<List<String>>
+
     @Query("SELECT COUNT(*) FROM articles_payload")
     abstract suspend fun count(): Int
 
