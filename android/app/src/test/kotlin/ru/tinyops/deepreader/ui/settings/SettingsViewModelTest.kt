@@ -43,6 +43,7 @@ import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.TEST_TOKEN
@@ -79,8 +80,14 @@ class SettingsViewModelTest {
         )
         scheduler = FakeSyncWorkScheduler()
         val outboxWriter = OutboxWriter(database, scheduler)
-        settingsRepository = SettingsRepository(database, outboxWriter)
-        articles = ArticleRepository(database, harness.api, outboxWriter)
+        settingsRepository = SettingsRepository(database, outboxWriter, harness.authStore)
+        articles = ArticleRepository(
+            database,
+            harness.api,
+            outboxWriter,
+            harness.authStore,
+            FakeLocalPipelineScheduler()
+        )
         val authRepository = AuthRepository(
             api = harness.api,
             authStore = harness.authStore,

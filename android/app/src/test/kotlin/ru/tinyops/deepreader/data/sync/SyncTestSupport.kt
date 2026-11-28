@@ -10,6 +10,7 @@ import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.runBlocking
+import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okhttp3.mockwebserver.RecordedRequest
@@ -25,11 +26,16 @@ import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.images.ArticleImageFetcher
 import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.local.ChatCompletionsClient
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.prefs.AuthCipher
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedAuthDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
+import ru.tinyops.deepreader.data.work.LocalPipelineScheduler
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 import ru.tinyops.deepreader.di.NetworkModule
 import ru.tinyops.deepreader.telemetry.NoOpTelemetrySink
@@ -67,6 +73,43 @@ internal class FakeSyncWorkScheduler : SyncWorkScheduler {
     override fun cancelPeriodicSync() {
         cancellations++
     }
+}
+
+/** Counts on-device pipeline requests without touching WorkManager. */
+internal class FakeLocalPipelineScheduler : LocalPipelineScheduler {
+    var pipelineRequests = 0
+    var translationRequests = 0
+    var cancellations = 0
+
+    override val isPipelineRunning = MutableStateFlow(false)
+
+    override fun schedulePipeline() {
+        pipelineRequests++
+    }
+
+    override fun scheduleTranslation() {
+        translationRequests++
+    }
+
+    override fun cancelAllLocalWork() {
+        cancellations++
+    }
+}
+
+/**
+ * A chat client backed by a throwaway provider store and device preferences.
+ *
+ * Tests that only exercise server paths never send a completion through it.
+ */
+internal fun testChatClient(database: DeepReaderDatabase, tempDir: File, scope: CoroutineScope): ChatCompletionsClient {
+    val secrets = EncryptedProviderSecretsStore(
+        createEncryptedProviderSecretsDataStore(File(tempDir, "chat-secrets.enc"), PassThroughCipher, scope)
+    )
+    val providers = LocalLlmProviderStore(database.localProviderDao(), secrets)
+    val prefs = DevicePrefsStore(
+        createDevicePreferencesDataStore(File(tempDir, "chat-device.preferences_pb"), scope)
+    )
+    return ChatCompletionsClient(providers, prefs, OkHttpClient(), DeepReaderJson)
 }
 
 /** Network state the test controls. */

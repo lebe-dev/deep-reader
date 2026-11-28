@@ -54,12 +54,14 @@ import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.repo.VocabRepository
+import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.RecordingSyncErrorReporter
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
+import ru.tinyops.deepreader.data.sync.testChatClient
 import ru.tinyops.deepreader.ui.words.MainDispatcherRule
 
 @RunWith(RobolectricTestRunner::class)
@@ -107,9 +109,24 @@ class ReaderViewModelTest {
             scheduler
         )
         val outboxWriter = OutboxWriter(database, scheduler)
-        articleRepository = ArticleRepository(database, harness.api, outboxWriter)
-        vocabRepository = VocabRepository(database, harness.api, outboxWriter)
-        settingsRepository = SettingsRepository(database, outboxWriter)
+        settingsRepository = SettingsRepository(database, outboxWriter, harness.authStore)
+        val chat = testChatClient(database, tempFolder.root, scope)
+        articleRepository = ArticleRepository(
+            database,
+            harness.api,
+            outboxWriter,
+            harness.authStore,
+            FakeLocalPipelineScheduler()
+        )
+        vocabRepository = VocabRepository(
+            database,
+            harness.api,
+            outboxWriter,
+            harness.authStore,
+            settingsRepository,
+            chat,
+            FakeLocalPipelineScheduler()
+        )
         devicePrefs = DevicePrefsStore(
             createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
         )

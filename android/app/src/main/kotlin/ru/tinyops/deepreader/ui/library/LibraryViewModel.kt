@@ -26,16 +26,20 @@ import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.safeApiCall
+import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.OutboxEntity
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.isLocalMode
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
+import ru.tinyops.deepreader.data.truncateRawResponse
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetStatus
 import ru.tinyops.deepreader.ui.components.markdownBudgetStatus
@@ -107,7 +111,8 @@ class LibraryViewModel @Inject constructor(
     private val database: DeepReaderDatabase,
     private val syncStatusMonitor: SyncStatusMonitor,
     private val syncEngine: SyncEngine,
-    private val api: DeepReaderApi
+    private val api: DeepReaderApi,
+    private val authStore: EncryptedAuthStore
 ) : ViewModel() {
     private val filter = MutableStateFlow(LibraryFilter.ALL)
     private val dismissal = MutableStateFlow<BannerDismissal?>(null)
@@ -186,14 +191,44 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { deleteArticleNow(id) }
     }
 
-    /** Fetches the raw failure body; the server keeps it online only. */
+    /**
+     * Reads the failure detail that the reader shows under the raw text.
+     *
+     * The stored failure is served first, so a local failure and an already
+     * inspected server failure both open without a connection. Server mode falls
+     * back to the API and caches the answer for the next offline read.
+     */
+    suspend fun loadRawResponse(id: String): RawResponseResult {
+        val meta = database.articleMetaDao().getById(id)
+        if (meta != null && (meta.rawResponse.isNotEmpty() || meta.error.isNotEmpty())) {
+            return RawResponseResult.Ready(meta.toRawResponse())
+        }
+        if (authStore.isLocalMode()) {
+            return RawResponseResult.Ready(
+                meta?.toRawResponse() ?: RawResponse(id = id, status = "", error = "", raw = "")
+            )
+        }
+        return fetchRemoteRawResponse(id)
+    }
+
     @Suppress("SwallowedException")
-    suspend fun loadRawResponse(id: String): RawResponseResult = try {
-        RawResponseResult.Ready(safeApiCall { api.getArticleRaw(id) })
+    private suspend fun fetchRemoteRawResponse(id: String): RawResponseResult = try {
+        val response = safeApiCall { api.getArticleRaw(id) }
+        cacheRawResponse(response)
+        RawResponseResult.Ready(response)
     } catch (error: ApiError.OfflineError) {
         RawResponseResult.Offline
     } catch (error: ApiError) {
         RawResponseResult.Failed(error.message.orEmpty())
+    }
+
+    private suspend fun cacheRawResponse(response: RawResponse) {
+        if (response.raw.isEmpty() && response.error.isEmpty()) return
+        database.articleMetaDao().updateRawResponse(
+            id = response.id,
+            error = response.error,
+            rawResponse = truncateRawResponse(response.raw)
+        )
     }
 
     internal suspend fun refreshNow() {
@@ -348,6 +383,14 @@ internal val RawReadableStatuses = setOf(
     ArticleStatus.ENRICHING,
     ArticleStatus.TOPUP_QUEUED,
     ArticleStatus.ENRICH_FAILED
+)
+
+/** Projects the stored failure detail into the raw response dialog model. */
+private fun ArticleMetaEntity.toRawResponse(): RawResponse = RawResponse(
+    id = id,
+    status = status,
+    error = error,
+    raw = rawResponse
 )
 
 private const val PENDING_PREVIEW_CHARS = 160

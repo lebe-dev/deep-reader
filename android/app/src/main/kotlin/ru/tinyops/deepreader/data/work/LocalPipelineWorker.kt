@@ -53,6 +53,7 @@ import ru.tinyops.deepreader.data.nowIsoTimestamp
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.data.truncateRawResponse
 
 /**
  * Runs the on-device fetch and enrichment pipeline for the queued articles.
@@ -618,14 +619,6 @@ class LocalPipelineWorker @AssistedInject constructor(
         return truncateRawResponse(raw)
     }
 
-    private fun truncateRawResponse(raw: String): String {
-        val bytes = raw.toByteArray(Charsets.UTF_8)
-        if (bytes.size <= MAX_RAW_RESPONSE_BYTES) return raw
-        var end = MAX_RAW_RESPONSE_BYTES
-        while (end > 0 && (bytes[end].toInt() and UTF8_CONTINUATION_MASK) == UTF8_CONTINUATION_BYTE) end--
-        return String(bytes, 0, end, Charsets.UTF_8)
-    }
-
     private fun backoffMillis(attempt: Int): Long {
         val multiplier = 1L shl (attempt - 1).coerceIn(0, MAX_BACKOFF_SHIFT)
         return (BASE_BACKOFF_MILLIS * multiplier).coerceAtMost(MAX_BACKOFF_MILLIS)
@@ -646,9 +639,6 @@ class LocalPipelineWorker @AssistedInject constructor(
         const val BASE_BACKOFF_MILLIS = 2_000L
         const val MAX_BACKOFF_MILLIS = 60_000L
         const val MAX_BACKOFF_SHIFT = 5
-        const val MAX_RAW_RESPONSE_BYTES = 64 * 1024
-        const val UTF8_CONTINUATION_MASK = 0xC0
-        const val UTF8_CONTINUATION_BYTE = 0x80
     }
 }
 

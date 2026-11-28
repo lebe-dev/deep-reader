@@ -60,8 +60,10 @@ import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.local.MarkdownNewExtractor
 import ru.tinyops.deepreader.data.local.ReadabilityExtractor
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedAuthDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
@@ -110,7 +112,10 @@ class LocalPipelineWorkerTest {
         )
         val providerStore = LocalLlmProviderStore(database.localProviderDao(), secrets)
         chat = ChatCompletionsClient(providerStore, prefs, OkHttpClient(), DeepReaderJson)
-        settings = SettingsRepository(database, OutboxWriter(database, FakeSyncWorkScheduler()))
+        val auth = EncryptedAuthStore(
+            createEncryptedAuthDataStore(File(tempFolder.root, "auth.bin"), PassThroughCipher, scope)
+        )
+        settings = SettingsRepository(database, OutboxWriter(database, FakeSyncWorkScheduler()), auth)
 
         val client = OkHttpClient()
         val hackerNews = HackerNewsExtractor(client, DeepReaderJson)

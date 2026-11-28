@@ -3,37 +3,58 @@ package ru.tinyops.deepreader.data.repo
 import androidx.room.withTransaction
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.withContext
+import ru.tinyops.deepreader.core.ingest.UlidGenerator
+import ru.tinyops.deepreader.core.ingest.UrlNormalizer
+import ru.tinyops.deepreader.core.lemma.EnglishLemmatizer
+import ru.tinyops.deepreader.core.markdown.detectFormat
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.ContentFormat
 import ru.tinyops.deepreader.core.model.Progress
 import ru.tinyops.deepreader.core.model.ReEnrichMode
+import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.core.model.ThreadCollapse
+import ru.tinyops.deepreader.core.model.Token
+import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.core.serialization.TimestampUtils
+import ru.tinyops.deepreader.core.tokenize.Tokenizer
+import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.ArticleFetchResult
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.fetchArticle
+import ru.tinyops.deepreader.data.db.ArticleMetaEntity
+import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.toEntity
 import ru.tinyops.deepreader.data.db.toModel
 import ru.tinyops.deepreader.data.nowIsoTimestamp
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.isLocalMode
+import ru.tinyops.deepreader.data.work.LocalPipelineScheduler
 
 /**
  * Library and reader state.
  *
- * Every write lands in Room first and is queued in the outbox, so the UI shows
- * the user's action immediately and the server catches up through the drain.
+ * In server mode every write lands in Room first and is queued in the outbox, so
+ * the UI shows the user's action immediately and the server catches up through
+ * the drain. In local mode Room is the only copy: writes stay in the database
+ * and the on-device pipeline picks the queued rows up.
  */
 @Suppress("TooManyFunctions")
 @Singleton
 class ArticleRepository @Inject constructor(
     private val database: DeepReaderDatabase,
     private val api: DeepReaderApi,
-    private val outboxWriter: OutboxWriter
+    private val outboxWriter: OutboxWriter,
+    private val authStore: EncryptedAuthStore,
+    private val localPipelineScheduler: LocalPipelineScheduler
 ) {
     val articles: Flow<List<ArticleMeta>> =
         database.articleMetaDao().observeAll().map { rows -> rows.map { it.toModel() } }
@@ -66,9 +87,11 @@ class ArticleRepository @Inject constructor(
      * Fetches the payload for [id] and caches it when complete.
      *
      * [noStore] bypasses every HTTP cache, which polling during processing and
-     * re-enrichment needs.
+     * re-enrichment needs. Local mode never calls the network: the cached body
+     * is the only source.
      */
     suspend fun refreshPayload(id: String, noStore: Boolean = false): ArticleFetchResult {
+        if (authStore.isLocalMode()) return localPayload(id)
         val existingMeta = database.articleMetaDao().getById(id)
         val version = existingMeta?.enrichedAt
         val result = api.fetchArticle(id, version = version?.ifBlank { null }, noStore = noStore)
@@ -83,12 +106,75 @@ class ArticleRepository @Inject constructor(
         return result
     }
 
+    /**
+     * Reports the locally stored body, or the live status while the pipeline has
+     * not produced one yet.
+     */
+    private suspend fun localPayload(id: String): ArticleFetchResult {
+        val payload = database.articlePayloadDao().getById(id)?.toModel()
+        if (payload != null) return ArticleFetchResult.Ready(payload)
+        val meta = database.articleMetaDao().getById(id)
+            ?: throw ApiError.ClientError(status = HTTP_NOT_FOUND)
+        return ArticleFetchResult.Processing(meta.toLocalPayload())
+    }
+
     suspend fun addByUrl(url: String) {
+        if (authStore.isLocalMode()) {
+            addLocalByUrl(url)
+            return
+        }
         outboxWriter.enqueue(OutboxKind.ADD_ARTICLE, OutboxPayload.AddArticle(url = url))
     }
 
+    /**
+     * Inserts a queued library row for [url] and starts the pipeline.
+     *
+     * A repeated add of the same canonical URL keeps the existing row, matching
+     * the server-side deduplication by content hash.
+     */
+    private suspend fun addLocalByUrl(url: String) {
+        val normalized = runCatching { UrlNormalizer.normalizeUrl(url.trim()) }.getOrNull() ?: return
+        val urlHash = UrlNormalizer.urlHash(normalized)
+        if (database.articleMetaDao().getByUrlHash(urlHash) != null) return
+        database.articleMetaDao().upsert(queuedLocalArticle(normalized, urlHash))
+        localPipelineScheduler.schedulePipeline()
+    }
+
     suspend fun addText(text: String, title: String, url: String = "") {
+        if (authStore.isLocalMode()) {
+            addLocalText(text, title, url)
+            return
+        }
         outboxWriter.enqueue(OutboxKind.ADD_TEXT, OutboxPayload.AddText(text = text, title = title, url = url))
+    }
+
+    /**
+     * Stores pasted text as a readable article and starts the pipeline.
+     *
+     * The body is tokenized and lemmatized here, so the reader can open the
+     * article as raw text immediately while enrichment runs.
+     */
+    private suspend fun addLocalText(text: String, title: String, url: String) {
+        val normalizedUrl = normalizeOptionalUrl(url)
+        val urlHash = if (normalizedUrl != null) {
+            UrlNormalizer.urlHash(normalizedUrl)
+        } else {
+            UrlNormalizer.urlHash(TEXT_HASH_PREFIX + text)
+        }
+        if (database.articleMetaDao().getByUrlHash(urlHash) != null) return
+
+        val tokens = tokenize(text)
+        val resolvedTitle = title.ifBlank { UrlNormalizer.deriveTitle(text) }
+        val articleId = UlidGenerator.next()
+        database.withTransaction {
+            database.articleMetaDao().upsert(
+                fetchedLocalArticle(articleId, normalizedUrl.orEmpty(), urlHash, resolvedTitle, tokens.size)
+            )
+            database.articlePayloadDao().upsert(
+                fetchedLocalPayload(articleId, resolvedTitle, text, tokens)
+            )
+        }
+        localPipelineScheduler.schedulePipeline()
     }
 
     /**
@@ -105,6 +191,10 @@ class ArticleRepository @Inject constructor(
     }
 
     suspend fun setPinned(id: String, pinned: Boolean) {
+        if (authStore.isLocalMode()) {
+            updateLocalMeta(id) { it.copy(pinned = pinned) }
+            return
+        }
         database.withTransaction {
             database.articleMetaDao().setPinned(id, pinned)
             outboxWriter.insertOnly(OutboxKind.PIN, OutboxPayload.Pin(id = id, pinned = pinned))
@@ -113,6 +203,13 @@ class ArticleRepository @Inject constructor(
     }
 
     suspend fun delete(id: String) {
+        if (authStore.isLocalMode()) {
+            database.withTransaction {
+                database.localStoreDao().deleteCascade(listOf(id))
+                database.localLookupDedupeDao().deleteByArticle(id)
+            }
+            return
+        }
         database.withTransaction {
             database.localStoreDao().deleteCascade(listOf(id))
             outboxWriter.insertOnly(OutboxKind.DELETE_ARTICLE, OutboxPayload.DeleteArticle(id = id))
@@ -127,6 +224,10 @@ class ArticleRepository @Inject constructor(
      * `fetched`; anything else restarts from `queued`.
      */
     suspend fun retry(id: String) {
+        if (authStore.isLocalMode()) {
+            if (requeueLocal(id)) localPipelineScheduler.schedulePipeline()
+            return
+        }
         database.withTransaction {
             val meta = database.articleMetaDao().getById(id)
             if (meta != null) {
@@ -142,12 +243,16 @@ class ArticleRepository @Inject constructor(
     /**
      * Queues a re-enrichment and keeps the cached body readable.
      *
-     * The previous payload stays until the refreshed one arrives, so the reader
-     * keeps showing the current translation while the server works. A top-up
-     * reports its queued state through [ArticleStatus.TOPUP_QUEUED]; a full run
-     * restarts from [ArticleStatus.FETCHED].
+     * The body row is never dropped: a top-up keeps its annotations, and a full
+     * run keeps its text and tokens while the article is annotated again. A
+     * top-up reports its queued state through [ArticleStatus.TOPUP_QUEUED]; a
+     * full run restarts from [ArticleStatus.FETCHED].
      */
     suspend fun reEnrich(id: String, mode: String) {
+        if (authStore.isLocalMode()) {
+            if (reEnrichLocal(id, mode)) localPipelineScheduler.schedulePipeline()
+            return
+        }
         database.withTransaction {
             val meta = database.articleMetaDao().getById(id)
             if (meta != null) {
@@ -163,16 +268,19 @@ class ArticleRepository @Inject constructor(
         outboxWriter.scheduleDrain()
     }
 
-    /** Stores a reading position, then queues it for the server. */
+    /** Stores a reading position and, in server mode, queues it for the server. */
     suspend fun saveProgress(articleId: String, position: Int, isRead: Boolean) {
-        enqueueProgress(
-            Progress(
-                articleId = articleId,
-                position = position,
-                isRead = isRead,
-                updatedAt = nowIsoTimestamp()
-            )
+        val progress = Progress(
+            articleId = articleId,
+            position = position,
+            isRead = isRead,
+            updatedAt = nowIsoTimestamp()
         )
+        if (authStore.isLocalMode()) {
+            storeProgress(progress, enqueue = false)
+            return
+        }
+        storeProgress(progress, enqueue = true)
     }
 
     /** Marks an article read or unread and rewinds the position to the start. */
@@ -187,24 +295,207 @@ class ArticleRepository @Inject constructor(
             collapsed = collapsed,
             updatedAt = nowIsoTimestamp()
         )
+        val local = authStore.isLocalMode()
         database.withTransaction {
-            val local = database.threadCollapseDao().getById(articleId)
-            if (local == null || !TimestampUtils.isNewer(local.updatedAt, record.updatedAt)) {
+            val stored = database.threadCollapseDao().getById(articleId)
+            if (stored == null || !TimestampUtils.isNewer(stored.updatedAt, record.updatedAt)) {
                 database.threadCollapseDao().upsert(record.toEntity())
             }
-            outboxWriter.insertOnly(OutboxKind.COLLAPSE, OutboxPayload.CollapseState.from(record))
+            if (!local) {
+                outboxWriter.insertOnly(OutboxKind.COLLAPSE, OutboxPayload.CollapseState.from(record))
+            }
         }
-        outboxWriter.scheduleDrain()
+        if (!local) outboxWriter.scheduleDrain()
     }
 
-    private suspend fun enqueueProgress(progress: Progress) {
+    private suspend fun storeProgress(progress: Progress, enqueue: Boolean) {
         database.withTransaction {
             val local = database.progressDao().getById(progress.articleId)
             if (local == null || !TimestampUtils.isNewer(local.updatedAt, progress.updatedAt)) {
                 database.progressDao().upsert(progress.toEntity())
             }
-            outboxWriter.insertOnly(OutboxKind.PROGRESS, OutboxPayload.ProgressState.from(progress))
+            if (enqueue) {
+                outboxWriter.insertOnly(OutboxKind.PROGRESS, OutboxPayload.ProgressState.from(progress))
+            }
         }
-        outboxWriter.scheduleDrain()
+        if (enqueue) outboxWriter.scheduleDrain()
+    }
+
+    /** Applies a local-only metadata change and stamps the row timestamp. */
+    private suspend fun updateLocalMeta(id: String, transform: (ArticleMetaEntity) -> ArticleMetaEntity) {
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(id) ?: return@withTransaction
+            database.articleMetaDao().upsert(transform(meta).copy(updatedAt = nowIsoTimestamp()))
+        }
+    }
+
+    /**
+     * Moves a failed local article back into the pipeline.
+     *
+     * The stage decides the restart point: a failed enrichment keeps the fetched
+     * content, everything else re-runs the fetch.
+     */
+    private suspend fun requeueLocal(id: String): Boolean = database.withTransaction {
+        val meta = database.articleMetaDao().getById(id) ?: return@withTransaction false
+        val status = if (meta.status == ArticleStatus.ENRICH_FAILED) {
+            ArticleStatus.FETCHED
+        } else {
+            ArticleStatus.QUEUED
+        }
+        database.articleMetaDao().upsert(meta.clearedFailure(status))
+        true
+    }
+
+    /**
+     * Marks a local article for re-enrichment.
+     *
+     * A full run clears the stored annotations while keeping the text and the
+     * tokens, so the pipeline annotates the whole article again and the reader
+     * still shows the content.
+     */
+    private suspend fun reEnrichLocal(id: String, mode: String): Boolean = database.withTransaction {
+        val meta = database.articleMetaDao().getById(id) ?: return@withTransaction false
+        val topUp = mode == ReEnrichMode.TOPUP
+        database.articleMetaDao().upsert(
+            meta.clearedFailure(
+                status = if (topUp) ArticleStatus.TOPUP_QUEUED else ArticleStatus.FETCHED,
+                coverage = if (topUp) meta.enrichmentCoverage else 0.0
+            )
+        )
+        if (!topUp) clearLocalAnnotations(id)
+        true
+    }
+
+    private suspend fun clearLocalAnnotations(id: String) {
+        val payload = database.articlePayloadDao().getById(id) ?: return
+        database.articlePayloadDao().upsert(payload.copy(enrichment = null, enrichmentCoverage = 0.0))
+    }
+
+    private fun ArticleMetaEntity.clearedFailure(
+        status: String,
+        coverage: Double = enrichmentCoverage
+    ): ArticleMetaEntity = copy(
+        status = status,
+        error = "",
+        rawResponse = "",
+        progressStage = "",
+        enrichmentCoverage = coverage,
+        updatedAt = nowIsoTimestamp()
+    )
+
+    private fun queuedLocalArticle(url: String, urlHash: String): ArticleMetaEntity {
+        val now = nowIsoTimestamp()
+        return ArticleMetaEntity(
+            id = UlidGenerator.next(),
+            sourceUrl = url,
+            title = "",
+            author = "",
+            sourceDomain = UrlNormalizer.hostOf(url),
+            sourceType = SourceType.ARTICLE,
+            status = ArticleStatus.QUEUED,
+            pinned = true,
+            createdAt = now,
+            enrichedAt = null,
+            enrichmentVersion = PipelineDefaults.ENRICHMENT_VERSION,
+            tokenCount = 0,
+            enrichmentCoverage = 0.0,
+            summary = "",
+            llmModel = "",
+            progressStage = "",
+            error = "",
+            publicUrl = "",
+            urlHash = urlHash,
+            updatedAt = now,
+            rawResponse = ""
+        )
+    }
+
+    private fun fetchedLocalArticle(
+        id: String,
+        url: String,
+        urlHash: String,
+        title: String,
+        tokenCount: Int
+    ): ArticleMetaEntity {
+        val now = nowIsoTimestamp()
+        return ArticleMetaEntity(
+            id = id,
+            sourceUrl = url,
+            title = title,
+            author = "",
+            sourceDomain = if (url.isEmpty()) "" else UrlNormalizer.hostOf(url),
+            sourceType = SourceType.ARTICLE,
+            status = ArticleStatus.FETCHED,
+            pinned = true,
+            createdAt = now,
+            enrichedAt = null,
+            enrichmentVersion = PipelineDefaults.ENRICHMENT_VERSION,
+            tokenCount = tokenCount,
+            enrichmentCoverage = 0.0,
+            summary = "",
+            llmModel = "",
+            progressStage = "",
+            error = "",
+            publicUrl = "",
+            urlHash = urlHash,
+            updatedAt = now,
+            rawResponse = ""
+        )
+    }
+
+    private fun fetchedLocalPayload(
+        id: String,
+        title: String,
+        text: String,
+        tokens: List<Token>
+    ): ArticlePayloadEntity = ArticlePayloadEntity(
+        id = id,
+        status = ArticleStatus.FETCHED,
+        title = title,
+        author = "",
+        lang = "",
+        originalText = text,
+        contentFormat = detectFormat(text),
+        sourceType = SourceType.ARTICLE,
+        summary = "",
+        tokens = tokens,
+        enrichment = null,
+        enrichmentVersion = PipelineDefaults.ENRICHMENT_VERSION,
+        enrichmentCoverage = 0.0,
+        llmModel = "",
+        progressStage = "",
+        syncedUpdatedAt = ""
+    )
+
+    private fun ArticleMetaEntity.toLocalPayload(): ArticlePayload = ArticlePayload(
+        id = id,
+        status = status,
+        title = title,
+        author = author,
+        lang = "",
+        originalText = "",
+        tokens = emptyList(),
+        contentFormat = ContentFormat.PLAIN,
+        sourceType = sourceType,
+        summary = summary,
+        enrichment = null,
+        enrichmentVersion = enrichmentVersion,
+        enrichmentCoverage = enrichmentCoverage,
+        llmModel = llmModel,
+        progressStage = progressStage
+    )
+
+    private fun normalizeOptionalUrl(url: String): String? {
+        if (url.isBlank()) return null
+        return runCatching { UrlNormalizer.normalizeUrl(url.trim()) }.getOrNull()
+    }
+
+    private suspend fun tokenize(text: String): List<Token> = withContext(Dispatchers.IO) {
+        EnglishLemmatizer.annotate(Tokenizer.tokenize(text))
+    }
+
+    private companion object {
+        const val TEXT_HASH_PREFIX = "text:"
+        const val HTTP_NOT_FOUND = 404
     }
 }
