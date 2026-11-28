@@ -165,7 +165,9 @@ data class AddArticleRequest(
 data class AddTextRequest(
     val text: String,
     val title: String = "",
-    val url: String = ""
+    val url: String = "",
+    val author: String = "",
+    @SerialName("source_type") val sourceType: String = ""
 )
 
 /** Response of the article create and retry endpoints. */

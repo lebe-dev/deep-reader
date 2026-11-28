@@ -45,6 +45,7 @@ object ContentFormat {
 object SourceType {
     const val ARTICLE = "article"
     const val COMMENTS = "comments"
+    const val AUDIO = "audio"
 }
 
 object FontSize {
