@@ -95,3 +95,10 @@
 # Compile-only annotations --------------------------------------------------
 # Referenced by dependencies but not shipped in the APK.
 -dontwarn org.jetbrains.annotations.**
+
+# youtubedl-android ---------------------------------------------------------
+# yt-dlp invokes the Python payload, and the bundled FFmpeg entry point is
+# resolved through its native library name, so neither package may be shrunk
+# or renamed.
+-keep class com.yausername.youtubedl_android.** { *; }
+-keep class com.yausername.ffmpeg.** { *; }

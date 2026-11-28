@@ -127,11 +127,19 @@ android {
     buildTypes {
         debug {
             versionNameSuffix = "+$gitShortHash"
+            // Emulators run x86_64, physical devices arm64-v8a.
+            ndk {
+                abiFilters += listOf("arm64-v8a", "x86_64")
+            }
         }
         release {
             isMinifyEnabled = true
             isShrinkResources = true
             proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "proguard-rules.pro")
+            // youtubedl-android ships one set of ~50-70 MB native binaries per ABI.
+            ndk {
+                abiFilters += "arm64-v8a"
+            }
             if (!hasReleaseSigning) {
                 logger.warn("Release signing is not configured: signing the release build with the debug key")
             }
@@ -152,6 +160,12 @@ android {
     packaging {
         resources {
             excludes += "/META-INF/{AL2.0,LGPL2.1}"
+        }
+        jniLibs {
+            // youtubedl-android runs the bundled Python and FFmpeg executables
+            // from nativeLibraryDir, so Android must extract the .so files to
+            // disk. Compressed in-APK loading (the AGP 8 default) breaks it.
+            useLegacyPackaging = true
         }
     }
 
@@ -215,6 +229,9 @@ dependencies {
     implementation(libs.androidx.work.runtime.ktx)
     implementation(libs.androidx.credentials)
     implementation(libs.androidx.credentials.play.services.auth)
+
+    implementation(libs.youtubedl.android.library)
+    implementation(libs.youtubedl.android.ffmpeg)
 
     implementation(libs.coil.compose)
     implementation(libs.coil.network.okhttp)
