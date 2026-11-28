@@ -272,3 +272,25 @@ internal fun ImagePlaceholderGlyph(modifier: Modifier = Modifier, tint: Color = 
         )
     }
 }
+
+/** An image that cannot be shown, crossed out. */
+@Composable
+internal fun ImageOffGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.07f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(size.width * 0.12f, size.height * 0.2f),
+            size = Size(size.width * 0.76f, size.height * 0.6f),
+            cornerRadius = CornerRadius(size.minDimension * 0.08f),
+            style = Stroke(stroke, join = StrokeJoin.Round)
+        )
+        drawLine(
+            color = tint,
+            start = Offset(size.width * 0.18f, size.height * 0.84f),
+            end = Offset(size.width * 0.82f, size.height * 0.16f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}

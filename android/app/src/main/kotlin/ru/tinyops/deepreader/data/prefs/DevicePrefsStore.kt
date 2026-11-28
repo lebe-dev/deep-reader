@@ -43,7 +43,9 @@ data class DevicePrefs(
     val showReaderMarks: Boolean = true,
     val legendDismissed: Boolean = false,
     val lastLoginUsername: String = "",
-    val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES
+    val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
+    val prefetchImages: Boolean = true,
+    val prefetchImagesWifiOnly: Boolean = false
 ) {
     companion object {
         const val DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES: Int = 30
@@ -51,6 +53,7 @@ data class DevicePrefs(
 }
 
 /** Preferences DataStore for device-local reader and app state. */
+@Suppress("TooManyFunctions")
 @Singleton
 class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Preferences>) {
     val prefs: Flow<DevicePrefs> = dataStore.data
@@ -91,6 +94,16 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         dataStore.edit { it[Keys.BACKGROUND_SYNC_INTERVAL_MINUTES] = minutes }
     }
 
+    /** Enables background image prefetching for Markdown articles. */
+    suspend fun setPrefetchImages(enabled: Boolean) {
+        dataStore.edit { it[Keys.PREFETCH_IMAGES] = enabled }
+    }
+
+    /** Restricts image prefetching to unmetered networks. */
+    suspend fun setPrefetchImagesWifiOnly(wifiOnly: Boolean) {
+        dataStore.edit { it[Keys.PREFETCH_IMAGES_WIFI_ONLY] = wifiOnly }
+    }
+
     private fun Preferences.toDevicePrefs(): DevicePrefs = DevicePrefs(
         readerTheme = this[Keys.READER_THEME].toReaderTheme(),
         readerFont = this[Keys.READER_FONT].toReaderFont(),
@@ -99,7 +112,9 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         legendDismissed = this[Keys.LEGEND_DISMISSED] ?: false,
         lastLoginUsername = this[Keys.LAST_LOGIN_USERNAME] ?: "",
         backgroundSyncIntervalMinutes = this[Keys.BACKGROUND_SYNC_INTERVAL_MINUTES]
-            ?: DevicePrefs.DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES
+            ?: DevicePrefs.DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
+        prefetchImages = this[Keys.PREFETCH_IMAGES] ?: true,
+        prefetchImagesWifiOnly = this[Keys.PREFETCH_IMAGES_WIFI_ONLY] ?: false
     )
 
     private object Keys {
@@ -110,6 +125,8 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         val LEGEND_DISMISSED = booleanPreferencesKey("legend_dismissed")
         val LAST_LOGIN_USERNAME = stringPreferencesKey("last_login_username")
         val BACKGROUND_SYNC_INTERVAL_MINUTES = intPreferencesKey("background_sync_interval_minutes")
+        val PREFETCH_IMAGES = booleanPreferencesKey("prefetch_images")
+        val PREFETCH_IMAGES_WIFI_ONLY = booleanPreferencesKey("prefetch_images_wifi_only")
     }
 }
 

@@ -244,7 +244,7 @@ private fun ReaderScreenContent(
     if (showPublish) PublishDialog(onDismiss = { showPublish = false })
 
     lightbox?.let { image ->
-        ImageLightbox(image = image, onDismiss = { lightbox = null })
+        ImageLightbox(image = image, online = state.online, onDismiss = { lightbox = null })
     }
     if (confirmDelete) {
         ReaderDeleteDialog(
@@ -608,7 +608,7 @@ private fun ReaderListItemContent(item: ReaderListItem, state: ReaderUiState, ui
         is ListItemBlock -> ListItemBlockContent(item, models[item.key], ui.bodyStyle, ui.env, ui.highlight)
         is CodeBlockItem -> CodeBlockContent(item = item, bodyStyle = ui.bodyStyle)
         is TableBlockItem -> TableBlockContent(item, models, ui.bodyStyle, ui.env, ui.highlight)
-        is ImageBlockItem -> ImageBlockContent(item = item, onImageTap = ui.onImageTap)
+        is ImageBlockItem -> ImageBlockContent(item = item, online = state.online, onImageTap = ui.onImageTap)
         is HorizontalRuleItem -> HorizontalRuleContent(item = item)
         is CommentHeaderItem -> CommentHeaderBlock(
             item = item,

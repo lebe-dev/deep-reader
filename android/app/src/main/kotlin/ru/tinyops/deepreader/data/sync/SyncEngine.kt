@@ -12,6 +12,7 @@ import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
+import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 
@@ -28,11 +29,12 @@ class SyncEngine @Inject constructor(
     api: DeepReaderApi,
     private val database: DeepReaderDatabase,
     private val authStore: EncryptedAuthStore,
+    private val imagePrefetcher: ArticleImagePrefetcher,
     errorReporter: SyncErrorReporter,
     private val syncWorkScheduler: SyncWorkScheduler
 ) {
     private val flusher = OutboxFlusher(api, database, authStore, errorReporter)
-    private val puller = PullRunner(api, database, authStore, errorReporter)
+    private val puller = PullRunner(api, database, authStore, imagePrefetcher, errorReporter)
     private val mutex = Mutex()
     private val active = MutableStateFlow(false)
 

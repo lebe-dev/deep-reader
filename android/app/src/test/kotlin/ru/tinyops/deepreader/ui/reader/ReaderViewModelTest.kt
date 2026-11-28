@@ -98,7 +98,14 @@ class ReaderViewModelTest {
         harness = SyncHarness(File(tempFolder.root, "reader"))
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         val scheduler = FakeSyncWorkScheduler()
-        syncEngine = SyncEngine(harness.api, database, harness.authStore, RecordingSyncErrorReporter(), scheduler)
+        syncEngine = SyncEngine(
+            harness.api,
+            database,
+            harness.authStore,
+            harness.imagePrefetcher,
+            RecordingSyncErrorReporter(),
+            scheduler
+        )
         val outboxWriter = OutboxWriter(database, scheduler)
         articleRepository = ArticleRepository(database, harness.api, outboxWriter)
         vocabRepository = VocabRepository(database, harness.api, outboxWriter)

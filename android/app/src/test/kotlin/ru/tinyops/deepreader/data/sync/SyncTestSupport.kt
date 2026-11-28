@@ -23,8 +23,12 @@ import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.images.ArticleImageFetcher
+import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
 import ru.tinyops.deepreader.data.prefs.AuthCipher
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedAuthDataStore
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 import ru.tinyops.deepreader.di.NetworkModule
@@ -100,6 +104,11 @@ internal class SyncHarness(tempDir: File) {
     )
     val api: DeepReaderApi
     val scheduler = FakeSyncWorkScheduler()
+    val imagePrefetcher = ArticleImagePrefetcher(
+        DevicePrefsStore(createDevicePreferencesDataStore(File(tempDir, "device.preferences_pb"), authScope)),
+        FakeNetworkMonitor(),
+        ArticleImageFetcher { }
+    )
     val engine: SyncEngine
 
     init {
@@ -111,7 +120,7 @@ internal class SyncHarness(tempDir: File) {
             SentryOkHttpInterceptor(SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink))
         )
         api = NetworkModule.provideDeepReaderApi(client, DeepReaderJson)
-        engine = SyncEngine(api, database, authStore, reporter, scheduler)
+        engine = SyncEngine(api, database, authStore, imagePrefetcher, reporter, scheduler)
         runBlocking {
             authStore.setServerUrl(server.url("/").toString().trimEnd('/'))
             authStore.setSession(authToken = TEST_TOKEN, username = "eugene")

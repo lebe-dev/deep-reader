@@ -53,6 +53,8 @@ class DevicePrefsStoreTest {
         assertEquals(false, defaults.legendDismissed)
         assertEquals("", defaults.lastLoginUsername)
         assertEquals(30, defaults.backgroundSyncIntervalMinutes)
+        assertTrue(defaults.prefetchImages)
+        assertEquals(false, defaults.prefetchImagesWifiOnly)
     }
 
     @Test
@@ -64,6 +66,8 @@ class DevicePrefsStoreTest {
         store.setLegendDismissed(true)
         store.setLastLoginUsername("eugene")
         store.setBackgroundSyncIntervalMinutes(120)
+        store.setPrefetchImages(false)
+        store.setPrefetchImagesWifiOnly(true)
 
         scope.cancel()
         store = DevicePrefsStore(newDataStore())
@@ -76,7 +80,9 @@ class DevicePrefsStoreTest {
                 showReaderMarks = false,
                 legendDismissed = true,
                 lastLoginUsername = "eugene",
-                backgroundSyncIntervalMinutes = 120
+                backgroundSyncIntervalMinutes = 120,
+                prefetchImages = false,
+                prefetchImagesWifiOnly = true
             ),
             store.current()
         )

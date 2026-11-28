@@ -25,6 +25,8 @@ import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.probeServer
 import ru.tinyops.deepreader.data.auth.AuthRepository
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.images.articleImageCacheBytes
+import ru.tinyops.deepreader.data.images.articleImageCacheDirectory
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
@@ -513,7 +515,7 @@ class SettingsViewModel @Inject constructor(
     }
 
     private suspend fun imageCacheBytes(): Long = withContext(Dispatchers.IO) {
-        runCatching { SingletonImageLoader.get(context).diskCache?.size ?: 0L }.getOrDefault(0L)
+        runCatching { articleImageCacheBytes(context) }.getOrDefault(0L)
     }
 
     private suspend fun clearImageCache() {
@@ -522,6 +524,9 @@ class SettingsViewModel @Inject constructor(
                 val loader = SingletonImageLoader.get(context)
                 loader.diskCache?.clear()
                 loader.memoryCache?.clear()
+            }.onFailure {
+                val directory = articleImageCacheDirectory(context)
+                directory.deleteRecursively()
             }
         }
     }

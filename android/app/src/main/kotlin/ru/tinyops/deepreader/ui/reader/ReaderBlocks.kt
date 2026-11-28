@@ -31,6 +31,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -40,6 +41,7 @@ import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
 import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -49,8 +51,11 @@ import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
+import coil3.request.ImageRequest
 import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import ru.tinyops.deepreader.R
@@ -419,23 +424,84 @@ private fun TableRow(
     }
 }
 
-/** An article image, tapped to open it full size. */
+/** An article image, tapped to open it full size, with an offline fallback card. */
 @Composable
-internal fun ImageBlockContent(item: ImageBlockItem, onImageTap: ((ReaderImageTap) -> Unit)?) {
+internal fun ImageBlockContent(item: ImageBlockItem, online: Boolean, onImageTap: ((ReaderImageTap) -> Unit)?) {
+    var retryKey by remember(item.url) { mutableIntStateOf(0) }
+    var failed by remember(item.url) { mutableStateOf(false) }
     Box(modifier = Modifier.fillMaxWidth().padding(bottom = BlockSpacing)) {
         QuoteRailWrapper(quote = item.quote) {
-            AsyncImage(
-                model = item.url,
-                contentDescription = item.alt.ifBlank { stringResource(R.string.reader_article_image) },
-                contentScale = ContentScale.FillWidth,
-                modifier = Modifier
-                    .fillMaxWidth()
-                    .clip(RoundedCornerShape(8.dp))
-                    .clickable(enabled = onImageTap != null) {
-                        val tap = onImageTap
-                        if (tap != null) tap(ReaderImageTap(item.url, item.alt))
+            if (failed) {
+                ImageUnavailableCard(
+                    alt = item.alt,
+                    online = online,
+                    onRetry = {
+                        failed = false
+                        retryKey++
                     }
+                )
+            } else {
+                AsyncImage(
+                    model = articleImageRequest(item.url, retryKey),
+                    contentDescription = item.alt.ifBlank { stringResource(R.string.reader_article_image) },
+                    contentScale = ContentScale.FillWidth,
+                    onState = { state -> if (state is AsyncImagePainter.State.Error) failed = true },
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable(enabled = onImageTap != null) {
+                            val tap = onImageTap
+                            if (tap != null) tap(ReaderImageTap(item.url, item.alt))
+                        }
+                )
+            }
+        }
+    }
+}
+
+/** Memoized request whose retry key restarts a failed load without dropping the disk cache entry. */
+@Composable
+internal fun articleImageRequest(url: String, retryKey: Int): ImageRequest {
+    val context = LocalContext.current
+    return remember(url, retryKey) {
+        ImageRequest.Builder(context)
+            .data(url)
+            .memoryCacheKeyExtra(RETRY_KEY_EXTRA, retryKey.toString())
+            .build()
+    }
+}
+
+@Composable
+private fun ImageUnavailableCard(alt: String, online: Boolean, onRetry: () -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    val label = alt.ifBlank { stringResource(R.string.reader_image_unavailable) }
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .border(1.dp, MaterialTheme.colorScheme.outlineVariant, RoundedCornerShape(8.dp))
+            .padding(16.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        ImageOffGlyph(modifier = Modifier.size(24.dp), tint = muted)
+        Spacer(Modifier.height(8.dp))
+        Text(
+            text = label,
+            style = MaterialTheme.typography.labelMedium,
+            color = muted,
+            textAlign = TextAlign.Center
+        )
+        if (alt.isNotBlank()) {
+            Text(
+                text = stringResource(R.string.reader_image_unavailable),
+                style = MaterialTheme.typography.labelSmall,
+                color = muted,
+                textAlign = TextAlign.Center
             )
+        }
+        Spacer(Modifier.height(8.dp))
+        OutlinedButton(onClick = onRetry, enabled = online) {
+            Text(text = stringResource(R.string.reader_image_retry))
         }
     }
 }
@@ -622,4 +688,5 @@ private fun quoteStyle(quote: QuoteMeta, bodyStyle: TextStyle): TextStyle =
 
 private const val COPY_FEEDBACK_MS = 1500L
 private const val MAX_VISUAL_QUOTE_DEPTH = 6
+private const val RETRY_KEY_EXTRA = "article_image_retry"
 private val RailIndent = 12.dp
