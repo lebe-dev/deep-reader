@@ -135,6 +135,27 @@ class SyncEngineTest {
     }
 
     @Test
+    fun pullKeepsLocalOnlyArticleColumns() = runBlocking {
+        database.articleMetaDao().upsert(
+            articleMetaEntity("a").copy(
+                urlHash = "hash-a",
+                updatedAt = "2026-07-01T00:00:00Z",
+                rawResponse = """{"boom":true}""",
+                error = "provider failed"
+            )
+        )
+        harness.enqueue(configJson(articles = "[${articleJson("a")}]"))
+
+        assertEquals(SyncResult.SYNCED, engine.pull())
+
+        val stored = database.articleMetaDao().getById("a")
+        assertEquals("hash-a", stored?.urlHash)
+        assertEquals("2026-07-01T00:00:00Z", stored?.updatedAt)
+        assertEquals("""{"boom":true}""", stored?.rawResponse)
+        assertEquals("provider failed", stored?.error)
+    }
+
+    @Test
     fun progressMergesWhenTheServerInstantIsNewer() = runBlocking {
         database.progressDao().upsert(ProgressEntity("a", 1, false, "2026-01-01T00:00:00.999Z"))
         harness.enqueue(

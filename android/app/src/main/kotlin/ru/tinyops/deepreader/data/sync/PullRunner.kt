@@ -69,11 +69,19 @@ internal class PullRunner(
 
     private suspend fun applySnapshot(config: ConfigResponse, isFullSync: Boolean) {
         val pendingDeleteIds = pendingDeleteIds()
-        val errorById = database.articleMetaDao().getAll().associate { it.id to it.error }
+        val localById = database.articleMetaDao().getAll().associateBy { it.id }
         database.articleMetaDao().upsertAll(
             config.articles
                 .filterNot { it.id in pendingDeleteIds }
-                .map { it.toEntity(error = errorById[it.id].orEmpty()) }
+                .map { article ->
+                    val local = localById[article.id]
+                    article.toEntity(
+                        error = local?.error.orEmpty(),
+                        urlHash = local?.urlHash.orEmpty(),
+                        updatedAt = local?.updatedAt.orEmpty(),
+                        rawResponse = local?.rawResponse.orEmpty()
+                    )
+                }
         )
         if (isFullSync) {
             database.localStoreDao().deleteMissingArticles(config.articles.map { it.id } + pendingDeleteIds)

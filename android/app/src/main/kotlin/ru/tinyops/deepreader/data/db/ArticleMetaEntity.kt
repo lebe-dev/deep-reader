@@ -8,15 +8,17 @@ import androidx.room.PrimaryKey
 /**
  * Library listing row mirroring the server article metadata.
  *
- * The wire model carries no article modification time, so freshness of a cached
- * payload is tracked through [enrichedAt], [enrichmentVersion] and [status]
- * instead of a dedicated timestamp column.
+ * [urlHash], [updatedAt] and [rawResponse] are maintained locally: the first
+ * two support local deduplication and modification ordering in standalone mode,
+ * and the third keeps the truncated provider output for offline inspection of
+ * failed enrichments.
  */
 @Entity(
     tableName = "articles_meta",
     indices = [
         Index(value = ["status"]),
-        Index(value = ["created_at"])
+        Index(value = ["created_at"]),
+        Index(value = ["url_hash"])
     ]
 )
 data class ArticleMetaEntity(
@@ -37,5 +39,8 @@ data class ArticleMetaEntity(
     @ColumnInfo(name = "llm_model") val llmModel: String,
     @ColumnInfo(name = "progress_stage") val progressStage: String,
     val error: String,
-    @ColumnInfo(name = "public_url") val publicUrl: String
+    @ColumnInfo(name = "public_url") val publicUrl: String,
+    @ColumnInfo(name = "url_hash", defaultValue = "''") val urlHash: String = "",
+    @ColumnInfo(name = "updated_at", defaultValue = "''") val updatedAt: String = "",
+    @ColumnInfo(name = "raw_response", defaultValue = "''") val rawResponse: String = ""
 )

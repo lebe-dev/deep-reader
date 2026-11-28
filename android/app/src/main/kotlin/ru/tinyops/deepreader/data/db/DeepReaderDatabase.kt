@@ -5,10 +5,10 @@ import androidx.room.RoomDatabase
 import androidx.room.TypeConverters
 
 /**
- * Local cache and offline write queue.
+ * Local cache, offline write queue, and standalone-mode storage.
  *
- * The server stays the source of truth; every table can be rebuilt from a full
- * sync, so the schema ships without migrations yet.
+ * In standalone mode this database is the only copy of the user library and
+ * vocabulary, so schema changes ship as explicit migrations.
  */
 @Database(
     entities = [
@@ -18,12 +18,17 @@ import androidx.room.TypeConverters
         ThreadCollapseEntity::class,
         VocabEntryEntity::class,
         OutboxEntity::class,
-        SyncStateEntity::class
+        SyncStateEntity::class,
+        LocalProviderEntity::class,
+        MarkdownUsageEntity::class,
+        PendingTranslationEntity::class,
+        LocalLookupDedupeEntity::class
     ],
-    version = 1,
+    version = 2,
     exportSchema = true
 )
 @TypeConverters(StorageTypeConverters::class)
+@Suppress("TooManyFunctions")
 abstract class DeepReaderDatabase : RoomDatabase() {
     abstract fun articleMetaDao(): ArticleMetaDao
 
@@ -40,6 +45,14 @@ abstract class DeepReaderDatabase : RoomDatabase() {
     abstract fun syncStateDao(): SyncStateDao
 
     abstract fun localStoreDao(): LocalStoreDao
+
+    abstract fun localProviderDao(): LocalProviderDao
+
+    abstract fun markdownUsageDao(): MarkdownUsageDao
+
+    abstract fun pendingTranslationDao(): PendingTranslationDao
+
+    abstract fun localLookupDedupeDao(): LocalLookupDedupeDao
 
     companion object {
         /** On-device database file name. */

@@ -11,21 +11,29 @@ import javax.inject.Singleton
 import ru.tinyops.deepreader.data.db.ArticleMetaDao
 import ru.tinyops.deepreader.data.db.ArticlePayloadDao
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.LocalLookupDedupeDao
+import ru.tinyops.deepreader.data.db.LocalProviderDao
 import ru.tinyops.deepreader.data.db.LocalStoreDao
+import ru.tinyops.deepreader.data.db.MIGRATION_1_2
+import ru.tinyops.deepreader.data.db.MarkdownUsageDao
 import ru.tinyops.deepreader.data.db.OutboxDao
+import ru.tinyops.deepreader.data.db.PendingTranslationDao
 import ru.tinyops.deepreader.data.db.ProgressDao
 import ru.tinyops.deepreader.data.db.SyncStateDao
 import ru.tinyops.deepreader.data.db.ThreadCollapseDao
 import ru.tinyops.deepreader.data.db.VocabDao
 
 /** The local cache database and its DAOs. */
+@Suppress("TooManyFunctions")
 @Module
 @InstallIn(SingletonComponent::class)
 object StorageModule {
     @Provides
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): DeepReaderDatabase =
-        Room.databaseBuilder(context, DeepReaderDatabase::class.java, DeepReaderDatabase.NAME).build()
+        Room.databaseBuilder(context, DeepReaderDatabase::class.java, DeepReaderDatabase.NAME)
+            .addMigrations(MIGRATION_1_2)
+            .build()
 
     @Provides
     fun provideArticleMetaDao(database: DeepReaderDatabase): ArticleMetaDao = database.articleMetaDao()
@@ -50,4 +58,18 @@ object StorageModule {
 
     @Provides
     fun provideLocalStoreDao(database: DeepReaderDatabase): LocalStoreDao = database.localStoreDao()
+
+    @Provides
+    fun provideLocalProviderDao(database: DeepReaderDatabase): LocalProviderDao = database.localProviderDao()
+
+    @Provides
+    fun provideMarkdownUsageDao(database: DeepReaderDatabase): MarkdownUsageDao = database.markdownUsageDao()
+
+    @Provides
+    fun providePendingTranslationDao(database: DeepReaderDatabase): PendingTranslationDao =
+        database.pendingTranslationDao()
+
+    @Provides
+    fun provideLocalLookupDedupeDao(database: DeepReaderDatabase): LocalLookupDedupeDao =
+        database.localLookupDedupeDao()
 }
