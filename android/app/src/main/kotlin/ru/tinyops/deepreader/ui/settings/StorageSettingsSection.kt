@@ -1,5 +1,7 @@
 package ru.tinyops.deepreader.ui.settings
 
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -14,8 +16,10 @@ import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.unit.dp
 import java.util.Locale
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.data.backup.BackupExporter
 import ru.tinyops.deepreader.data.prefs.AppMode
 
 /**
@@ -33,6 +37,12 @@ internal fun StorageSettingsSection(
     val local = state.mode == AppMode.LOCAL
     var confirmingClear by remember { mutableStateOf(false) }
     var confirmingResync by remember { mutableStateOf(false) }
+    val exportLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.CreateDocument(BACKUP_MIME_TYPE)
+    ) { uri -> if (uri != null) onEvent(SettingsEvent.Storage.ExportBackup(uri)) }
+    val importLauncher = rememberLauncherForActivityResult(
+        ActivityResultContracts.OpenDocument()
+    ) { uri -> if (uri != null) onEvent(SettingsEvent.Storage.InspectBackup(uri)) }
     LaunchedEffect(Unit) { onEvent(SettingsEvent.Storage.Refresh) }
 
     SettingsSectionScaffold(modifier = modifier) {
@@ -41,6 +51,11 @@ internal fun StorageSettingsSection(
             description = stringResource(R.string.settings_storage_description)
         )
         StorageMetricsCard(state)
+        BackupCard(
+            state = state,
+            onExport = { exportLauncher.launch(BackupExporter.suggestedFileName()) },
+            onImport = { importLauncher.launch(backupMimeTypes) }
+        )
         if (local) {
             ClearImagesCard(state = state, onClear = { confirmingClear = true })
         } else {
@@ -66,6 +81,56 @@ internal fun StorageSettingsSection(
             },
             onDismiss = { confirmingResync = false }
         )
+    }
+    state.backupPreview?.let { selection ->
+        BackupImportDialog(
+            selection = selection,
+            settingsDefaultOn = state.storage.loaded && state.storage.articles == 0,
+            onConfirm = { options -> onEvent(SettingsEvent.Storage.ImportBackup(selection.uri, options)) },
+            onDismiss = { onEvent(SettingsEvent.Storage.DismissBackupPreview) }
+        )
+    }
+}
+
+/** Export and import of the whole library, available in both operation modes. */
+@Composable
+private fun BackupCard(state: SettingsUiState, onExport: () -> Unit, onImport: () -> Unit) {
+    SettingsGroupCard(title = stringResource(R.string.settings_backup_title)) {
+        SettingsHint(stringResource(R.string.settings_backup_description))
+        Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            OutlinedButton(
+                onClick = onExport,
+                enabled = state.task == null,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(
+                    text = stringResource(
+                        if (state.task == SettingsTask.EXPORT_BACKUP) {
+                            R.string.settings_backup_exporting
+                        } else {
+                            R.string.settings_backup_export
+                        }
+                    )
+                )
+            }
+            OutlinedButton(
+                onClick = onImport,
+                enabled = state.task == null,
+                modifier = Modifier.weight(1f)
+            ) {
+                Text(text = stringResource(R.string.settings_backup_import))
+            }
+        }
+        SettingsHint(stringResource(R.string.settings_backup_secret_note))
+        val progress = state.backupProgress
+        when {
+            progress != null && progress.total > 0 ->
+                SettingsHint(stringResource(R.string.settings_backup_progress, progress.done, progress.total))
+            state.task == SettingsTask.IMPORT_BACKUP ->
+                SettingsHint(stringResource(R.string.settings_backup_importing))
+            state.task == SettingsTask.EXPORT_BACKUP ->
+                SettingsHint(stringResource(R.string.settings_backup_exporting))
+        }
     }
 }
 
@@ -199,3 +264,9 @@ internal fun formatBytes(bytes: Long): String = when {
 
 private const val KIB = 1024L
 private const val MIB = 1024L * 1024L
+
+/** Document type created by the backup export. */
+private const val BACKUP_MIME_TYPE = "application/zip"
+
+/** Archive types the picker accepts on import. */
+private val backupMimeTypes = arrayOf("application/zip", "application/octet-stream")

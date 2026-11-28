@@ -62,6 +62,11 @@ private fun noticeText(notice: SettingsNotice): String = when (notice) {
     is SettingsNotice.OfflineDownloaded -> stringResource(R.string.settings_offline_downloaded, notice.count)
     SettingsNotice.OfflineDownloadOffline -> stringResource(R.string.settings_offline_download_offline)
     SettingsNotice.OfflineDownloadFailed -> stringResource(R.string.settings_offline_download_failed)
+    SettingsNotice.BackupExported -> stringResource(R.string.settings_backup_exported)
+    SettingsNotice.BackupImported -> stringResource(R.string.settings_backup_imported)
+    SettingsNotice.BackupImportedWithoutKeys -> stringResource(R.string.settings_backup_imported_no_keys)
+    SettingsNotice.BackupNotReadable -> stringResource(R.string.settings_backup_invalid)
+    SettingsNotice.BackupFailed -> stringResource(R.string.settings_backup_failed)
     is SettingsNotice.InvalidInput -> invalidInputText(notice.input)
 }
 
@@ -80,6 +85,8 @@ private fun SettingsNotice.isProblem(): Boolean = when (this) {
     SettingsNotice.ConnectionFailed,
     SettingsNotice.OfflineDownloadOffline,
     SettingsNotice.OfflineDownloadFailed,
+    SettingsNotice.BackupNotReadable,
+    SettingsNotice.BackupFailed,
     is SettingsNotice.InvalidInput -> true
     else -> false
 }

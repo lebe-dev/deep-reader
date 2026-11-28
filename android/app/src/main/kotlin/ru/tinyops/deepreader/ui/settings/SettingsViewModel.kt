@@ -1,11 +1,15 @@
 package ru.tinyops.deepreader.ui.settings
 
 import android.content.Context
+import android.net.Uri
 import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import coil3.SingletonImageLoader
 import dagger.hilt.android.lifecycle.HiltViewModel
 import dagger.hilt.android.qualifiers.ApplicationContext
+import java.io.IOException
+import java.io.InputStream
+import java.io.OutputStream
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.MutableStateFlow
@@ -25,6 +29,10 @@ import ru.tinyops.deepreader.data.api.ConfigResult
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.probeServer
 import ru.tinyops.deepreader.data.auth.AuthRepository
+import ru.tinyops.deepreader.data.backup.BackupExporter
+import ru.tinyops.deepreader.data.backup.BackupFormatException
+import ru.tinyops.deepreader.data.backup.BackupImportOptions
+import ru.tinyops.deepreader.data.backup.BackupImporter
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.images.articleImageCacheBytes
 import ru.tinyops.deepreader.data.images.articleImageCacheDirectory
@@ -84,7 +92,9 @@ enum class SettingsTask {
     SYNC,
     CLEAR_CACHE,
     FULL_RESYNC,
-    DOWNLOAD_OFFLINE
+    DOWNLOAD_OFFLINE,
+    EXPORT_BACKUP,
+    IMPORT_BACKUP
 }
 
 /** Progress of the bulk offline download, counted in articles. */
@@ -114,6 +124,11 @@ sealed interface SettingsNotice {
     data class OfflineDownloaded(val count: Int) : SettingsNotice
     data object OfflineDownloadOffline : SettingsNotice
     data object OfflineDownloadFailed : SettingsNotice
+    data object BackupExported : SettingsNotice
+    data object BackupImported : SettingsNotice
+    data object BackupImportedWithoutKeys : SettingsNotice
+    data object BackupNotReadable : SettingsNotice
+    data object BackupFailed : SettingsNotice
     data class InvalidInput(val input: SettingsInput) : SettingsNotice
 }
 
@@ -128,6 +143,10 @@ data class SettingsUiState(
     val storage: StorageMetrics = StorageMetrics(),
     /** Set while the bulk offline download runs. */
     val offlineDownload: OfflineDownloadProgress? = null,
+    /** Archive waiting for the user to confirm the import. */
+    val backupPreview: BackupPreviewSelection? = null,
+    /** Progress of the backup operation that is running now. */
+    val backupProgress: BackupProgress? = null,
     val syncing: Boolean = false,
     val task: SettingsTask? = null,
     val notice: SettingsNotice? = null,
@@ -174,6 +193,10 @@ sealed interface SettingsEvent {
         data object FullResync : Storage
         data object DownloadAllOffline : Storage
         data object Refresh : Storage
+        data class ExportBackup(val uri: Uri) : Storage
+        data class InspectBackup(val uri: Uri) : Storage
+        data class ImportBackup(val uri: Uri, val options: BackupImportOptions) : Storage
+        data object DismissBackupPreview : Storage
     }
 
     data object DismissNotice : SettingsEvent
@@ -199,7 +222,9 @@ class SettingsViewModel @Inject constructor(
     private val syncWorkScheduler: SyncWorkScheduler,
     private val database: DeepReaderDatabase,
     private val api: DeepReaderApi,
-    private val articles: ArticleRepository
+    private val articles: ArticleRepository,
+    private val backupExporter: BackupExporter,
+    private val backupImporter: BackupImporter
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
@@ -534,6 +559,67 @@ class SettingsViewModel @Inject constructor(
         PayloadFetch.RETRY
     }
 
+    /** Writes the library archive to the document the user chose. */
+    internal suspend fun exportBackup(uri: Uri) = runBackup(SettingsTask.EXPORT_BACKUP) {
+        withContext(Dispatchers.IO) { openBackupOutput(uri).use { backupExporter.export(it) } }
+        _state.update { it.copy(notice = SettingsNotice.BackupExported) }
+    }
+
+    /** Validates the chosen archive and opens the import preview. */
+    internal suspend fun inspectBackup(uri: Uri) = runBackup(SettingsTask.IMPORT_BACKUP) {
+        val preview = withContext(Dispatchers.IO) { backupImporter.inspect { openBackupInput(uri) } }
+        _state.update { it.copy(backupPreview = BackupPreviewSelection(uri, preview)) }
+    }
+
+    /** Applies the archive the user confirmed in the preview dialog. */
+    internal suspend fun importBackup(uri: Uri, options: BackupImportOptions) {
+        runBackup(SettingsTask.IMPORT_BACKUP) {
+            _state.update { it.copy(backupPreview = null, backupProgress = BackupProgress(done = 0, total = 0)) }
+            val result = withContext(Dispatchers.IO) {
+                backupImporter.import({ openBackupInput(uri) }, options) { done, total ->
+                    _state.update { it.copy(backupProgress = BackupProgress(done, total)) }
+                }
+            }
+            refreshStorage()
+            val notice = if (result.providersWithoutKeys) {
+                SettingsNotice.BackupImportedWithoutKeys
+            } else {
+                SettingsNotice.BackupImported
+            }
+            _state.update { it.copy(notice = notice) }
+        }
+    }
+
+    /**
+     * Runs one backup operation behind the shared task guard.
+     *
+     * A damaged archive and a failed document handshake report different
+     * notices; anything else that the storage framework raises is treated as a
+     * failed operation so a picker callback never crashes the hub.
+     */
+    @Suppress("SwallowedException")
+    private suspend fun runBackup(task: SettingsTask, block: suspend () -> Unit) {
+        if (_state.value.task != null) return
+        _state.update { it.copy(task = task) }
+        try {
+            block()
+        } catch (_: BackupFormatException) {
+            _state.update { it.copy(notice = SettingsNotice.BackupNotReadable) }
+        } catch (_: IOException) {
+            _state.update { it.copy(notice = SettingsNotice.BackupFailed) }
+        } catch (_: SecurityException) {
+            _state.update { it.copy(notice = SettingsNotice.BackupFailed) }
+        } finally {
+            _state.update { it.copy(task = null, backupProgress = null) }
+        }
+    }
+
+    private fun openBackupOutput(uri: Uri): OutputStream =
+        context.contentResolver.openOutputStream(uri) ?: throw IOException("Selected document is not writable")
+
+    private fun openBackupInput(uri: Uri): InputStream =
+        context.contentResolver.openInputStream(uri) ?: throw IOException("Selected document is not readable")
+
     private fun observeSnapshot() {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
@@ -608,6 +694,10 @@ class SettingsViewModel @Inject constructor(
             SettingsEvent.Storage.FullResync -> launchAction { forceFullResync() }
             SettingsEvent.Storage.DownloadAllOffline -> launchAction { downloadAllOffline() }
             SettingsEvent.Storage.Refresh -> launchAction { refreshStorage() }
+            is SettingsEvent.Storage.ExportBackup -> launchAction { exportBackup(event.uri) }
+            is SettingsEvent.Storage.InspectBackup -> launchAction { inspectBackup(event.uri) }
+            is SettingsEvent.Storage.ImportBackup -> launchAction { importBackup(event.uri, event.options) }
+            SettingsEvent.Storage.DismissBackupPreview -> _state.update { it.copy(backupPreview = null) }
         }
     }
 

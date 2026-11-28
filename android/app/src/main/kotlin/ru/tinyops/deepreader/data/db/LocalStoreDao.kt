@@ -19,6 +19,7 @@ data class LocalCacheStats(
  * cached bodies without touching queued writes, the cursor, or credentials.
  */
 @Dao
+@Suppress("TooManyFunctions")
 abstract class LocalStoreDao {
     /** Removes an article together with its body and reading state. */
     @Transaction
@@ -54,6 +55,34 @@ abstract class LocalStoreDao {
     /** Drops cached article bodies and keeps metadata, outbox, and the cursor. */
     @Query("DELETE FROM articles_payload")
     abstract suspend fun clearCachedPayloads()
+
+    /**
+     * Removes every article with its body, reading state, folded branches, and
+     * the vocabulary aggregate, leaving the outbox and the sync cursor alone.
+     */
+    @Transaction
+    open suspend fun clearLibrary() {
+        deleteAllCollapse()
+        deleteAllProgress()
+        deleteAllPayloads()
+        deleteAllArticles()
+        deleteAllVocab()
+    }
+
+    @Query("DELETE FROM thread_collapse")
+    abstract suspend fun deleteAllCollapse()
+
+    @Query("DELETE FROM progress")
+    abstract suspend fun deleteAllProgress()
+
+    @Query("DELETE FROM articles_payload")
+    abstract suspend fun deleteAllPayloads()
+
+    @Query("DELETE FROM articles_meta")
+    abstract suspend fun deleteAllArticles()
+
+    @Query("DELETE FROM vocab_entries")
+    abstract suspend fun deleteAllVocab()
 
     @Query(
         "SELECT (SELECT COUNT(*) FROM articles_meta) AS articles, " +

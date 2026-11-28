@@ -308,4 +308,28 @@
     <string name="settings_llm_local_max_retries_hint">How many times a failed provider request is retried.</string>
     <string name="settings_llm_local_timeout">Request timeout (seconds)</string>
     <string name="settings_llm_local_timeout_hint">Upper bound for one provider request.</string>
+
+    <!-- T17 local backup -->
+    <string name="settings_backup_title">Backup</string>
+    <string name="settings_backup_description">Save the whole library, reading progress, and vocabulary to one file, then restore it here or on another device.</string>
+    <string name="settings_backup_export">Export backup</string>
+    <string name="settings_backup_import">Import backup</string>
+    <string name="settings_backup_exporting">Exporting backup...</string>
+    <string name="settings_backup_importing">Reading backup...</string>
+    <string name="settings_backup_progress">%1$d of %2$d articles</string>
+    <string name="settings_backup_secret_note">Article text, progress, vocabulary, settings, and model provider addresses are included. API keys, sessions, and account names are never written to the file.</string>
+    <string name="settings_backup_import_title">Import this backup?</string>
+    <string name="settings_backup_import_summary">%1$d articles, %2$d words, %3$d model providers</string>
+    <string name="settings_backup_mode_merge">Merge into the current library</string>
+    <string name="settings_backup_mode_merge_hint">Keeps what is already on this device and adds the articles, progress, and words the backup holds.</string>
+    <string name="settings_backup_mode_replace">Replace the current library</string>
+    <string name="settings_backup_mode_replace_hint">Removes the library, vocabulary, reading progress, and model providers on this device, then restores the backup.</string>
+    <string name="settings_backup_include_settings">Restore settings and model providers</string>
+    <string name="settings_backup_include_settings_hint">API keys are not part of a backup, so restored providers need their keys entered again.</string>
+    <string name="settings_backup_confirm">Import</string>
+    <string name="settings_backup_exported">Backup saved.</string>
+    <string name="settings_backup_imported">Backup restored.</string>
+    <string name="settings_backup_imported_no_keys">Backup restored. Model providers arrived without API keys - enter them in Settings, Model tab.</string>
+    <string name="settings_backup_invalid">This file is not a readable Deep Reader backup.</string>
+    <string name="settings_backup_failed">The backup operation did not finish. Check the storage location and try again.</string>
 </resources>
