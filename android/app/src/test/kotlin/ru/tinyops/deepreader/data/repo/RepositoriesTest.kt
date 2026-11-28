@@ -31,6 +31,7 @@ import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SettingsPatch
+import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.core.model.TranslateRequest
 import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
@@ -499,6 +500,69 @@ class RepositoriesTest {
         val meta = database.articleMetaDao().getAll().single()
         val payload = requireNotNull(database.articlePayloadDao().getById(meta.id))
         assertEquals(ContentFormat.MARKDOWN, payload.contentFormat)
+    }
+
+    @Test
+    fun handoffAudioTranscriptQueuesAnAudioAddText() = runBlocking {
+        articles.handoffAudioTranscript(
+            text = "## Intro\nTranscript",
+            title = "Video",
+            url = "https://www.youtube.com/watch?v=vid00000001",
+            author = "Channel"
+        )
+
+        val payload = queued<OutboxPayload.AddText>()
+        assertEquals("## Intro\nTranscript", payload.text)
+        assertEquals("Video", payload.title)
+        assertEquals("https://www.youtube.com/watch?v=vid00000001", payload.url)
+        assertEquals("Channel", payload.author)
+        assertEquals(SourceType.AUDIO, payload.sourceType)
+        assertEquals(listOf(OutboxKind.ADD_TEXT), queuedKinds())
+        assertEquals(1, scheduler.drainRequests)
+        assertEquals(0, database.articleMetaDao().count())
+    }
+
+    @Test
+    fun localAudioHandoffStoresAMarkdownTranscriptWithItsChannel() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        val transcript = "  ## Intro\nHello world.\n\n[00:05](https://youtu.be/vid00000001?t=5)  "
+
+        articles.handoffAudioTranscript(
+            text = transcript,
+            title = "Video",
+            url = "https://www.youtube.com/watch?v=vid00000001",
+            author = "Channel"
+        )
+
+        val meta = database.articleMetaDao().getAll().single()
+        val payload = requireNotNull(database.articlePayloadDao().getById(meta.id))
+        assertEquals(SourceType.AUDIO, meta.sourceType)
+        assertEquals("Channel", meta.author)
+        assertEquals("Video", meta.title)
+        assertEquals("www.youtube.com", meta.sourceDomain)
+        assertEquals(ArticleStatus.FETCHED, meta.status)
+        assertEquals(UrlNormalizer.urlHash("text:" + transcript.trim()), meta.urlHash)
+        assertEquals(transcript.trim(), payload.originalText)
+        assertEquals(ContentFormat.MARKDOWN, payload.contentFormat)
+        assertEquals(SourceType.AUDIO, payload.sourceType)
+        assertEquals("Channel", payload.author)
+        assertEquals(payload.tokens.size, meta.tokenCount)
+        assertEquals(1, localScheduler.pipelineRequests)
+        assertTrue(database.outboxDao().getAll().isEmpty())
+        assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun localAudioHandoffDeduplicatesByTranscriptAndNotByVideoUrl() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        val url = "https://www.youtube.com/watch?v=vid00000001"
+
+        articles.handoffAudioTranscript(text = "First transcript", title = "Video", url = url, author = "Channel")
+        articles.handoffAudioTranscript(text = "First transcript", title = "Video", url = url, author = "Channel")
+        assertEquals(1, database.articleMetaDao().count())
+
+        articles.handoffAudioTranscript(text = "Second transcript", title = "Video", url = url, author = "Channel")
+        assertEquals(2, database.articleMetaDao().count())
     }
 
     @Test

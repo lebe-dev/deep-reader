@@ -63,3 +63,29 @@ val MIGRATION_1_2: Migration = object : Migration(1, 2) {
         )
     }
 }
+
+/** Adds the YouTube transcription queue without touching existing rows. */
+val MIGRATION_2_3: Migration = object : Migration(2, 3) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS transcription_jobs (" +
+                "id TEXT NOT NULL, " +
+                "video_id TEXT NOT NULL, " +
+                "source_url TEXT NOT NULL, " +
+                "title TEXT NOT NULL, " +
+                "author TEXT NOT NULL, " +
+                "duration_seconds INTEGER NOT NULL, " +
+                "status TEXT NOT NULL, " +
+                "progress_stage TEXT NOT NULL, " +
+                "progress_percent INTEGER, " +
+                "error TEXT NOT NULL, " +
+                "chapters_json TEXT NOT NULL, " +
+                "chunks_json TEXT NOT NULL, " +
+                "completed_chunks_json TEXT NOT NULL, " +
+                "work_id TEXT NOT NULL, " +
+                "created_at TEXT NOT NULL, " +
+                "updated_at TEXT NOT NULL, " +
+                "PRIMARY KEY(id))"
+        )
+    }
+}

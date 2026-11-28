@@ -28,6 +28,7 @@ import ru.tinyops.deepreader.core.model.DifficultWord
 import ru.tinyops.deepreader.core.model.Enrichment
 import ru.tinyops.deepreader.core.model.LookupBatchRequest
 import ru.tinyops.deepreader.core.model.LookupEvent
+import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.db.LocalLookupDedupeEntity
@@ -286,6 +287,69 @@ class LocalToServerMigratorTest {
         val body = upload.body.readUtf8()
         assertTrue(body.contains("\"text\":\"Pasted body\""))
         assertTrue(body.contains("\"title\":\"Pasted\""))
+        assertEquals("/api/config", harness.takeRequest().requestUrl?.encodedPath)
+    }
+
+    @Test
+    fun ingestUploadsAnAudioTranscriptAsText() = runBlocking {
+        harness.enqueue("""{"id":"srv-1","status":"queued"}""", code = 201)
+        val meta = articleMetaEntity("local-1").copy(
+            sourceUrl = "https://www.youtube.com/watch?v=vid00000001",
+            sourceType = SourceType.AUDIO,
+            author = "Channel"
+        )
+        val payload = articlePayloadEntity("local-1").copy(
+            originalText = "## Intro\nThe transcript body",
+            contentFormat = "markdown",
+            sourceType = SourceType.AUDIO,
+            author = "Channel"
+        )
+
+        val serverId = ServerIngestUploadStrategy().upload(harness.api, meta, payload)
+
+        assertEquals("srv-1", serverId)
+        val upload = harness.takeRequest()
+        assertEquals("POST", upload.method)
+        assertEquals("/api/articles", upload.requestUrl?.encodedPath)
+        val body = upload.body.readUtf8()
+        assertTrue(body.contains("\"text\":\"## Intro\\nThe transcript body\""))
+        assertTrue(body.contains("\"title\":\"Article local-1\""))
+        assertTrue(body.contains("\"url\":\"https://www.youtube.com/watch?v=vid00000001\""))
+        assertTrue(body.contains("\"author\":\"Channel\""))
+        assertTrue(body.contains("\"source_type\":\"audio\""))
+    }
+
+    @Test
+    fun mergeUploadsAnAudioTranscriptEvenWhenTheImportFails() = runBlocking<Unit> {
+        database.articleMetaDao().upsert(
+            articleMetaEntity("local-1").copy(
+                sourceUrl = "https://www.youtube.com/watch?v=vid00000001",
+                sourceType = SourceType.AUDIO,
+                author = "Channel"
+            )
+        )
+        database.articlePayloadDao().upsert(
+            articlePayloadEntity("local-1").copy(
+                originalText = "Transcript body",
+                contentFormat = "markdown",
+                sourceType = SourceType.AUDIO,
+                author = "Channel",
+                tokens = listOf(Token(0, "Transcript", 0, 10, "transcript"))
+            )
+        )
+        harness.enqueue("""{"error":"not found"}""", code = 404)
+        harness.enqueue("""{"id":"srv-1","status":"queued"}""", code = 201)
+        harness.enqueue(configJson(articles = "[${articleJson("srv-1")}]"))
+
+        val report = migrator.merge(session, overwriteServerSettings = false) { }
+
+        assertTrue(report.finalized)
+        assertEquals("/api/articles/import", harness.takeRequest().requestUrl?.encodedPath)
+        val ingest = harness.takeRequest()
+        assertEquals("/api/articles", ingest.requestUrl?.encodedPath)
+        val body = ingest.body.readUtf8()
+        assertTrue(body.contains("\"text\":\"Transcript body\""))
+        assertTrue(body.contains("\"source_type\":\"audio\""))
         assertEquals("/api/config", harness.takeRequest().requestUrl?.encodedPath)
     }
 

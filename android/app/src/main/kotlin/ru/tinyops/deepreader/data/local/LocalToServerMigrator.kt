@@ -65,11 +65,25 @@ fun interface ArticleUploadStrategy {
 @Singleton
 class ServerIngestUploadStrategy @Inject constructor() : ArticleUploadStrategy {
     override suspend fun upload(api: DeepReaderApi, meta: ArticleMetaEntity, payload: ArticlePayloadEntity?): String {
+        val text = payload?.originalText.orEmpty()
+        if (meta.sourceType == SourceType.AUDIO && text.isNotBlank()) {
+            val response = safeApiCall {
+                api.addArticleText(
+                    AddTextRequest(
+                        text = text,
+                        title = meta.title,
+                        url = meta.sourceUrl,
+                        author = meta.author,
+                        sourceType = meta.sourceType
+                    )
+                )
+            }
+            return response.id
+        }
         if (meta.sourceUrl.isNotBlank()) {
             val response = safeApiCall { api.addArticle(AddArticleRequest(url = meta.sourceUrl)) }
             return response.id
         }
-        val text = payload?.originalText.orEmpty()
         require(text.isNotBlank()) { "Article ${meta.id} has neither an address nor stored text" }
         val response = safeApiCall {
             api.addArticleText(AddTextRequest(text = text, title = meta.title, url = ""))

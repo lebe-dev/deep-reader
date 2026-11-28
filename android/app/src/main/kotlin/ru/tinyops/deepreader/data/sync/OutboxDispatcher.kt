@@ -46,7 +46,15 @@ internal class OutboxDispatcher(
             OutboxKind.ADD_TEXT -> {
                 val payload = entry.decodePayload<OutboxPayload.AddText>()
                 safeApiCall {
-                    api.addArticleText(AddTextRequest(text = payload.text, title = payload.title, url = payload.url))
+                    api.addArticleText(
+                        AddTextRequest(
+                            text = payload.text,
+                            title = payload.title,
+                            url = payload.url,
+                            author = payload.author,
+                            sourceType = payload.sourceType
+                        )
+                    )
                 }
             }
             OutboxKind.DELETE_ARTICLE ->

@@ -1,7 +1,9 @@
 package ru.tinyops.deepreader.data.db
 
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertIs
+import kotlin.test.assertTrue
 import org.junit.Test
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.Progress
@@ -62,6 +64,44 @@ class OutboxPayloadTest {
     @Test
     fun unrecognizedKindFallsBackToUnknown() {
         assertEquals(OutboxKind.UNKNOWN, OutboxKind.fromWireName("future_kind"))
+    }
+
+    @Test
+    fun legacyAddTextDecodesWithEmptyAuthorAndSourceType() {
+        val payload = assertIs<OutboxPayload.AddText>(
+            OutboxPayloads.decode("""{"type":"add_text","text":"Pasted text","title":"Title","url":""}""")
+        )
+
+        assertEquals("Pasted text", payload.text)
+        assertEquals("Title", payload.title)
+        assertEquals("", payload.url)
+        assertEquals("", payload.author)
+        assertEquals("", payload.sourceType)
+    }
+
+    @Test
+    fun audioAddTextRoundTripsAuthorAndSourceType() {
+        val payload = OutboxPayload.AddText(
+            text = "## Intro\nTranscript",
+            title = "Video",
+            url = "https://www.youtube.com/watch?v=vid00000001",
+            author = "Channel",
+            sourceType = "audio"
+        )
+
+        val json = OutboxPayloads.encode(payload)
+
+        assertTrue(json.contains("\"author\":\"Channel\""))
+        assertTrue(json.contains("\"source_type\":\"audio\""))
+        assertEquals(payload, OutboxPayloads.decode(json))
+    }
+
+    @Test
+    fun plainAddTextKeepsTheOptionalFieldsOffTheWire() {
+        val json = OutboxPayloads.encode(OutboxPayload.AddText("Pasted text", "Title", ""))
+
+        assertFalse(json.contains("author"))
+        assertFalse(json.contains("source_type"))
     }
 
     private fun lookupEvent(): LookupEvent = LookupEvent(

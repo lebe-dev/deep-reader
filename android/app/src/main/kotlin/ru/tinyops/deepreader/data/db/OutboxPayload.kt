@@ -23,7 +23,13 @@ sealed interface OutboxPayload {
 
     @Serializable
     @SerialName("add_text")
-    data class AddText(val text: String, val title: String, val url: String = "") : OutboxPayload
+    data class AddText(
+        val text: String,
+        val title: String,
+        val url: String = "",
+        val author: String = "",
+        @SerialName("source_type") val sourceType: String = ""
+    ) : OutboxPayload
 
     @Serializable
     @SerialName("delete_article")
