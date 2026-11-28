@@ -50,6 +50,11 @@
             android:name="asset_statements"
             android:resource="@string/asset_statements" />
 
+        <!-- Telemetry is installed from BuildConfig in DeepReaderApp, never by the SDK provider. -->
+        <meta-data
+            android:name="io.sentry.auto-init"
+            android:value="false" />
+
         <!-- WorkManager is initialized on demand through Hilt. -->
         <provider
             android:name="androidx.startup.InitializationProvider"
