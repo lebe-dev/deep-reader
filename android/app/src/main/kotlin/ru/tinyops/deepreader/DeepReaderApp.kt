@@ -9,7 +9,12 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.launch
+import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.SyncTriggers
+import ru.tinyops.deepreader.di.ApplicationScope
 import ru.tinyops.deepreader.telemetry.SentryInitializer
 
 @HiltAndroidApp
@@ -23,10 +28,20 @@ class DeepReaderApp : Application(), SingletonImageLoader.Factory, Configuration
     @Inject
     lateinit var imageLoader: ImageLoader
 
+    @Inject
+    lateinit var transcriptionRepository: TranscriptionRepository
+
+    @Inject
+    @ApplicationScope
+    lateinit var applicationScope: CoroutineScope
+
     override fun onCreate() {
         super.onCreate()
         SentryInitializer.install(this)
         syncTriggers.start(ProcessLifecycleOwner.get())
+        applicationScope.launch(Dispatchers.IO) {
+            runCatching { transcriptionRepository.cleanupOrphanedCacheDirs() }
+        }
     }
 
     override fun newImageLoader(context: PlatformContext): ImageLoader = imageLoader

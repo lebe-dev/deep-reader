@@ -1,0 +1,477 @@
+package ru.tinyops.deepreader.data.work
+
+import android.content.Context
+import androidx.room.Room
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.ListenableWorker
+import androidx.work.WorkerFactory
+import androidx.work.WorkerParameters
+import androidx.work.testing.TestListenableWorkerBuilder
+import androidx.work.workDataOf
+import java.io.File
+import java.util.UUID
+import java.util.concurrent.TimeUnit
+import kotlin.coroutines.cancellation.CancellationException
+import kotlin.test.assertEquals
+import kotlin.test.assertFailsWith
+import kotlin.test.assertFalse
+import kotlin.test.assertNull
+import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
+import kotlinx.coroutines.runBlocking
+import kotlinx.serialization.decodeFromString
+import okhttp3.MediaType.Companion.toMediaType
+import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
+import org.junit.After
+import org.junit.Before
+import org.junit.Rule
+import org.junit.Test
+import org.junit.rules.TemporaryFolder
+import org.junit.runner.RunWith
+import org.robolectric.RobolectricTestRunner
+import org.robolectric.annotation.Config
+import retrofit2.Retrofit
+import retrofit2.converter.kotlinx.serialization.asConverterFactory
+import ru.tinyops.deepreader.core.model.ContentFormat
+import ru.tinyops.deepreader.core.model.SourceType
+import ru.tinyops.deepreader.core.serialization.DeepReaderJson
+import ru.tinyops.deepreader.core.transcript.TranscriptSegment
+import ru.tinyops.deepreader.core.transcript.VideoChapter
+import ru.tinyops.deepreader.data.api.DeepReaderApi
+import ru.tinyops.deepreader.data.audio.AudioChunkSpec
+import ru.tinyops.deepreader.data.audio.AudioTranscriptionClient
+import ru.tinyops.deepreader.data.audio.VideoProbeMetadata
+import ru.tinyops.deepreader.data.audio.YoutubeAudioExtractor
+import ru.tinyops.deepreader.data.audio.YtDlpUpdateResult
+import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.OutboxKind
+import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.db.OutboxPayloads
+import ru.tinyops.deepreader.data.db.TranscriptionJobEntity
+import ru.tinyops.deepreader.data.db.TranscriptionJobStatus
+import ru.tinyops.deepreader.data.images.ArticleImageFetcher
+import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedAudioConfigDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedAuthDataStore
+import ru.tinyops.deepreader.data.repo.ArticleRepository
+import ru.tinyops.deepreader.data.repo.OutboxWriter
+import ru.tinyops.deepreader.data.repo.TranscriptionRepository
+import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
+import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
+import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
+import ru.tinyops.deepreader.data.sync.PassThroughCipher
+import ru.tinyops.deepreader.data.sync.RecordingSyncErrorReporter
+import ru.tinyops.deepreader.data.sync.SyncEngine
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.TelemetrySink
+
+@RunWith(RobolectricTestRunner::class)
+@Config(sdk = [34])
+class YoutubeTranscriptionWorkerTest {
+    @get:Rule
+    val tempFolder = TemporaryFolder()
+
+    private lateinit var context: Context
+    private lateinit var database: DeepReaderDatabase
+    private lateinit var scope: CoroutineScope
+    private lateinit var authStore: EncryptedAuthStore
+    private lateinit var configStore: EncryptedAudioConfigStore
+    private lateinit var articleRepository: ArticleRepository
+    private lateinit var outboxWriter: OutboxWriter
+    private lateinit var syncEngine: SyncEngine
+    private lateinit var syncScheduler: FakeSyncWorkScheduler
+    private lateinit var localScheduler: FakeLocalPipelineScheduler
+    private lateinit var transcriptionClient: AudioTranscriptionClient
+    private lateinit var extractor: FakeYoutubeAudioExtractor
+    private lateinit var network: FakeNetworkMonitor
+    private lateinit var telemetry: RecordingTelemetrySink
+
+    private val whisperServer = MockWebServer()
+    private var drainedRequests = 0
+
+    @Before
+    fun setUp() {
+        context = ApplicationProvider.getApplicationContext()
+        database = Room.inMemoryDatabaseBuilder(context, DeepReaderDatabase::class.java)
+            .allowMainThreadQueries()
+            .build()
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        whisperServer.start()
+
+        authStore = EncryptedAuthStore(
+            createEncryptedAuthDataStore(File(tempFolder.root, "auth.bin"), PassThroughCipher, scope)
+        )
+        configStore = EncryptedAudioConfigStore(
+            createEncryptedAudioConfigDataStore(File(tempFolder.root, "audio.pb"), PassThroughCipher, scope)
+        )
+        val api = testApi()
+        syncScheduler = FakeSyncWorkScheduler()
+        localScheduler = FakeLocalPipelineScheduler()
+        outboxWriter = OutboxWriter(database, syncScheduler)
+        articleRepository = ArticleRepository(database, api, outboxWriter, authStore, localScheduler)
+        network = FakeNetworkMonitor(online = false)
+        syncEngine = SyncEngine(
+            api,
+            database,
+            authStore,
+            ArticleImagePrefetcher(
+                DevicePrefsStore(
+                    createDevicePreferencesDataStore(File(tempFolder.root, "device.pb"), scope)
+                ),
+                network,
+                ArticleImageFetcher { }
+            ),
+            RecordingSyncErrorReporter(),
+            syncScheduler
+        )
+        transcriptionClient = AudioTranscriptionClient(OkHttpClient(), DeepReaderJson) { }
+        extractor = FakeYoutubeAudioExtractor()
+        telemetry = RecordingTelemetrySink()
+        runBlocking {
+            configStore.update {
+                it.copy(
+                    baseUrl = whisperServer.url("/v1").toString(),
+                    model = TEST_MODEL,
+                    apiKey = TEST_API_KEY,
+                    language = "en",
+                    includeTimestamps = true
+                )
+            }
+        }
+    }
+
+    @After
+    fun tearDown() {
+        database.close()
+        scope.cancel()
+        whisperServer.shutdown()
+    }
+
+    @Test
+    fun aShortVideoIsTranscribedAndHandedOffInServerMode() = runBlocking {
+        whisperServer.enqueue(whisperAnswer("Welcome to the show."))
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val entry = database.outboxDao().getAll().single()
+        assertEquals(OutboxKind.ADD_TEXT, entry.kind)
+        val payload = OutboxPayloads.decode(entry.payloadJson) as OutboxPayload.AddText
+        assertEquals(SourceType.AUDIO, payload.sourceType)
+        assertEquals(METADATA.author, payload.author)
+        assertEquals(METADATA.title, payload.title)
+        assertEquals(CANONICAL_URL, payload.url)
+        assertTrue(payload.text.contains("## Introduction"))
+        assertTrue(payload.text.contains("[00:00](https://youtu.be/$VIDEO_ID?t=0)"))
+
+        assertNull(database.transcriptionJobDao().getById(JOB_ID))
+        assertFalse(workDir(JOB_ID).exists())
+        assertEquals(1, extractor.probeCalls)
+        assertEquals(1, extractor.downloadCalls)
+        assertEquals(1, extractor.normalizeCalls)
+        assertEquals(0, localScheduler.pipelineRequests)
+        assertTrue(syncScheduler.drainRequests >= 1)
+        assertEquals("/v1/audio/transcriptions", drainRequests().single().path)
+    }
+
+    @Test
+    fun standaloneModeStoresTheTranscriptAsALocalAudioArticle() = runBlocking {
+        authStore.enterLocalMode()
+        whisperServer.enqueue(whisperAnswer("Welcome to the show."))
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val meta = database.articleMetaDao().getAll().single()
+        assertEquals(SourceType.AUDIO, meta.sourceType)
+        assertEquals(METADATA.author, meta.author)
+        assertEquals(METADATA.title, meta.title)
+        val payload = database.articlePayloadDao().getById(meta.id)
+        requireNotNull(payload)
+        assertEquals(ContentFormat.MARKDOWN, payload.contentFormat)
+        assertEquals(SourceType.AUDIO, payload.sourceType)
+        assertTrue(payload.originalText.contains("## Introduction"))
+        assertTrue(database.outboxDao().getAll().isEmpty())
+        assertEquals(1, localScheduler.pipelineRequests)
+        assertNull(database.transcriptionJobDao().getById(JOB_ID))
+        assertFalse(workDir(JOB_ID).exists())
+    }
+
+    @Test
+    fun aFailedChunkIsCheckpointedAndRetryResumesFromIt() = runBlocking {
+        extractor.chunkDurations = listOf(5.0, 5.0, 5.0)
+        extractor.metadata = METADATA.copy(durationSeconds = 15)
+        whisperServer.enqueue(whisperAnswer("The first part introduces memory."))
+        whisperServer.enqueue(whisperAnswer("The second part ends with a rare token quokka."))
+        repeat(CHUNK_FAILURE_ATTEMPTS) {
+            whisperServer.enqueue(MockResponse().setResponseCode(500))
+        }
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.failure(), worker().doWork())
+
+        val failed = requireNotNull(database.transcriptionJobDao().getById(JOB_ID))
+        assertEquals(TranscriptionJobStatus.FAILED, failed.status)
+        assertTrue(failed.error.isNotBlank())
+        val checkpoint = DeepReaderJson.decodeFromString<Map<String, List<TranscriptSegment>>>(
+            failed.completedChunksJson
+        )
+        assertEquals(setOf("0", "1"), checkpoint.keys)
+        assertTrue(extractor.producedChunks.all { it.isFile })
+        assertEquals(CHUNK_FAILURE_ATTEMPTS + 2, drainRequests().size)
+
+        val capture = telemetry.captures.single()
+        assertEquals(TelemetryArea.AUDIO, capture.area)
+        assertEquals("transcribe", capture.attributes["stage"])
+        assertEquals(2, capture.attributes["chunk_index"])
+        assertEquals(3, capture.attributes["chunk_count"])
+        assertEquals(500, capture.attributes["http_status"])
+        assertEquals("<10m", capture.attributes["duration_bucket"])
+        assertFalse(capture.attributes.values.any { it.toString().contains(VIDEO_ID) })
+
+        whisperServer.enqueue(whisperAnswer("The third part closes the talk."))
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val retryBodies = drainRequests().map { it.body.readUtf8() }
+        assertEquals(1, retryBodies.size)
+        assertTrue(retryBodies.single().contains("quokka"))
+        assertEquals(1, extractor.probeCalls)
+        assertEquals(1, extractor.downloadCalls)
+        assertEquals(1, extractor.normalizeCalls)
+        assertNull(database.transcriptionJobDao().getById(JOB_ID))
+        assertEquals(OutboxKind.ADD_TEXT, database.outboxDao().getAll().single().kind)
+        assertFalse(workDir(JOB_ID).exists())
+    }
+
+    @Test
+    fun cancellationStopsTheExtractorAndSkipsTheHandoff() = runBlocking {
+        extractor.beforeDownload = { markStatus(JOB_ID, TranscriptionJobStatus.CANCELLED) }
+        extractor.downloadFailure = CancellationException("work was stopped")
+        workDir(JOB_ID).mkdirs()
+        File(workDir(JOB_ID), "chunk_000.mp3").writeText("audio")
+        insertJob()
+
+        assertFailsWith<CancellationException> { worker().doWork() }
+
+        assertEquals(listOf(JOB_ID), extractor.cancelledProcessIds)
+        assertFalse(workDir(JOB_ID).exists())
+        assertTrue(database.outboxDao().getAll().isEmpty())
+        assertEquals(TranscriptionJobStatus.CANCELLED, database.transcriptionJobDao().getById(JOB_ID)?.status)
+        assertTrue(telemetry.captures.isEmpty())
+    }
+
+    @Test
+    fun orphanCacheSweepRemovesOnlyUnknownDirectories() = runBlocking {
+        val activeId = "active-${UUID.randomUUID()}"
+        val staleId = "stale-${UUID.randomUUID()}"
+        insertJob(jobId = activeId)
+        val activeDir = workDir(activeId).apply { mkdirs() }
+        File(activeDir, "chunk_000.mp3").writeText("audio")
+        val staleDir = workDir(staleId).apply { mkdirs() }
+        File(staleDir, "chunk_000.mp3").writeText("audio")
+        val repository = TranscriptionRepository(context, database, extractor, configStore)
+
+        repository.cleanupOrphanedCacheDirs()
+
+        assertTrue(activeDir.exists())
+        assertFalse(staleDir.exists())
+        assertTrue(repository.audioCacheBytes() > 0)
+    }
+
+    private fun worker(): YoutubeTranscriptionWorker = TestListenableWorkerBuilder<YoutubeTranscriptionWorker>(
+        ApplicationProvider.getApplicationContext()
+    )
+        .setInputData(workDataOf(YoutubeTranscriptionWorker.KEY_JOB_ID to JOB_ID))
+        .setWorkerFactory(
+            object : WorkerFactory() {
+                override fun createWorker(
+                    appContext: Context,
+                    workerClassName: String,
+                    workerParameters: WorkerParameters
+                ): ListenableWorker? = if (workerClassName == YoutubeTranscriptionWorker::class.java.name) {
+                    YoutubeTranscriptionWorker(
+                        appContext,
+                        workerParameters,
+                        database,
+                        extractor,
+                        transcriptionClient,
+                        configStore,
+                        articleRepository,
+                        outboxWriter,
+                        syncEngine,
+                        network,
+                        telemetry,
+                        TranscriptionNotifications(appContext)
+                    )
+                } else {
+                    null
+                }
+            }
+        )
+        .build()
+
+    private suspend fun insertJob(jobId: String = JOB_ID, title: String = "", durationSeconds: Int = 0) {
+        val now = "2026-01-01T00:00:00Z"
+        database.transcriptionJobDao().upsert(
+            TranscriptionJobEntity(
+                id = jobId,
+                videoId = VIDEO_ID,
+                sourceUrl = CANONICAL_URL,
+                title = title,
+                author = "",
+                durationSeconds = durationSeconds,
+                status = TranscriptionJobStatus.QUEUED,
+                progressStage = TranscriptionStages.QUEUED,
+                progressPercent = null,
+                error = "",
+                chaptersJson = "",
+                chunksJson = "",
+                completedChunksJson = "",
+                workId = UUID.randomUUID().toString(),
+                createdAt = now,
+                updatedAt = now
+            )
+        )
+    }
+
+    private suspend fun markStatus(jobId: String, status: String) {
+        val job = requireNotNull(database.transcriptionJobDao().getById(jobId))
+        database.transcriptionJobDao().upsert(job.copy(status = status))
+    }
+
+    private fun workDir(jobId: String): File =
+        File(context.cacheDir, "${TranscriptionRepository.CACHE_DIR_NAME}/$jobId")
+
+    private fun drainRequests(): List<RecordedRequest> {
+        val requests = mutableListOf<RecordedRequest>()
+        while (drainedRequests < whisperServer.requestCount) {
+            val request = whisperServer.takeRequest(5, TimeUnit.SECONDS) ?: break
+            requests += request
+            drainedRequests++
+        }
+        return requests
+    }
+
+    private fun testApi(): DeepReaderApi = Retrofit.Builder()
+        .baseUrl("http://localhost/")
+        .client(OkHttpClient())
+        .addConverterFactory(DeepReaderJson.asConverterFactory("application/json".toMediaType()))
+        .build()
+        .create(DeepReaderApi::class.java)
+
+    private fun whisperAnswer(text: String): MockResponse = MockResponse()
+        .setResponseCode(200)
+        .setHeader("Content-Type", "application/json")
+        .setBody(
+            """{"text":"$text","segments":[{"start":0.0,"end":4.0,"text":"$text"}]}"""
+        )
+
+    private class FakeYoutubeAudioExtractor : YoutubeAudioExtractor {
+        var metadata: VideoProbeMetadata = METADATA
+        var chunkDurations: List<Double> = listOf(120.0)
+        var probeCalls = 0
+        var downloadCalls = 0
+        var normalizeCalls = 0
+        var downloadFailure: Throwable? = null
+        var beforeDownload: suspend () -> Unit = { }
+        val cancelledProcessIds = mutableListOf<String>()
+        val producedChunks = mutableListOf<File>()
+
+        override suspend fun probe(canonicalUrl: String): VideoProbeMetadata {
+            probeCalls++
+            return metadata
+        }
+
+        override suspend fun downloadAudio(
+            canonicalUrl: String,
+            workDir: File,
+            processId: String,
+            onProgress: (percent: Int) -> Unit
+        ): File {
+            downloadCalls++
+            beforeDownload()
+            downloadFailure?.let { throw it }
+            workDir.mkdirs()
+            onProgress(42)
+            return File(workDir, "raw.webm").apply { writeText("raw audio") }
+        }
+
+        override suspend fun normalizeAndSplit(
+            rawAudioFile: File,
+            workDir: File,
+            durationSeconds: Int
+        ): List<AudioChunkSpec> {
+            normalizeCalls++
+            workDir.mkdirs()
+            var offset = 0.0
+            return chunkDurations.mapIndexed { index, duration ->
+                val file = File(workDir, "chunk_${index.toString().padStart(3, '0')}.mp3")
+                file.writeText("chunk $index")
+                producedChunks += file
+                val spec = AudioChunkSpec(
+                    index = index,
+                    filePath = file.absolutePath,
+                    offsetSeconds = offset,
+                    durationSeconds = duration,
+                    sizeBytes = file.length()
+                )
+                offset += duration
+                spec
+            }
+        }
+
+        override fun cancelProcess(processId: String) {
+            cancelledProcessIds += processId
+        }
+
+        override suspend fun installedVersion(): String? = "2026.01.01"
+
+        override suspend fun updateYoutubeDl(): YtDlpUpdateResult = YtDlpUpdateResult.AlreadyUpToDate
+    }
+
+    private class RecordingTelemetrySink : TelemetrySink {
+        data class Capture(
+            val area: TelemetryArea,
+            val error: Throwable,
+            val attributes: Map<String, Any>
+        )
+
+        val captures = mutableListOf<Capture>()
+
+        override fun captureException(error: Throwable, area: TelemetryArea, attributes: Map<String, Any>) {
+            captures += Capture(area, error, attributes)
+        }
+
+        override fun captureMessage(message: String, area: TelemetryArea, attributes: Map<String, Any>) = Unit
+
+        override fun addBreadcrumb(category: String, message: String, data: Map<String, Any>) = Unit
+    }
+
+    private companion object {
+        const val JOB_ID = "job-1"
+        const val VIDEO_ID = "dQw4w9WgXcQ"
+        const val CANONICAL_URL = "https://www.youtube.com/watch?v=$VIDEO_ID"
+        const val TEST_MODEL = "whisper-test"
+        const val TEST_API_KEY = "test-key"
+        const val CHUNK_FAILURE_ATTEMPTS = 4
+
+        val METADATA = VideoProbeMetadata(
+            videoId = VIDEO_ID,
+            title = "Memory allocators explained",
+            author = "Systems Channel",
+            durationSeconds = 120,
+            isLive = false,
+            chapters = listOf(VideoChapter(startSec = 0.0, endSec = 120.0, title = "Introduction"))
+        )
+    }
+}
