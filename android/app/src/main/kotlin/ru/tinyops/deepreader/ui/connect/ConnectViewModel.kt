@@ -9,8 +9,12 @@ import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.auth.AuthRepository
+import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.ui.navigation.AuthDestination
 
@@ -24,16 +28,18 @@ data class ConnectUiState(
 )
 
 /**
- * Connects the app to a Deep Reader server.
+ * Starts the app on this device or connects it to a Deep Reader server.
  *
  * A successful probe saves the normalized address, dropping the local cache if
  * the address differs from the previous server, and remembers whether the
- * server reports passkey support.
+ * server reports passkey support. Starting standalone stores the seeded
+ * settings once and switches the install to local mode.
  */
 @HiltViewModel
 class ConnectViewModel @Inject constructor(
     private val authRepository: AuthRepository,
-    private val authStore: EncryptedAuthStore
+    private val authStore: EncryptedAuthStore,
+    private val database: DeepReaderDatabase
 ) : ViewModel() {
     private val _state = MutableStateFlow(ConnectUiState())
     val state: StateFlow<ConnectUiState> = _state.asStateFlow()
@@ -47,10 +53,23 @@ class ConnectViewModel @Inject constructor(
         viewModelScope.launch { submit() }
     }
 
+    /** Switches the install to standalone mode and opens the library. */
+    fun startStandalone() {
+        viewModelScope.launch { enterLocalMode() }
+    }
+
     /** Prefills the address saved before, leaving typed input alone. */
     suspend fun loadSavedServerUrl() {
         val saved = authStore.snapshot().serverUrl ?: return
         _state.update { if (it.serverUrl.isBlank()) it.copy(serverUrl = saved) else it }
+    }
+
+    internal suspend fun enterLocalMode() {
+        if (_state.value.connecting) return
+        _state.update { it.copy(connecting = true, error = null) }
+        seedSettings()
+        authStore.setMode(AppMode.LOCAL)
+        _state.update { it.copy(connecting = false, destination = AuthDestination.LIBRARY) }
     }
 
     internal suspend fun submit() {
@@ -73,5 +92,16 @@ class ConnectViewModel @Inject constructor(
         } catch (error: ApiError) {
             _state.update { it.copy(connecting = false, error = error.toConnectError()) }
         }
+    }
+
+    /**
+     * Stores the seeded settings when no snapshot exists yet, so local reads
+     * and lookups have values from the first screen. An existing row keeps its
+     * cursor and server snapshot.
+     */
+    private suspend fun seedSettings() {
+        val state = database.syncStateDao().get()
+        if (state?.settings != null) return
+        database.syncStateDao().upsert((state ?: SyncStateEntity()).copy(settings = SettingsDefaults.defaultSettings()))
     }
 }

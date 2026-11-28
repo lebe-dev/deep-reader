@@ -4,13 +4,17 @@ import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.width
 import androidx.compose.material3.Button
+import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.LocalContentColor
+import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
@@ -21,7 +25,7 @@ import ru.tinyops.deepreader.ui.auth.AuthUrlField
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.navigation.AuthDestination
 
-/** Server address entry, the first screen of a fresh install. */
+/** First screen of a fresh install: standalone use or a server connection. */
 @Composable
 fun ConnectScreen(
     modifier: Modifier = Modifier,
@@ -38,6 +42,13 @@ fun ConnectScreen(
         description = stringResource(R.string.connect_description),
         modifier = modifier
     ) {
+        StandaloneEntry(enabled = !state.connecting, onClick = viewModel::startStandalone)
+        HorizontalDivider()
+        Text(
+            text = stringResource(R.string.connect_server_section),
+            style = MaterialTheme.typography.titleSmall,
+            modifier = Modifier.fillMaxWidth()
+        )
         AuthUrlField(
             value = state.serverUrl,
             onValueChange = viewModel::onServerUrlChange,
@@ -47,7 +58,7 @@ fun ConnectScreen(
             onDone = viewModel::connect
         )
         AuthErrorText(message = state.error?.message())
-        Button(
+        OutlinedButton(
             onClick = viewModel::connect,
             enabled = state.serverUrl.isNotBlank() && !state.connecting,
             modifier = Modifier.fillMaxWidth()
@@ -61,6 +72,21 @@ fun ConnectScreen(
             }
         }
     }
+}
+
+/** The primary standalone path, with a one-line explanation under the button. */
+@Composable
+private fun StandaloneEntry(enabled: Boolean, onClick: () -> Unit) {
+    Button(onClick = onClick, enabled = enabled, modifier = Modifier.fillMaxWidth()) {
+        Text(text = stringResource(R.string.connect_standalone_action))
+    }
+    Text(
+        text = stringResource(R.string.connect_standalone_body),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.onSurfaceVariant,
+        textAlign = TextAlign.Center,
+        modifier = Modifier.fillMaxWidth()
+    )
 }
 
 @Composable

@@ -29,8 +29,8 @@
     <string name="theme_dark">Dark</string>
     <string name="theme_switcher">Change theme</string>
 
-    <string name="connect_title">Connect to your server</string>
-    <string name="connect_description">Enter the address of your Deep Reader server to get started.</string>
+    <string name="connect_title">Choose how to use Deep Reader</string>
+    <string name="connect_description">Read on this device, or connect to your own Deep Reader server.</string>
     <string name="connect_server_url">Server URL</string>
     <string name="connect_action">Connect</string>
     <string name="connect_action_connecting">Connecting</string>
@@ -248,4 +248,13 @@
     <string name="local_pipeline_notification_title">Deep Reader is processing articles</string>
     <string name="local_pipeline_notification_text">Processing article: %1$s</string>
     <string name="local_pipeline_cancel">Cancel</string>
+
+    <!-- T14 standalone onboarding -->
+    <string name="connect_standalone_action">Use on this device</string>
+    <string name="connect_standalone_body">Read, look up words, and translate on this device. No server or account needed.</string>
+    <string name="connect_server_section">Connect to a Deep Reader server</string>
+    <string name="share_saved_local">Saved - processing on this device</string>
+    <string name="share_saved_local_offline">Saved offline - will be processed when online</string>
+    <string name="share_setup_title">Set up Deep Reader first</string>
+    <string name="share_setup_body">Open Deep Reader and choose how to use it: on this device or with your server.</string>
 </resources>

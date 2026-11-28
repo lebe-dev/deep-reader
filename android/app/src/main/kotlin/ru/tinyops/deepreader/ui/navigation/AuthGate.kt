@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.distinctUntilChangedBy
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.auth.AuthRepository
+import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.AuthState
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
@@ -42,8 +43,9 @@ sealed interface AuthGateState {
 
 /**
  * Routes the app between Connect, Setup, Login, and Library from the stored
- * credentials.
+ * credentials and the selected mode.
  *
+ * Local mode opens the library at once, without a network call or a sync run.
  * A stored session boots straight into the library, online or not, and asks the
  * sync engine for a run in the background. Without a session the guard probes
  * the saved server once to tell a first run from a configured server. A `401`
@@ -68,7 +70,7 @@ class AuthGate @Inject constructor(
         if (!started.compareAndSet(false, true)) return
         scope.launch {
             authStore.state
-                .distinctUntilChangedBy { it.isAuthenticated to it.serverUrl }
+                .distinctUntilChangedBy { Triple(it.mode, it.isAuthenticated, it.serverUrl) }
                 .collectLatest { resolve(it) }
         }
     }
@@ -77,6 +79,19 @@ class AuthGate @Inject constructor(
     suspend fun refresh() = resolve(authStore.snapshot())
 
     internal suspend fun resolve(auth: AuthState) {
+        when (auth.mode) {
+            AppMode.LOCAL -> {
+                _state.value = AuthGateState.Ready(AuthDestination.LIBRARY)
+                return
+            }
+
+            AppMode.UNCONFIGURED -> {
+                _state.value = AuthGateState.Ready(AuthDestination.CONNECT)
+                return
+            }
+
+            AppMode.SERVER -> Unit
+        }
         if (auth.isAuthenticated) {
             _state.value = AuthGateState.Ready(AuthDestination.LIBRARY)
             requestSync()
