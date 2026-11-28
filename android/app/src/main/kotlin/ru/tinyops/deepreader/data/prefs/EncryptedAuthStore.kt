@@ -33,11 +33,19 @@ class EncryptedAuthStore @Inject constructor(private val dataStore: DataStore<Au
 
     val isAuthenticated: Flow<Boolean> = state.map { it.isAuthenticated }
 
+    val mode: Flow<AppMode> = state.map { it.mode }
+
     /** Reads the stored state once, for callers that cannot collect a flow. */
     suspend fun snapshot(): AuthState = dataStore.data.first()
 
+    /** Setting a server URL always marks the install as a server client. */
     suspend fun setServerUrl(url: String) {
-        dataStore.updateData { it.copy(serverUrl = url) }
+        dataStore.updateData { it.copy(serverUrl = url, mode = AppMode.SERVER) }
+    }
+
+    /** Switches the operation mode without touching the stored credentials. */
+    suspend fun setMode(mode: AppMode) {
+        dataStore.updateData { it.copy(mode = mode) }
     }
 
     /** Stores a successful login or setup session. */
@@ -54,7 +62,7 @@ class EncryptedAuthStore @Inject constructor(private val dataStore: DataStore<Au
         dataStore.updateData { it.copy(authToken = null, username = null) }
     }
 
-    /** Server switch: drops the session, the server URL, and the account name. */
+    /** Server switch: drops the session, the server URL, the account name, and the mode. */
     suspend fun clearAll() {
         dataStore.updateData { AuthState() }
     }

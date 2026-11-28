@@ -6,6 +6,7 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 /** Library metadata cache. */
+@Suppress("TooManyFunctions")
 @Dao
 abstract class ArticleMetaDao {
     @Query("SELECT * FROM articles_meta ORDER BY created_at DESC")
@@ -16,6 +17,9 @@ abstract class ArticleMetaDao {
 
     @Query("SELECT * FROM articles_meta WHERE id = :id")
     abstract suspend fun getById(id: String): ArticleMetaEntity?
+
+    @Query("SELECT * FROM articles_meta WHERE url_hash = :urlHash LIMIT 1")
+    abstract suspend fun getByUrlHash(urlHash: String): ArticleMetaEntity?
 
     @Query("SELECT * FROM articles_meta")
     abstract suspend fun getAll(): List<ArticleMetaEntity>
@@ -33,6 +37,22 @@ abstract class ArticleMetaDao {
 
     @Query("UPDATE articles_meta SET pinned = :pinned WHERE id = :id")
     abstract suspend fun setPinned(id: String, pinned: Boolean)
+
+    /** Stores the failure detail together with the truncated provider output. */
+    @Query("UPDATE articles_meta SET error = :error, raw_response = :rawResponse WHERE id = :id")
+    abstract suspend fun updateRawResponse(id: String, error: String, rawResponse: String)
+
+    @Query(
+        "SELECT * FROM articles_meta WHERE status IN " +
+            "('queued', 'fetching', 'fetched', 'enriching', 'topup_queued') ORDER BY created_at ASC"
+    )
+    abstract fun observePendingWork(): Flow<List<ArticleMetaEntity>>
+
+    @Query(
+        "SELECT * FROM articles_meta WHERE status IN " +
+            "('queued', 'fetching', 'fetched', 'enriching', 'topup_queued') ORDER BY created_at ASC"
+    )
+    abstract suspend fun getPendingWork(): List<ArticleMetaEntity>
 
     @Query("DELETE FROM articles_meta")
     abstract suspend fun clear()

@@ -19,6 +19,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -74,6 +75,52 @@ class EncryptedAuthStoreTest {
         assertEquals("secret-token", state.authToken)
         assertEquals("eugene", state.username)
         assertEquals(true, state.passkeyEnabled)
+        assertEquals(AppMode.SERVER, state.mode)
+    }
+
+    @Test
+    fun modePersistsAcrossStoreRecreation() = runTest {
+        store.setMode(AppMode.LOCAL)
+        assertEquals(AppMode.LOCAL, store.mode.first())
+
+        scope.cancel()
+        store = EncryptedAuthStore(newDataStore())
+
+        assertEquals(AppMode.LOCAL, store.snapshot().mode)
+    }
+
+    @Test
+    fun settingAServerUrlSwitchesToServerMode() = runTest {
+        store.setMode(AppMode.LOCAL)
+
+        store.setServerUrl("https://reader.example")
+
+        assertEquals(AppMode.SERVER, store.snapshot().mode)
+    }
+
+    @Test
+    fun legacyStateWithServerUrlUpgradesToServerMode() = runTest {
+        writeEncrypted("""{"serverUrl":"https://reader.example","passkeyEnabled":true}""")
+
+        val state = store.snapshot()
+
+        assertEquals(AppMode.SERVER, state.mode)
+        assertEquals("https://reader.example", state.serverUrl)
+        assertEquals(true, state.passkeyEnabled)
+    }
+
+    @Test
+    fun legacyStateWithoutServerUrlStaysUnconfigured() = runTest {
+        writeEncrypted("{}")
+
+        assertEquals(AppMode.UNCONFIGURED, store.snapshot().mode)
+    }
+
+    @Test
+    fun explicitModeFieldWinsOverTheLegacyFallback() = runTest {
+        writeEncrypted("""{"serverUrl":"https://reader.example","mode":"LOCAL"}""")
+
+        assertEquals(AppMode.LOCAL, store.snapshot().mode)
     }
 
     @Test
@@ -139,7 +186,8 @@ class EncryptedAuthStoreTest {
             serverUrl = "https://reader.example",
             authToken = "secret-token",
             username = "eugene",
-            passkeyEnabled = true
+            passkeyEnabled = true,
+            mode = AppMode.LOCAL
         )
 
         val output = ByteArrayOutputStream()
@@ -157,6 +205,11 @@ class EncryptedAuthStoreTest {
         val serializer = EncryptedAuthSerializer(softwareCipher())
 
         assertFailsWith<CorruptionException> { serializer.readFrom(ByteArrayInputStream(ByteArray(0))) }
+    }
+
+    private fun writeEncrypted(json: String) {
+        file.parentFile?.mkdirs()
+        file.writeBytes(cipher.encrypt(json.encodeToByteArray()))
     }
 
     private fun newDataStore(): DataStore<AuthState> {

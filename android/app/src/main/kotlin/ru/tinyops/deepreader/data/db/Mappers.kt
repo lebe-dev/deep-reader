@@ -28,8 +28,18 @@ fun ArticleMetaEntity.toModel(): ArticleMeta = ArticleMeta(
     publicUrl = publicUrl
 )
 
-/** Builds a row from the wire model; [error] is local-only detail. */
-fun ArticleMeta.toEntity(error: String = ""): ArticleMetaEntity = ArticleMetaEntity(
+/**
+ * Builds a row from the wire model.
+ *
+ * The wire model carries no local-only detail, so [error], [urlHash],
+ * [updatedAt] and [rawResponse] are supplied by the caller that owns them.
+ */
+fun ArticleMeta.toEntity(
+    error: String = "",
+    urlHash: String = "",
+    updatedAt: String = "",
+    rawResponse: String = ""
+): ArticleMetaEntity = ArticleMetaEntity(
     id = id,
     sourceUrl = sourceUrl,
     title = title,
@@ -47,7 +57,10 @@ fun ArticleMeta.toEntity(error: String = ""): ArticleMetaEntity = ArticleMetaEnt
     llmModel = llmModel,
     progressStage = progressStage,
     error = error,
-    publicUrl = publicUrl
+    publicUrl = publicUrl,
+    urlHash = urlHash,
+    updatedAt = updatedAt,
+    rawResponse = rawResponse
 )
 
 fun ArticlePayloadEntity.toModel(): ArticlePayload = ArticlePayload(

@@ -37,6 +37,10 @@ class DeepReaderDatabaseTest {
     private val outboxDao get() = database.outboxDao()
     private val syncStateDao get() = database.syncStateDao()
     private val localStoreDao get() = database.localStoreDao()
+    private val localProviderDao get() = database.localProviderDao()
+    private val markdownUsageDao get() = database.markdownUsageDao()
+    private val pendingTranslationDao get() = database.pendingTranslationDao()
+    private val dedupeDao get() = database.localLookupDedupeDao()
 
     @Before
     fun setUp() {
@@ -334,6 +338,118 @@ class DeepReaderDatabaseTest {
         }
     }
 
+    @Test
+    fun localProvidersKeepASingleActiveRow() = runBlocking {
+        localProviderDao.upsert(provider("p1"))
+        localProviderDao.upsert(provider("p2"))
+
+        localProviderDao.setActive("p1")
+        assertEquals("p1", localProviderDao.getActive()?.id)
+
+        localProviderDao.setActive("p2")
+        assertEquals("p2", localProviderDao.getActive()?.id)
+        assertEquals(2, localProviderDao.count())
+
+        localProviderDao.upsert(provider("p1").copy(model = "next"))
+        assertEquals("next", localProviderDao.getById("p1")?.model)
+        assertEquals(2, localProviderDao.count())
+
+        localProviderDao.deleteById("p2")
+        assertNull(localProviderDao.getActive())
+    }
+
+    @Test
+    fun markdownUsageReservesAgainstTheDailyLimitAndRefunds() = runBlocking {
+        assertTrue(markdownUsageDao.reserve(DAY, limit = 2))
+        assertTrue(markdownUsageDao.reserve(DAY, limit = 2))
+        assertEquals(false, markdownUsageDao.reserve(DAY, limit = 2))
+        assertEquals(2, markdownUsageDao.get(DAY)?.unitsUsed)
+
+        assertEquals(1, markdownUsageDao.refund(DAY))
+        assertEquals(1, markdownUsageDao.get(DAY)?.unitsUsed)
+        assertTrue(markdownUsageDao.reserve(DAY, limit = 2))
+
+        // Nothing is refunded below zero.
+        markdownUsageDao.refund(DAY)
+        markdownUsageDao.refund(DAY)
+        assertEquals(0, markdownUsageDao.refund(DAY))
+        assertEquals(0, markdownUsageDao.get(DAY)?.unitsUsed)
+    }
+
+    @Test
+    fun pendingTranslationsDeduplicateByEntryKey() = runBlocking {
+        val entry = pendingTranslation("hello")
+        assertTrue(pendingTranslationDao.insert(entry) > 0)
+        assertEquals(-1L, pendingTranslationDao.insert(entry))
+        assertEquals(1, pendingTranslationDao.count())
+
+        pendingTranslationDao.incrementAttempts(pendingTranslationDao.getByEntryKey("hello")!!.id)
+        assertEquals(1, pendingTranslationDao.getByEntryKey("hello")?.attempts)
+        assertEquals(listOf("hello"), pendingTranslationDao.nextBatch(limit = 10).map { it.entryKey })
+
+        pendingTranslationDao.deleteByEntryKey("hello")
+        assertEquals(0, pendingTranslationDao.count())
+    }
+
+    @Test
+    fun localLookupDedupeIgnoresRepeatedSpans() = runBlocking {
+        val lookup = LocalLookupDedupeEntity(articleId = "a1", kind = "word", spanStart = 6)
+        assertTrue(dedupeDao.insert(lookup) >= 0)
+        assertEquals(-1L, dedupeDao.insert(lookup))
+        assertTrue(dedupeDao.contains("a1", "word", 6))
+        assertEquals(false, dedupeDao.contains("a1", "word", 7))
+
+        assertTrue(dedupeDao.insert(lookup.copy(spanStart = 7)) >= 0)
+        dedupeDao.deleteByArticle("a1")
+        assertEquals(false, dedupeDao.contains("a1", "word", 6))
+    }
+
+    @Test
+    fun rawResponseAndLocalColumnsRoundTrip() = runBlocking {
+        metaDao.upsert(meta("a1"))
+
+        metaDao.updateRawResponse("a1", error = "provider failed", rawResponse = "{\"error\":\"boom\"}")
+
+        val stored = metaDao.getById("a1")
+        assertEquals("provider failed", stored?.error)
+        assertEquals("{\"error\":\"boom\"}", stored?.rawResponse)
+    }
+
+    @Test
+    fun urlHashLookupFindsTheDeduplicatedArticle() = runBlocking {
+        metaDao.upsert(meta("a1").copy(urlHash = "hash-1", updatedAt = TIMESTAMP))
+
+        assertEquals("a1", metaDao.getByUrlHash("hash-1")?.id)
+        assertNull(metaDao.getByUrlHash("hash-2"))
+    }
+
+    @Test
+    fun pendingWorkListsOnlyUnfinishedStatuses() = runBlocking {
+        metaDao.upsert(meta("done", status = "enriched"))
+        metaDao.upsert(meta("queued", status = "queued", enrichedAt = null))
+        metaDao.upsert(meta("failed", status = "enrich_failed", enrichedAt = null))
+
+        assertEquals(listOf("queued"), metaDao.getPendingWork().map { it.id })
+    }
+
+    private fun provider(id: String): LocalProviderEntity = LocalProviderEntity(
+        id = id,
+        name = "Provider $id",
+        baseUrl = "http://127.0.0.1:11434/v1",
+        model = "model",
+        createdAt = TIMESTAMP,
+        updatedAt = TIMESTAMP
+    )
+
+    private fun pendingTranslation(entryKey: String): PendingTranslationEntity = PendingTranslationEntity(
+        entryKey = entryKey,
+        kind = "word",
+        surface = entryKey,
+        lemma = entryKey,
+        context = "Hello world.",
+        createdAt = TIMESTAMP
+    )
+
     private fun entry(kind: OutboxKind, payload: OutboxPayload): OutboxEntity = OutboxEntity(
         kind = kind,
         payloadJson = OutboxPayloads.encode(payload),
@@ -449,5 +565,6 @@ class DeepReaderDatabaseTest {
 
     private companion object {
         const val TIMESTAMP = "2026-01-02T00:00:00Z"
+        const val DAY = "2026-01-02"
     }
 }
