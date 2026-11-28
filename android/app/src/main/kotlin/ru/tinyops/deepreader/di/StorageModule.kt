@@ -8,6 +8,7 @@ import dagger.hilt.InstallIn
 import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
+import ru.tinyops.deepreader.data.backup.BackupLimits
 import ru.tinyops.deepreader.data.db.ArticleMetaDao
 import ru.tinyops.deepreader.data.db.ArticlePayloadDao
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
@@ -72,4 +73,8 @@ object StorageModule {
     @Provides
     fun provideLocalLookupDedupeDao(database: DeepReaderDatabase): LocalLookupDedupeDao =
         database.localLookupDedupeDao()
+
+    @Provides
+    @Singleton
+    fun provideBackupLimits(): BackupLimits = BackupLimits()
 }

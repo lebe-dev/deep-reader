@@ -32,6 +32,9 @@ import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.auth.AuthRepository
+import ru.tinyops.deepreader.data.backup.BackupExporter
+import ru.tinyops.deepreader.data.backup.BackupImporter
+import ru.tinyops.deepreader.data.backup.BackupLimits
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
@@ -108,7 +111,9 @@ class SettingsViewModelTest {
             syncWorkScheduler = scheduler,
             database = database,
             api = harness.api,
-            articles = articles
+            articles = articles,
+            backupExporter = BackupExporter(database, devicePrefs),
+            backupImporter = BackupImporter(database, devicePrefs, BackupLimits())
         )
     }
 
