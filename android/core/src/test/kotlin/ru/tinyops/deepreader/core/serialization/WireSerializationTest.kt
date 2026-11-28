@@ -5,17 +5,28 @@ import kotlin.test.assertEquals
 import kotlin.test.assertFalse
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.serialization.encodeToString
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
+import kotlinx.serialization.json.boolean
 import kotlinx.serialization.json.decodeFromJsonElement
+import kotlinx.serialization.json.double
+import kotlinx.serialization.json.int
+import kotlinx.serialization.json.jsonArray
+import kotlinx.serialization.json.jsonObject
+import kotlinx.serialization.json.jsonPrimitive
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.ConfigResponse
 import ru.tinyops.deepreader.core.model.ContentFormat
+import ru.tinyops.deepreader.core.model.DifficultWord
 import ru.tinyops.deepreader.core.model.Enrichment
+import ru.tinyops.deepreader.core.model.ImportArticleRequest
 import ru.tinyops.deepreader.core.model.ServerInfo
 import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.core.model.ThreadCollapse
+import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.model.VocabEntry
 import ru.tinyops.deepreader.core.model.lemmaOf
 import ru.tinyops.deepreader.core.readFixture
@@ -168,6 +179,67 @@ class WireSerializationTest {
     }
 
     @Test
+    fun encodesImportArticleRequestWithTheServerFieldNames() {
+        val request = ImportArticleRequest(
+            sourceUrl = "https://example.com/a?utm_source=x",
+            title = "Article title",
+            author = "Jane Doe",
+            lang = "en",
+            sourceDomain = "example.com",
+            sourceType = SourceType.COMMENTS,
+            contentFormat = ContentFormat.MARKDOWN,
+            originalText = "The quick fox",
+            tokens = listOf(Token(0, "The", 0, 3, "the"), Token(1, "quick", 4, 9, "quick")),
+            enrichment = Enrichment(
+                difficultWords = listOf(DifficultWord(1, "quick", "bystryy", "B2"))
+            ),
+            enrichmentVersion = 3,
+            enrichmentCoverage = 0.5,
+            summary = "Abstract",
+            llmModel = "local-model",
+            pinned = true,
+            createdAt = "2026-11-01T12:00:00Z",
+            enrichedAt = "2026-11-01T12:05:00Z"
+        )
+
+        val body = DeepReaderJson.parseToJsonElement(DeepReaderJson.encodeToString(request)).jsonObject
+
+        assertEquals("https://example.com/a?utm_source=x", body.text("source_url"))
+        assertEquals("Jane Doe", body.text("author"))
+        assertEquals("example.com", body.text("source_domain"))
+        assertEquals(SourceType.COMMENTS, body.text("source_type"))
+        assertEquals(ContentFormat.MARKDOWN, body.text("content_format"))
+        assertEquals("The quick fox", body.text("original_text"))
+        assertEquals(3, body.value("enrichment_version").jsonPrimitive.int)
+        assertEquals(0.5, body.value("enrichment_coverage").jsonPrimitive.double)
+        assertEquals("Abstract", body.text("summary"))
+        assertEquals("local-model", body.text("llm_model"))
+        assertTrue(body.value("pinned").jsonPrimitive.boolean)
+        assertEquals("2026-11-01T12:00:00Z", body.text("created_at"))
+        assertEquals("2026-11-01T12:05:00Z", body.text("enriched_at"))
+        val tokens = body.value("tokens").jsonArray
+        assertEquals(2, tokens.size)
+        assertEquals("quick", tokens[1].jsonObject.text("text"))
+        assertEquals(4, tokens[1].jsonObject.value("start").jsonPrimitive.int)
+        val word = body.value("enrichment").jsonObject.value("difficult_words").jsonArray.single().jsonObject
+        assertEquals(1, word.value("token_index").jsonPrimitive.int)
+        assertEquals("B2", word.text("cefr_level"))
+    }
+
+    @Test
+    fun omitsUnsetImportFields() {
+        val request = ImportArticleRequest(
+            originalText = "Text",
+            tokens = listOf(Token(0, "Text", 0, 4))
+        )
+
+        val body = DeepReaderJson.parseToJsonElement(DeepReaderJson.encodeToString(request)).jsonObject
+
+        assertEquals(setOf("original_text", "tokens"), body.keys)
+        assertEquals(setOf("index", "text", "start", "end"), body.value("tokens").jsonArray.single().jsonObject.keys)
+    }
+
+    @Test
     fun ignoresUnknownKeys() {
         val base = DeepReaderJson.parseToJsonElement(
             readFixture("article_payload_enriched.json")
@@ -178,4 +250,8 @@ class WireSerializationTest {
 
         assertEquals("a1", payload.id)
     }
+
+    private fun JsonObject.value(key: String): JsonElement = requireNotNull(get(key)) { "no $key in $this" }
+
+    private fun JsonObject.text(key: String): String = value(key).jsonPrimitive.content
 }

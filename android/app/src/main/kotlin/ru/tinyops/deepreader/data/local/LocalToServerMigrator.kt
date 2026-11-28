@@ -10,8 +10,10 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.encodeToString
 import ru.tinyops.deepreader.core.model.AddArticleRequest
 import ru.tinyops.deepreader.core.model.AddTextRequest
+import ru.tinyops.deepreader.core.model.ImportArticleRequest
 import ru.tinyops.deepreader.core.model.LookupBatchRequest
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.LookupKind
@@ -20,11 +22,14 @@ import ru.tinyops.deepreader.core.model.PinRequest
 import ru.tinyops.deepreader.core.model.RequestLimits
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsPatch
+import ru.tinyops.deepreader.core.model.SourceType
+import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.ProgressUpdate
 import ru.tinyops.deepreader.data.api.ThreadCollapseUpdate
 import ru.tinyops.deepreader.data.api.safeApiCall
+import ru.tinyops.deepreader.data.api.toApiError
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
@@ -41,14 +46,21 @@ import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 
 /** Uploads one local article to [api] and returns its canonical server id. */
 fun interface ArticleUploadStrategy {
+    /**
+     * Resets state that is scoped to one migration run.
+     *
+     * The migrator calls this once before the first article, so a strategy may
+     * remember what it learned about the server (for example a missing import
+     * endpoint) across the articles of that run only.
+     */
+    fun beginMigration() = Unit
+
     suspend fun upload(api: DeepReaderApi, meta: ArticleMetaEntity, payload: ArticlePayloadEntity?): String
 }
 
 /**
- * Default upload path: the server ingests the address or the pasted text itself.
- *
- * A server that supports the import endpoint can replace this strategy without
- * changing the migration flow.
+ * Upload path for servers without the import endpoint: the server ingests the
+ * address or the pasted text itself and enriches the article on its own.
  */
 @Singleton
 class ServerIngestUploadStrategy @Inject constructor() : ArticleUploadStrategy {
@@ -65,6 +77,72 @@ class ServerIngestUploadStrategy @Inject constructor() : ArticleUploadStrategy {
         return response.id
     }
 }
+
+/**
+ * Uploads what the device already extracted and enriched through the import
+ * endpoint, so the server neither fetches nor enriches the article again.
+ *
+ * An article without stored text or tokens, or one whose body would exceed the
+ * transport limit, goes through [ingest] instead. A server that answers 404 or
+ * 405 has no import endpoint, so the rest of the run uses [ingest] as well.
+ */
+@Singleton
+class ImportUploadStrategy @Inject constructor(
+    private val ingest: ServerIngestUploadStrategy
+) : ArticleUploadStrategy {
+    private var endpointSupported = true
+
+    override fun beginMigration() {
+        endpointSupported = true
+    }
+
+    override suspend fun upload(api: DeepReaderApi, meta: ArticleMetaEntity, payload: ArticlePayloadEntity?): String {
+        val request = payload?.let { importRequest(meta, it) }
+        if (!endpointSupported || request == null || importBodyBytes(request) > MAX_IMPORT_BODY_BYTES) {
+            return ingest.upload(api, meta, payload)
+        }
+        val response = safeApiCall { api.importArticle(request) }
+        return when (response.code()) {
+            HTTP_CREATED, HTTP_OK -> response.body()?.id ?: emptyImportResponse(response.code())
+            HTTP_NOT_FOUND, HTTP_METHOD_NOT_ALLOWED -> {
+                endpointSupported = false
+                ingest.upload(api, meta, payload)
+            }
+            HTTP_TOO_LARGE -> ingest.upload(api, meta, payload)
+            else -> throw response.toApiError()
+        }
+    }
+}
+
+/** Builds the import body, or null when the local payload cannot seed one. */
+internal fun importRequest(meta: ArticleMetaEntity, payload: ArticlePayloadEntity): ImportArticleRequest? {
+    if (payload.originalText.isBlank() || payload.tokens.isEmpty()) return null
+    return ImportArticleRequest(
+        sourceUrl = meta.sourceUrl,
+        title = payload.title.ifBlank { meta.title },
+        author = payload.author.ifBlank { meta.author },
+        lang = payload.lang,
+        sourceDomain = meta.sourceDomain,
+        sourceType = payload.sourceType.ifBlank { SourceType.ARTICLE },
+        contentFormat = payload.contentFormat,
+        originalText = payload.originalText,
+        tokens = payload.tokens,
+        enrichment = payload.enrichment,
+        enrichmentVersion = payload.enrichmentVersion,
+        enrichmentCoverage = payload.enrichmentCoverage,
+        summary = payload.summary.ifBlank { meta.summary },
+        llmModel = payload.llmModel.ifBlank { meta.llmModel },
+        pinned = meta.pinned,
+        createdAt = meta.createdAt,
+        enrichedAt = meta.enrichedAt
+    )
+}
+
+/** UTF-8 body size the import request produces once serialized. */
+private fun importBodyBytes(request: ImportArticleRequest): Int =
+    DeepReaderJson.encodeToString(request).toByteArray(Charsets.UTF_8).size
+
+private fun emptyImportResponse(code: Int): Nothing = throw ApiError.ServerError(code, "empty import response")
 
 /**
  * Moves a standalone library onto a server.
@@ -106,6 +184,7 @@ class LocalToServerMigrator @Inject constructor(
         overwriteServerSettings: Boolean,
         onProgress: (String) -> Unit
     ): Report {
+        uploads.beginMigration()
         val api = apiFactory.create(session.serverUrl, session.authToken)
         val articles = database.articleMetaDao().getAll()
         val progress = database.progressDao().getAll().associateBy { it.articleId }
@@ -375,3 +454,15 @@ private const val MAX_LEMMA_BYTES = 200
 private const val MAX_TRANSLATION_BYTES = 500
 private const val MAX_CONTEXT_BYTES = 500
 private const val SPAN_MASK = 0x1FFFFFFF
+
+/**
+ * Largest import body the transport accepts, with headroom under the 4 MiB
+ * request cap: a larger article is left to the server ingestion path.
+ */
+private const val MAX_IMPORT_BODY_BYTES = 3 * 1024 * 1024
+
+private const val HTTP_OK = 200
+private const val HTTP_CREATED = 201
+private const val HTTP_NOT_FOUND = 404
+private const val HTTP_METHOD_NOT_ALLOWED = 405
+private const val HTTP_TOO_LARGE = 413

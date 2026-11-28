@@ -23,8 +23,12 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.DifficultWord
+import ru.tinyops.deepreader.core.model.Enrichment
 import ru.tinyops.deepreader.core.model.LookupBatchRequest
 import ru.tinyops.deepreader.core.model.LookupEvent
+import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.db.LocalLookupDedupeEntity
 import ru.tinyops.deepreader.data.db.PendingTranslationEntity
@@ -73,7 +77,7 @@ class LocalToServerMigratorTest {
         localScheduler = FakeLocalPipelineScheduler()
         scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
         settingsRepository = SettingsRepository(database, OutboxWriter(database, scheduler), harness.authStore)
-        migrator = buildMigrator(ServerIngestUploadStrategy())
+        migrator = buildMigrator(ImportUploadStrategy(ServerIngestUploadStrategy()))
         harness.authStore.setMode(AppMode.LOCAL)
     }
 
@@ -122,6 +126,148 @@ class LocalToServerMigratorTest {
         assertEquals("eugene", auth.username)
         assertEquals(1, scheduler.periodicRequests)
         assertEquals(0, database.outboxDao().count())
+    }
+
+    @Test
+    fun mergeImportsTheEnrichedPayloadAndReplaysStateOnTheReturnedId() = runBlocking<Unit> {
+        database.articleMetaDao().upsert(articleMetaEntity("local-1").copy(pinned = true))
+        database.articlePayloadDao().upsert(
+            articlePayloadEntity("local-1").copy(
+                originalText = "The quick fox",
+                tokens = listOf(Token(0, "The", 0, 3, "the"), Token(1, "quick", 4, 9, "quick")),
+                enrichment = Enrichment(
+                    difficultWords = listOf(DifficultWord(1, "quick", "bystryy", "B2"))
+                ),
+                summary = "Abstract",
+                llmModel = "local-model",
+                enrichmentCoverage = 0.5
+            )
+        )
+        database.progressDao().upsert(ProgressEntity("local-1", 42, true, PROGRESS_TS))
+        harness.enqueue(articleJson("srv-1", status = ArticleStatus.ENRICHED), code = 201)
+        harness.enqueueNoContent()
+        harness.enqueue("""{"applied":true}""")
+        harness.enqueue(configJson(articles = "[${articleJson("srv-1", status = ArticleStatus.ENRICHED)}]"))
+
+        val report = migrator.merge(session, overwriteServerSettings = false) { }
+
+        assertTrue(report.finalized)
+        assertEquals(1, report.articlesUploaded)
+        val import = harness.takeRequest()
+        assertEquals("POST", import.method)
+        assertEquals("/api/articles/import", import.requestUrl?.encodedPath)
+        val body = import.body.readUtf8()
+        assertTrue(body.contains("\"original_text\":\"The quick fox\""))
+        assertTrue(body.contains("\"tokens\":[{\"index\":0,\"text\":\"The\""))
+        assertTrue(body.contains("\"difficult_words\":[{\"token_index\":1"))
+        assertTrue(body.contains("\"summary\":\"Abstract\""))
+        assertTrue(body.contains("\"llm_model\":\"local-model\""))
+        assertTrue(body.contains("\"pinned\":true"))
+        assertEquals("/api/articles/srv-1/pin", harness.takeRequest().requestUrl?.encodedPath)
+        assertEquals("/api/articles/srv-1/progress", harness.takeRequest().requestUrl?.encodedPath)
+        assertEquals("/api/config", harness.takeRequest().requestUrl?.encodedPath)
+        assertNull(database.articleMetaDao().getById("local-1"))
+        assertNotNull(database.articleMetaDao().getById("srv-1"))
+    }
+
+    @Test
+    fun mergeUsesTheServerIdReturnedByADeduplicationHit() = runBlocking<Unit> {
+        database.articleMetaDao().upsert(articleMetaEntity("local-1").copy(pinned = true))
+        database.articlePayloadDao().upsert(
+            articlePayloadEntity("local-1").copy(
+                originalText = "The quick fox",
+                tokens = listOf(Token(0, "The", 0, 3, "the"))
+            )
+        )
+        harness.enqueue(articleJson("srv-9", status = ArticleStatus.ENRICHED), code = 200)
+        harness.enqueueNoContent()
+        harness.enqueue(configJson(articles = "[${articleJson("srv-9", status = ArticleStatus.ENRICHED)}]"))
+
+        val report = migrator.merge(session, overwriteServerSettings = false) { }
+
+        assertTrue(report.finalized)
+        assertEquals(1, report.articlesUploaded)
+        assertEquals("/api/articles/import", harness.takeRequest().requestUrl?.encodedPath)
+        assertEquals("/api/articles/srv-9/pin", harness.takeRequest().requestUrl?.encodedPath)
+        assertEquals("/api/config", harness.takeRequest().requestUrl?.encodedPath)
+        assertNotNull(database.articleMetaDao().getById("srv-9"))
+    }
+
+    @Test
+    fun mergeFallsBackToIngestWhenTheServerHasNoImportEndpoint() = runBlocking {
+        database.articleMetaDao().upsert(articleMetaEntity("local-1"))
+        database.articlePayloadDao().upsert(
+            articlePayloadEntity("local-1").copy(
+                originalText = "First body",
+                tokens = listOf(Token(0, "First", 0, 5))
+            )
+        )
+        database.articleMetaDao().upsert(articleMetaEntity("local-2"))
+        database.articlePayloadDao().upsert(
+            articlePayloadEntity("local-2").copy(
+                originalText = "Second body",
+                tokens = listOf(Token(0, "Second", 0, 6))
+            )
+        )
+        harness.enqueue("""{"error":"not found"}""", code = 404)
+        harness.enqueue("""{"id":"srv-1","status":"queued"}""", code = 201)
+        harness.enqueue("""{"id":"srv-2","status":"queued"}""", code = 201)
+        harness.enqueue(configJson(articles = "[${articleJson("srv-1")},${articleJson("srv-2")}]"))
+
+        val report = migrator.merge(session, overwriteServerSettings = false) { }
+
+        assertTrue(report.finalized)
+        assertEquals(2, report.articlesUploaded)
+        assertEquals("/api/articles/import", harness.takeRequest().requestUrl?.encodedPath)
+        val ingestBodies = listOf(harness.takeRequest(), harness.takeRequest()).map { request ->
+            assertEquals("/api/articles", request.requestUrl?.encodedPath)
+            request.body.readUtf8()
+        }
+        assertTrue(ingestBodies.any { it.contains("https://example.com/local-1") })
+        assertTrue(ingestBodies.any { it.contains("https://example.com/local-2") })
+        assertEquals("/api/config", harness.takeRequest().requestUrl?.encodedPath)
+        assertEquals(4, harness.server.requestCount)
+    }
+
+    @Test
+    fun importStrategySendsOversizedArticlesThroughIngest() = runBlocking {
+        harness.enqueue("""{"id":"srv-1","status":"queued"}""", code = 201)
+        val strategy = ImportUploadStrategy(ServerIngestUploadStrategy())
+
+        val serverId = strategy.upload(
+            harness.api,
+            articleMetaEntity("local-1"),
+            articlePayloadEntity("local-1").copy(
+                originalText = "a".repeat(OVERSIZED_TEXT_BYTES),
+                tokens = listOf(Token(0, "a", 0, 1))
+            )
+        )
+
+        assertEquals("srv-1", serverId)
+        val upload = harness.takeRequest()
+        assertEquals("/api/articles", upload.requestUrl?.encodedPath)
+        assertEquals(1, harness.server.requestCount)
+    }
+
+    @Test
+    fun rejectedImportLeavesTheInstallStandalone() = runBlocking {
+        database.articleMetaDao().upsert(articleMetaEntity("local-1"))
+        database.articlePayloadDao().upsert(
+            articlePayloadEntity("local-1").copy(
+                originalText = "The quick fox",
+                tokens = listOf(Token(0, "The", 0, 3, "the"))
+            )
+        )
+        harness.enqueue("""{"error":"token offsets do not match"}""", code = 400)
+
+        val report = migrator.merge(session, overwriteServerSettings = false) { }
+
+        assertFalse(report.finalized)
+        assertEquals(1, report.articlesFailed)
+        assertEquals(0, report.articlesUploaded)
+        assertNotNull(database.articleMetaDao().getById("local-1"))
+        assertEquals(AppMode.LOCAL, harness.authStore.snapshot().mode)
+        assertEquals(1, harness.server.requestCount)
     }
 
     @Test
@@ -292,5 +438,6 @@ class LocalToServerMigratorTest {
     private companion object {
         const val PROGRESS_TS = "2026-01-01T00:00:00Z"
         const val COLLAPSE_TS = "2026-01-02T00:00:00Z"
+        const val OVERSIZED_TEXT_BYTES = 4 * 1024 * 1024
     }
 }
