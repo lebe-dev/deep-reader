@@ -131,4 +131,98 @@ class SharePayloadParserTest {
         assertEquals("Just a note without a link", payload?.text)
         assertEquals("", payload?.title)
     }
+
+    @Test
+    fun bareShortYoutubeLinkOpensYoutubeMode() {
+        val payload = SharePayloadParser.parse("https://youtu.be/dQw4w9WgXcQ", null)
+
+        assertEquals(ShareMode.YOUTUBE, payload?.mode)
+        assertEquals(CANONICAL_URL, payload?.url)
+        assertEquals("", payload?.title)
+    }
+
+    @Test
+    fun watchLinkWithTrackingParamsOpensYoutubeMode() {
+        val payload = SharePayloadParser.parse(
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ&si=abc123&list=PL123",
+            null
+        )
+
+        assertEquals(ShareMode.YOUTUBE, payload?.mode)
+        assertEquals(CANONICAL_URL, payload?.url)
+    }
+
+    @Test
+    fun mobileAndMusicHostsOpenYoutubeMode() {
+        val mobile = SharePayloadParser.parse("https://m.youtube.com/watch?v=dQw4w9WgXcQ", null)
+        val music = SharePayloadParser.parse("https://music.youtube.com/watch?v=dQw4w9WgXcQ", null)
+
+        assertEquals(ShareMode.YOUTUBE, mobile?.mode)
+        assertEquals(CANONICAL_URL, mobile?.url)
+        assertEquals(ShareMode.YOUTUBE, music?.mode)
+        assertEquals(CANONICAL_URL, music?.url)
+    }
+
+    @Test
+    fun shortsAndLiveLinksOpenYoutubeMode() {
+        val shorts = SharePayloadParser.parse("https://youtube.com/shorts/dQw4w9WgXcQ", null)
+        val live = SharePayloadParser.parse("https://www.youtube.com/live/dQw4w9WgXcQ", null)
+
+        assertEquals(ShareMode.YOUTUBE, shorts?.mode)
+        assertEquals(CANONICAL_URL, shorts?.url)
+        assertEquals(ShareMode.YOUTUBE, live?.mode)
+        assertEquals(CANONICAL_URL, live?.url)
+    }
+
+    @Test
+    fun youtubeAppShareLineExtractsTitle() {
+        val payload = SharePayloadParser.parse(
+            "Never Gonna Give You Up https://youtu.be/dQw4w9WgXcQ?si=abc123",
+            null
+        )
+
+        assertEquals(ShareMode.YOUTUBE, payload?.mode)
+        assertEquals(CANONICAL_URL, payload?.url)
+        assertEquals("Never Gonna Give You Up", payload?.title)
+    }
+
+    @Test
+    fun youtubeShareSubjectBecomesTitle() {
+        val payload = SharePayloadParser.parse(
+            "https://youtu.be/dQw4w9WgXcQ?si=abc123",
+            "Never Gonna Give You Up"
+        )
+
+        assertEquals(ShareMode.YOUTUBE, payload?.mode)
+        assertEquals(CANONICAL_URL, payload?.url)
+        assertEquals("Never Gonna Give You Up", payload?.title)
+    }
+
+    @Test
+    fun channelLinkStaysUrlMode() {
+        val payload = SharePayloadParser.parse("https://www.youtube.com/@tinyops", null)
+
+        assertEquals(ShareMode.URL, payload?.mode)
+        assertEquals("https://www.youtube.com/@tinyops", payload?.url)
+    }
+
+    @Test
+    fun playlistLinkStaysUrlMode() {
+        val payload = SharePayloadParser.parse("https://www.youtube.com/playlist?list=PL123", null)
+
+        assertEquals(ShareMode.URL, payload?.mode)
+        assertEquals("https://www.youtube.com/playlist?list=PL123", payload?.url)
+    }
+
+    @Test
+    fun isValidYoutubeUrlAcceptsVideoLinksOnly() {
+        assertEquals(true, SharePayloadParser.isValidYouTubeUrl("https://youtu.be/dQw4w9WgXcQ"))
+        assertEquals(true, SharePayloadParser.isValidYouTubeUrl("https://www.youtube.com/shorts/dQw4w9WgXcQ"))
+        assertEquals(false, SharePayloadParser.isValidYouTubeUrl("https://www.youtube.com/@tinyops"))
+        assertEquals(false, SharePayloadParser.isValidYouTubeUrl("https://example.com/post"))
+    }
+
+    private companion object {
+        const val CANONICAL_URL = "https://www.youtube.com/watch?v=dQw4w9WgXcQ"
+    }
 }
