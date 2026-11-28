@@ -114,6 +114,9 @@ private fun RootGraph(
                     onOpenModelSettings = {
                         navController.navigate(SettingsRoute(SettingsSection.LLM.name)) { launchSingleTop = true }
                     },
+                    onOpenAudioSettings = {
+                        navController.navigate(SettingsRoute(SettingsSection.AUDIO.name)) { launchSingleTop = true }
+                    },
                     modifier = Modifier.padding(padding)
                 )
             }

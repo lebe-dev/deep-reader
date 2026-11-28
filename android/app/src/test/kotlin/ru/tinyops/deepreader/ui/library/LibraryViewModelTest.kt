@@ -1,5 +1,8 @@
 package ru.tinyops.deepreader.ui.library
 
+import android.content.Context
+import androidx.test.core.app.ApplicationProvider
+import androidx.work.testing.WorkManagerTestInitHelper
 import java.io.File
 import java.time.LocalDate
 import java.time.ZoneOffset
@@ -28,20 +31,29 @@ import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.MarkdownBudget
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SourceType
+import ru.tinyops.deepreader.data.audio.AudioChunkSpec
+import ru.tinyops.deepreader.data.audio.VideoProbeMetadata
+import ru.tinyops.deepreader.data.audio.YoutubeAudioExtractor
+import ru.tinyops.deepreader.data.audio.YtDlpUpdateResult
 import ru.tinyops.deepreader.data.db.MarkdownUsageEntity
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.db.TranscriptionJobEntity
+import ru.tinyops.deepreader.data.db.TranscriptionJobStatus
 import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
 import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedAudioConfigDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
+import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
@@ -66,15 +78,20 @@ class LibraryViewModelTest {
     private lateinit var scheduler: FakeLocalPipelineScheduler
     private lateinit var devicePrefs: DevicePrefsStore
     private lateinit var localProviders: LocalLlmProviderStore
+    private lateinit var audioConfigStore: EncryptedAudioConfigStore
 
     @Before
     fun setUp() {
+        WorkManagerTestInitHelper.initializeTestWorkManager(ApplicationProvider.getApplicationContext())
         harness = SyncHarness(File(tempFolder.root, "library"))
         network = FakeNetworkMonitor(online = true)
         scope = CoroutineScope(Dispatchers.Default + SupervisorJob())
         scheduler = FakeLocalPipelineScheduler()
         devicePrefs = DevicePrefsStore(
             createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
+        )
+        audioConfigStore = EncryptedAudioConfigStore(
+            createEncryptedAudioConfigDataStore(File(tempFolder.root, "audio.pb"), PassThroughCipher, scope)
         )
         localProviders = LocalLlmProviderStore(
             harness.database.localProviderDao(),
@@ -104,7 +121,14 @@ class LibraryViewModelTest {
             authStore = harness.authStore,
             localProviders = localProviders,
             localPipeline = scheduler,
-            devicePrefsStore = devicePrefs
+            devicePrefsStore = devicePrefs,
+            transcriptionRepository = TranscriptionRepository(
+                context = ApplicationProvider.getApplicationContext<Context>(),
+                database = harness.database,
+                extractor = NoopTranscriptionExtractor(),
+                audioConfigStore = audioConfigStore
+            ),
+            audioConfigStore = audioConfigStore
         )
     }
 
@@ -422,6 +446,109 @@ class LibraryViewModelTest {
         assertFalse(disabled.budgetBannerVisible)
     }
 
+    @Test
+    fun surfacesAudioArticlesAndOffersTheAudioFilter() = runBlocking {
+        insert("article", createdAt = "2026-01-01T00:00:00Z")
+        insert("video", createdAt = "2026-01-02T00:00:00Z", sourceType = SourceType.AUDIO)
+
+        val state = awaitState { it.hasAudio && it.items.size == 2 }
+        assertFalse(state.hasDiscussions)
+        assertEquals(
+            listOf(LibraryFilter.ALL, LibraryFilter.ARTICLES, LibraryFilter.AUDIO),
+            availableLibraryFilters(hasDiscussions = false, hasAudio = true)
+        )
+
+        viewModel.selectFilter(LibraryFilter.AUDIO)
+        val audio = awaitState { it.filter == LibraryFilter.AUDIO }
+        assertEquals(listOf("video"), audio.items.map { it.article.id })
+    }
+
+    @Test
+    fun resetsTheAudioFilterWhenTheLastAudioArticleIsRemoved() = runBlocking {
+        insert("video", createdAt = "2026-01-02T00:00:00Z", sourceType = SourceType.AUDIO)
+        awaitState { it.hasAudio }
+
+        viewModel.selectFilter(LibraryFilter.AUDIO)
+        assertEquals(LibraryFilter.AUDIO, awaitState { it.filter == LibraryFilter.AUDIO }.filter)
+
+        viewModel.deleteArticleNow("video")
+
+        val state = awaitState { !it.hasAudio && it.filter == LibraryFilter.ALL }
+        assertTrue(state.items.isEmpty())
+    }
+
+    @Test
+    fun offersEveryContentTypeFilterWhenBothArePresent() = runBlocking {
+        insert("article", createdAt = "2026-01-01T00:00:00Z")
+        insert("thread", createdAt = "2026-01-02T00:00:00Z", sourceType = SourceType.COMMENTS)
+        insert("video", createdAt = "2026-01-03T00:00:00Z", sourceType = SourceType.AUDIO)
+
+        val state = awaitState { it.hasDiscussions && it.hasAudio }
+
+        assertEquals(
+            listOf(
+                LibraryFilter.ALL,
+                LibraryFilter.ARTICLES,
+                LibraryFilter.DISCUSSIONS,
+                LibraryFilter.AUDIO
+            ),
+            availableLibraryFilters(state.hasDiscussions, state.hasAudio)
+        )
+    }
+
+    @Test
+    fun surfacesTranscriptionJobsWithTheLibraryState() = runBlocking {
+        harness.database.transcriptionJobDao().upsert(transcriptionJob("job-1", TranscriptionJobStatus.QUEUED))
+
+        val state = awaitState { it.transcriptionJobs.size == 1 }
+
+        assertEquals("job-1", state.transcriptionJobs.single().id)
+        assertEquals("Video title", state.transcriptionJobs.single().title)
+        assertEquals(0, state.totalCount)
+    }
+
+    @Test
+    fun enqueuesYouTubeLinksForTranscription() = runBlocking {
+        viewModel.addYouTubeNow("https://youtu.be/dQw4w9WgXcQ")
+
+        val job = awaitState { it.transcriptionJobs.size == 1 }.transcriptionJobs.single()
+
+        assertEquals("https://www.youtube.com/watch?v=dQw4w9WgXcQ", job.sourceUrl)
+        assertEquals("dQw4w9WgXcQ", job.videoId)
+        assertEquals(TranscriptionJobStatus.QUEUED, job.status)
+    }
+
+    @Test
+    fun ignoresAnEmptyYouTubeSubmission() = runBlocking {
+        viewModel.addYouTubeNow("   ")
+
+        assertTrue(harness.database.transcriptionJobDao().getAll().isEmpty())
+    }
+
+    @Test
+    fun retriesAndDismissesTranscriptionJobs() = runBlocking {
+        harness.database.transcriptionJobDao().upsert(transcriptionJob("job-1", TranscriptionJobStatus.FAILED))
+        awaitState { it.transcriptionJobs.size == 1 }
+
+        viewModel.retryTranscriptionNow("job-1")
+
+        val retried = awaitState { it.transcriptionJobs.single().status == TranscriptionJobStatus.QUEUED }
+        assertEquals("", retried.transcriptionJobs.single().error)
+
+        viewModel.dismissTranscriptionNow("job-1")
+
+        assertTrue(awaitState { it.transcriptionJobs.isEmpty() }.transcriptionJobs.isEmpty())
+    }
+
+    @Test
+    fun reportsWhetherTheAudioProviderIsConfigured() = runBlocking {
+        assertTrue(awaitState { it.isAudioConfigured }.isAudioConfigured)
+
+        audioConfigStore.update { it.copy(model = "") }
+
+        assertFalse(awaitState { !it.isAudioConfigured }.isAudioConfigured)
+    }
+
     private suspend fun insert(
         id: String,
         createdAt: String,
@@ -503,10 +630,52 @@ class LibraryViewModelTest {
 
     private suspend fun queuedKinds(): List<OutboxKind> = harness.database.outboxDao().getAll().map { it.kind }
 
+    private fun transcriptionJob(id: String, status: String): TranscriptionJobEntity = TranscriptionJobEntity(
+        id = id,
+        videoId = "dQw4w9WgXcQ",
+        sourceUrl = "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        title = "Video title",
+        author = "Channel",
+        durationSeconds = 120,
+        status = status,
+        progressStage = "",
+        progressPercent = null,
+        error = if (status == TranscriptionJobStatus.FAILED) "Download failed" else "",
+        chaptersJson = "",
+        chunksJson = "",
+        completedChunksJson = "",
+        workId = "work-$id",
+        createdAt = "2026-01-01T00:00:00Z",
+        updatedAt = "2026-01-01T00:00:00Z"
+    )
+
     private suspend fun awaitState(predicate: (LibraryUiState) -> Boolean): LibraryUiState =
         withTimeout(TIMEOUT_MILLIS) { viewModel.state.first(predicate) }
 
     private companion object {
         const val TIMEOUT_MILLIS = 10_000L
     }
+}
+
+private class NoopTranscriptionExtractor : YoutubeAudioExtractor {
+    override suspend fun probe(canonicalUrl: String): VideoProbeMetadata = error("probe is not used here")
+
+    override suspend fun downloadAudio(
+        canonicalUrl: String,
+        workDir: File,
+        processId: String,
+        onProgress: (percent: Int) -> Unit
+    ): File = error("downloadAudio is not used here")
+
+    override suspend fun normalizeAndSplit(
+        rawAudioFile: File,
+        workDir: File,
+        durationSeconds: Int
+    ): List<AudioChunkSpec> = error("normalizeAndSplit is not used here")
+
+    override fun cancelProcess(processId: String) = Unit
+
+    override suspend fun installedVersion(): String? = null
+
+    override suspend fun updateYoutubeDl(): YtDlpUpdateResult = YtDlpUpdateResult.AlreadyUpToDate
 }

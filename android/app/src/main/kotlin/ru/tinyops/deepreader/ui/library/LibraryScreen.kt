@@ -1,5 +1,10 @@
 package ru.tinyops.deepreader.ui.library
 
+import android.Manifest
+import android.content.pm.PackageManager
+import android.os.Build
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.core.RepeatMode
 import androidx.compose.animation.core.animateFloat
 import androidx.compose.animation.core.infiniteRepeatable
@@ -38,11 +43,13 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
+import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.tinyops.deepreader.R
@@ -68,6 +75,7 @@ fun LibraryScreen(
     onOpenArticle: (String) -> Unit,
     modifier: Modifier = Modifier,
     onOpenModelSettings: () -> Unit = {},
+    onOpenAudioSettings: () -> Unit = {},
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
@@ -82,6 +90,13 @@ fun LibraryScreen(
             onDelete = viewModel::deleteArticle
         )
     }
+    val transcriptionActions = remember(viewModel) {
+        TranscriptionJobActions(
+            onCancel = viewModel::cancelTranscription,
+            onRetry = viewModel::retryTranscription,
+            onDismiss = viewModel::dismissTranscription
+        )
+    }
 
     Column(modifier = modifier.fillMaxSize()) {
         LibraryHeader(
@@ -89,7 +104,8 @@ fun LibraryScreen(
             onRefresh = viewModel::refresh,
             onOpenModelSettings = onOpenModelSettings,
             onAddUrl = { sheetMode = AddArticleMode.URL },
-            onAddText = { sheetMode = AddArticleMode.TEXT }
+            onAddText = { sheetMode = AddArticleMode.TEXT },
+            onAddYouTube = { sheetMode = AddArticleMode.YOUTUBE }
         )
         if (state.budgetBannerVisible) {
             MarkdownBudgetBanner(
@@ -100,9 +116,9 @@ fun LibraryScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
-        if (state.hasDiscussions) {
+        if (state.hasDiscussions || state.hasAudio) {
             FilterGroup(
-                selected = state.filter,
+                state = state,
                 onSelect = viewModel::selectFilter,
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
             )
@@ -117,6 +133,7 @@ fun LibraryScreen(
             LibraryList(
                 state = state,
                 actions = actions,
+                transcriptionActions = transcriptionActions,
                 onAddArticle = { sheetMode = AddArticleMode.URL },
                 onCancelPending = viewModel::cancelPendingAdd,
                 loadRawResponse = viewModel::loadRawResponse
@@ -125,13 +142,63 @@ fun LibraryScreen(
     }
 
     sheetMode?.let { mode ->
-        AddArticleSheet(
+        AddArticleSheetHost(
             mode = mode,
-            budget = state.budget,
+            state = state,
+            viewModel = viewModel,
             onDismiss = { sheetMode = null },
-            onSubmitUrl = viewModel::addUrl,
-            onSubmitText = viewModel::addText
+            onOpenAudioSettings = {
+                sheetMode = null
+                onOpenAudioSettings()
+            }
         )
+    }
+}
+
+/** Hosts the add sheet and asks for notifications before the first transcription. */
+@Composable
+private fun AddArticleSheetHost(
+    mode: AddArticleMode,
+    state: LibraryUiState,
+    viewModel: LibraryViewModel,
+    onDismiss: () -> Unit,
+    onOpenAudioSettings: () -> Unit
+) {
+    val requestNotificationPermission = rememberNotificationPermissionRequest()
+    AddArticleSheet(
+        mode = mode,
+        budget = state.budget,
+        isAudioConfigured = state.isAudioConfigured,
+        onDismiss = onDismiss,
+        onSubmitUrl = viewModel::addUrl,
+        onSubmitText = viewModel::addText,
+        onSubmitYouTube = { url ->
+            requestNotificationPermission()
+            viewModel.addYouTube(url)
+        },
+        onOpenAudioSettings = onOpenAudioSettings
+    )
+}
+
+/**
+ * Asks for the notification permission on Android 13 and later before the first
+ * transcription starts. A denied permission only silences the progress
+ * notification; the foreground service keeps working.
+ */
+@Composable
+private fun rememberNotificationPermissionRequest(): () -> Unit {
+    val context = LocalContext.current
+    val launcher = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) { }
+    return remember(context, launcher) {
+        {
+            val granted = ContextCompat.checkSelfPermission(
+                context,
+                Manifest.permission.POST_NOTIFICATIONS
+            ) == PackageManager.PERMISSION_GRANTED
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !granted) {
+                launcher.launch(Manifest.permission.POST_NOTIFICATIONS)
+            }
+        }
     }
 }
 
@@ -139,6 +206,7 @@ fun LibraryScreen(
 private fun LibraryList(
     state: LibraryUiState,
     actions: ArticleCardActions,
+    transcriptionActions: TranscriptionJobActions,
     onAddArticle: () -> Unit,
     onCancelPending: (Long) -> Unit,
     loadRawResponse: suspend (String) -> RawResponseResult
@@ -148,18 +216,22 @@ private fun LibraryList(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
+        val noQueuedCards = state.pendingItems.isEmpty() && state.transcriptionJobs.isEmpty()
         when {
             state.initialLoading ||
-                (state.totalCount == 0 && state.pendingItems.isEmpty() && state.syncStatus == SyncStatus.Syncing) -> {
+                (state.totalCount == 0 && noQueuedCards && state.syncStatus == SyncStatus.Syncing) -> {
                 items(SKELETON_COUNT) { SkeletonCard() }
             }
-            state.items.isEmpty() && state.pendingItems.isEmpty() && state.totalCount > 0 -> item {
+            state.items.isEmpty() && noQueuedCards && state.totalCount > 0 -> item {
                 FilteredEmptyState()
             }
-            state.items.isEmpty() && state.pendingItems.isEmpty() -> item {
+            state.items.isEmpty() && noQueuedCards -> item {
                 EmptyLibrary(onAddArticle = onAddArticle)
             }
             else -> {
+                items(state.transcriptionJobs, key = { "job-${it.id}" }) { job ->
+                    TranscriptionJobCard(job = job, actions = transcriptionActions)
+                }
                 items(state.pendingItems, key = { "pending-${it.outboxId}" }) { item ->
                     PendingArticleCard(item = item, onCancel = { onCancelPending(item.outboxId) })
                 }
@@ -181,7 +253,8 @@ private fun LibraryHeader(
     onRefresh: () -> Unit,
     onOpenModelSettings: () -> Unit,
     onAddUrl: () -> Unit,
-    onAddText: () -> Unit
+    onAddText: () -> Unit,
+    onAddYouTube: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -232,22 +305,35 @@ private fun LibraryHeader(
                     onAddText()
                 }
             )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.library_add_youtube)) },
+                leadingIcon = { VideoPlayGlyph(modifier = Modifier.size(18.dp)) },
+                onClick = {
+                    dismiss()
+                    onAddYouTube()
+                }
+            )
         }
     }
 }
 
 @Composable
-private fun FilterGroup(selected: LibraryFilter, onSelect: (LibraryFilter) -> Unit, modifier: Modifier = Modifier) {
-    val labels = listOf(
-        stringResource(R.string.library_filter_all),
-        stringResource(R.string.library_filter_articles),
-        stringResource(R.string.library_filter_discussions)
-    )
+private fun FilterGroup(state: LibraryUiState, onSelect: (LibraryFilter) -> Unit, modifier: Modifier = Modifier) {
+    val filters = availableLibraryFilters(hasDiscussions = state.hasDiscussions, hasAudio = state.hasAudio)
+    val labels = filters.map { filter ->
+        val labelRes = when (filter) {
+            LibraryFilter.ALL -> R.string.library_filter_all
+            LibraryFilter.ARTICLES -> R.string.library_filter_articles
+            LibraryFilter.DISCUSSIONS -> R.string.library_filter_discussions
+            LibraryFilter.AUDIO -> R.string.library_filter_audio
+        }
+        stringResource(labelRes)
+    }
     val groupLabel = stringResource(R.string.library_filter_group)
     ExpressiveButtonGroup(
         options = labels,
-        selectedIndex = selected.ordinal,
-        onSelect = { index -> onSelect(libraryFilterValues[index]) },
+        selectedIndex = filters.indexOf(state.filter).coerceAtLeast(0),
+        onSelect = { index -> onSelect(filters[index]) },
         modifier = modifier
             .fillMaxWidth()
             .semantics { contentDescription = groupLabel }
@@ -348,7 +434,5 @@ private fun FilteredEmptyState() {
 private fun syncNowLabel(local: Boolean): String = stringResource(
     if (local) R.string.library_process_now else R.string.library_sync_now
 )
-
-private val libraryFilterValues = LibraryFilter.entries
 
 private const val SKELETON_COUNT = 4
