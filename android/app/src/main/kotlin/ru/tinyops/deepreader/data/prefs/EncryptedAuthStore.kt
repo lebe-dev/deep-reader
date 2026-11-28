@@ -48,6 +48,23 @@ class EncryptedAuthStore @Inject constructor(private val dataStore: DataStore<Au
         dataStore.updateData { it.copy(mode = mode) }
     }
 
+    /** Enters standalone mode, dropping every server credential in one write. */
+    suspend fun enterLocalMode() {
+        dataStore.updateData { AuthState(mode = AppMode.LOCAL) }
+    }
+
+    /** Enters server mode with a complete session in one write. */
+    suspend fun enterServerMode(serverUrl: String, authToken: String, username: String) {
+        dataStore.updateData {
+            it.copy(
+                serverUrl = serverUrl,
+                authToken = authToken,
+                username = username,
+                mode = AppMode.SERVER
+            )
+        }
+    }
+
     /** Stores a successful login or setup session. */
     suspend fun setSession(authToken: String, username: String) {
         dataStore.updateData { it.copy(authToken = authToken, username = username) }

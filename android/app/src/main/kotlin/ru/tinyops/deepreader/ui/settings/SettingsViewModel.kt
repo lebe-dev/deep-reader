@@ -36,6 +36,9 @@ import ru.tinyops.deepreader.data.backup.BackupImporter
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.images.articleImageCacheBytes
 import ru.tinyops.deepreader.data.images.articleImageCacheDirectory
+import ru.tinyops.deepreader.data.local.LocalToServerMigrator
+import ru.tinyops.deepreader.data.local.ServerConnectService
+import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
@@ -182,6 +185,8 @@ sealed interface SettingsEvent {
         data class SetBackgroundInterval(val minutes: Int) : Device
         data class SetPrefetchImages(val enabled: Boolean) : Device
         data class SetPrefetchImagesWifiOnly(val enabled: Boolean) : Device
+        data object StartStandaloneSwitch : Device
+        data object StartServerConnect : Device
     }
 
     sealed interface Public : SettingsEvent {
@@ -224,10 +229,24 @@ class SettingsViewModel @Inject constructor(
     private val api: DeepReaderApi,
     private val articles: ArticleRepository,
     private val backupExporter: BackupExporter,
-    private val backupImporter: BackupImporter
+    private val backupImporter: BackupImporter,
+    serverToLocal: ServerToLocalMigrator,
+    localToServer: LocalToServerMigrator,
+    serverConnect: ServerConnectService
 ) : ViewModel() {
     private val _state = MutableStateFlow(SettingsUiState())
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
+
+    private val modeSwitch = ModeSwitchController(
+        scope = viewModelScope,
+        database = database,
+        serverToLocal = serverToLocal,
+        localToServer = localToServer,
+        serverConnect = serverConnect
+    )
+
+    /** Dialog state of the standalone and server switch flows. */
+    val modeSwitchState: StateFlow<ModeSwitchState> = modeSwitch.state
 
     init {
         observeSnapshot()
@@ -245,6 +264,9 @@ class SettingsViewModel @Inject constructor(
             SettingsEvent.DismissNotice -> _state.update { it.copy(notice = null) }
         }
     }
+
+    /** Routes one mode switch dialog action to the controller. */
+    fun onModeSwitchEvent(event: ModeSwitchEvent) = modeSwitch.onEvent(event)
 
     internal suspend fun applyCefrLevel(level: String) {
         val current = settingsRepository.current() ?: return
@@ -685,6 +707,8 @@ class SettingsViewModel @Inject constructor(
             is SettingsEvent.Device.SetPrefetchImages -> launchAction { applyPrefetchImages(event.enabled) }
             is SettingsEvent.Device.SetPrefetchImagesWifiOnly ->
                 launchAction { applyPrefetchImagesWifiOnly(event.enabled) }
+            SettingsEvent.Device.StartStandaloneSwitch -> modeSwitch.onEvent(ModeSwitchEvent.StartDisconnect)
+            SettingsEvent.Device.StartServerConnect -> modeSwitch.onEvent(ModeSwitchEvent.StartConnect)
         }
     }
 

@@ -32,16 +32,14 @@ import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
  * Account and server controls in server mode, the standalone notice in local
  * mode, and the shared offline image prefetch toggles in both modes.
  *
- * The standalone switch and the connect action are host callbacks: the screen
- * only offers them, and the caller decides where the flow leads.
+ * The mode switch actions are events: the settings screen hosts the dialogs and
+ * the view model runs the migration.
  */
 @Composable
 internal fun DeviceSettingsSection(
     state: SettingsUiState,
     onEvent: (SettingsEvent) -> Unit,
-    modifier: Modifier = Modifier,
-    onSwitchToStandalone: (() -> Unit)? = null,
-    onConnectToServer: (() -> Unit)? = null
+    modifier: Modifier = Modifier
 ) {
     val local = state.mode == AppMode.LOCAL
     SettingsSectionScaffold(modifier = modifier) {
@@ -50,13 +48,13 @@ internal fun DeviceSettingsSection(
             description = stringResource(R.string.settings_device_description)
         )
         if (local) {
-            StandaloneCard(onConnectToServer = onConnectToServer)
+            StandaloneCard(onEvent = onEvent)
         } else {
             AccountCard(state = state, onEvent = onEvent)
             ServerUrlCard(state = state, onEvent = onEvent)
             ConnectionCard(state = state, onEvent = onEvent)
             BackgroundSyncCard(minutes = state.devicePrefs.backgroundSyncIntervalMinutes, onEvent = onEvent)
-            onSwitchToStandalone?.let { StandaloneSwitchCard(onSwitch = it) }
+            StandaloneSwitchCard(onEvent = onEvent)
         }
         PrefetchCard(state = state, onEvent = onEvent)
         SettingsGroupCard {
@@ -70,27 +68,25 @@ internal fun DeviceSettingsSection(
 }
 
 @Composable
-private fun StandaloneCard(onConnectToServer: (() -> Unit)?) {
+private fun StandaloneCard(onEvent: (SettingsEvent) -> Unit) {
     SettingsGroupCard {
         Text(
             text = stringResource(R.string.settings_device_standalone),
             style = MaterialTheme.typography.bodyLarge
         )
         SettingsHint(stringResource(R.string.settings_device_standalone_body))
-        if (onConnectToServer != null) {
-            OutlinedButton(onClick = onConnectToServer) {
-                Text(text = stringResource(R.string.settings_device_connect_server))
-            }
+        OutlinedButton(onClick = { onEvent(SettingsEvent.Device.StartServerConnect) }) {
+            Text(text = stringResource(R.string.settings_device_connect_server))
         }
     }
 }
 
 @Composable
-private fun StandaloneSwitchCard(onSwitch: () -> Unit) {
+private fun StandaloneSwitchCard(onEvent: (SettingsEvent) -> Unit) {
     SettingsGroupCard {
         SettingsLabel(stringResource(R.string.settings_device_switch_standalone))
         SettingsHint(stringResource(R.string.settings_device_switch_standalone_hint))
-        OutlinedButton(onClick = onSwitch) {
+        OutlinedButton(onClick = { onEvent(SettingsEvent.Device.StartStandaloneSwitch) }) {
             Text(text = stringResource(R.string.settings_device_switch_standalone))
         }
     }

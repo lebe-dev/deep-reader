@@ -31,17 +31,17 @@ import ru.tinyops.deepreader.R
  * The tab list follows the operation mode: a standalone install hides the
  * public pages, security, and server sections. [initialSection] lets a caller
  * open a specific tab, for example the model settings behind a missing provider.
+ * The mode switch dialogs are hosted here so they survive tab changes.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
     modifier: Modifier = Modifier,
     initialSection: SettingsSection = SettingsSection.READING,
-    onSwitchToStandalone: (() -> Unit)? = null,
-    onConnectToServer: (() -> Unit)? = null,
     viewModel: SettingsViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val modeSwitch by viewModel.modeSwitchState.collectAsStateWithLifecycle()
     val sections = remember(state.mode) { settingsSectionsFor(state.mode) }
     var selectedName by rememberSaveable { mutableStateOf(initialSection.name) }
     val selectedIndex = sections.indexOfFirst { it.name == selectedName }.coerceAtLeast(0)
@@ -77,11 +77,10 @@ fun SettingsScreen(
             section = sections.getOrElse(selectedIndex) { SettingsSection.READING },
             state = state,
             onEvent = viewModel::onEvent,
-            onSwitchToStandalone = onSwitchToStandalone,
-            onConnectToServer = onConnectToServer,
             modifier = Modifier.weight(1f)
         )
     }
+    ModeSwitchDialogs(state = modeSwitch, onEvent = viewModel::onModeSwitchEvent)
 }
 
 @Composable
@@ -89,8 +88,6 @@ private fun SettingsSectionContent(
     section: SettingsSection,
     state: SettingsUiState,
     onEvent: (SettingsEvent) -> Unit,
-    onSwitchToStandalone: (() -> Unit)?,
-    onConnectToServer: (() -> Unit)?,
     modifier: Modifier = Modifier
 ) {
     when (section) {
@@ -99,13 +96,7 @@ private fun SettingsSectionContent(
         SettingsSection.LLM -> LlmSettingsSection(modifier)
         SettingsSection.PUBLIC_PAGES -> PublicPagesSettingsSection(state, onEvent, modifier)
         SettingsSection.SECURITY -> SecuritySettingsSection(modifier)
-        SettingsSection.DEVICE -> DeviceSettingsSection(
-            state = state,
-            onEvent = onEvent,
-            modifier = modifier,
-            onSwitchToStandalone = onSwitchToStandalone,
-            onConnectToServer = onConnectToServer
-        )
+        SettingsSection.DEVICE -> DeviceSettingsSection(state = state, onEvent = onEvent, modifier = modifier)
         SettingsSection.STORAGE -> StorageSettingsSection(state, onEvent, modifier)
         SettingsSection.SERVER -> ServerSettingsSection(state, modifier)
     }
