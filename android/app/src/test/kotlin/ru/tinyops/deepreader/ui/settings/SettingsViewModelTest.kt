@@ -25,6 +25,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.tinyops.deepreader.core.model.Settings
+import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.auth.AuthRepository
@@ -115,6 +116,20 @@ class SettingsViewModelTest {
         assertEquals("C2", patch.minDifficultyToHighlight)
         assertEquals(OutboxKind.SETTINGS, queuedKinds().single())
         assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun patchesApplyBeforeTheFirstSyncAndKeepTheSeededDefaults() = runBlocking {
+        viewModel.applyCefrLevel("C1")
+
+        val current = requireNotNull(settingsRepository.current())
+        val defaults = SettingsDefaults.defaultSettings()
+        assertEquals("C1", current.cefrLevel)
+        assertEquals("C1", current.minDifficultyToHighlight)
+        assertEquals(defaults.targetLanguage, current.targetLanguage)
+        assertEquals(defaults.markdownWarnThreshold, current.markdownWarnThreshold)
+        assertEquals(defaults.publicPageTtlHours, current.publicPageTtlHours)
+        assertEquals(OutboxKind.SETTINGS, queuedKinds().single())
     }
 
     @Test

@@ -57,7 +57,7 @@ Room (`data/db/`, database `deep_reader.db`) stores:
 
 The schema ships without migrations because every table can be rebuilt from a full sync.
 
-`EncryptedAuthStore` keeps the server URL, bearer token, username, and passkey flag in a Tink-encrypted DataStore file outside Room, so clearing the article cache never signs the user out. `DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, last login name, and the background sync interval. Synced settings live in the `sync_state` snapshot instead.
+`EncryptedAuthStore` keeps the server URL, bearer token, username, and passkey flag in a Tink-encrypted DataStore file outside Room, so clearing the article cache never signs the user out. `DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, last login name, and the background sync interval. Synced settings live in the `sync_state` snapshot instead; before the first sync delivers one, `SettingsRepository` falls back to `SettingsDefaults.defaultSettings()`, so the settings sections stay editable without a server.
 
 Repositories (`data/repo/`) read Room flows for the UI and write optimistic state plus an outbox entry for every mutation. Retrofit (`data/api/`) resolves the server URL per request through `BaseUrlInterceptor`, attaches the bearer token in `AuthInterceptor`, and maps failures to `ApiError` variants (`OfflineError`, `UnauthorizedError`, `RateLimitedError`, `ClientError`, `ServerError`).
 
@@ -70,6 +70,7 @@ Repositories (`data/repo/`) read Room flows for the UI and write optimistic stat
 - **Pull**: `GET /api/config?since=<cursor>` returns the delta. A run without a cursor is a full sync and also removes local articles that are absent from the response; a delta run treats absence as unchanged. Progress and thread collapse are applied with last-write-wins on their client timestamps, and vocabulary removals arrive as explicit tombstones.
 - **Payload freshness**: after the snapshot is committed, bodies of `enriched` articles are fetched when they are missing, when `enrichment_version` changed, or when the cached `enriched_at` no longer matches the metadata row. Prefetch stops at the first offline failure.
 - **Triggers**: app foreground, network regained, user actions, and WorkManager jobs. `OutboxDrainWorker` is enqueued as unique work with `KEEP` (re-enqueued if writes arrive during a pull), a connected-network constraint, and 30-second exponential backoff. `PeriodicSyncWorker` uses the interval from device preferences (default 30 minutes, minimum 15) and is cancelled on sign out.
+- **Connectivity**: `NetworkMonitor` exposes reachability and metered status. A non-captive network that reports INTERNET or uses a Wi-Fi, Ethernet, VPN, or cellular transport counts as online, so a self-hosted server on a LAN, a VPN peer, or a local model endpoint stays reachable without public internet validation; actual request failures still map to `ApiError.OfflineError`.
 - **Status**: `SyncStatusMonitor` combines connectivity, the running flag, and the outbox row count into `Offline`, `Syncing`, `Pending(n)`, or `Synced` for the UI.
 
 ## Reader

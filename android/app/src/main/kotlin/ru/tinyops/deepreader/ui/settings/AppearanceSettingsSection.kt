@@ -16,6 +16,7 @@ import androidx.compose.ui.text.style.TextDecoration
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.FontSize
 import ru.tinyops.deepreader.core.model.LineHeight
+import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
@@ -48,30 +49,26 @@ internal fun AppearanceSettingsSection(
                 }
             )
         }
-        val settings = state.settings
-        if (settings == null) {
-            SettingsLoadingCard()
-        } else {
-            SettingsGroupCard {
-                SettingsLabel(stringResource(R.string.settings_font_size))
-                val sizes = SettingsRules.fontSizeValues
-                SettingsChoiceChips(
-                    options = sizes.map { value -> stringResource(fontSizeLabelRes(value)) },
-                    selectedIndex = sizes.indexOf(settings.fontSize),
-                    onSelect = { index -> onEvent(SettingsEvent.Appearance.SetFontSize(sizes[index])) }
-                )
-                SettingsHint(stringResource(R.string.settings_font_size_hint))
-            }
-            SettingsGroupCard {
-                SettingsLabel(stringResource(R.string.settings_line_spacing))
-                val spacing = SettingsRules.lineHeightValues
-                SettingsChoiceChips(
-                    options = spacing.map { value -> stringResource(lineHeightLabelRes(value)) },
-                    selectedIndex = spacing.indexOf(settings.lineHeight),
-                    onSelect = { index -> onEvent(SettingsEvent.Appearance.SetLineHeight(spacing[index])) }
-                )
-                SettingsHint(stringResource(R.string.settings_line_spacing_hint))
-            }
+        val settings = state.settings ?: SettingsDefaults.defaultSettings()
+        SettingsGroupCard {
+            SettingsLabel(stringResource(R.string.settings_font_size))
+            val sizes = SettingsRules.fontSizeValues
+            SettingsChoiceChips(
+                options = sizes.map { value -> stringResource(fontSizeLabelRes(value)) },
+                selectedIndex = sizes.indexOf(settings.fontSize),
+                onSelect = { index -> onEvent(SettingsEvent.Appearance.SetFontSize(sizes[index])) }
+            )
+            SettingsHint(stringResource(R.string.settings_font_size_hint))
+        }
+        SettingsGroupCard {
+            SettingsLabel(stringResource(R.string.settings_line_spacing))
+            val spacing = SettingsRules.lineHeightValues
+            SettingsChoiceChips(
+                options = spacing.map { value -> stringResource(lineHeightLabelRes(value)) },
+                selectedIndex = spacing.indexOf(settings.lineHeight),
+                onSelect = { index -> onEvent(SettingsEvent.Appearance.SetLineHeight(spacing[index])) }
+            )
+            SettingsHint(stringResource(R.string.settings_line_spacing_hint))
         }
         SettingsGroupCard {
             SettingsLabel(stringResource(R.string.settings_column_width))

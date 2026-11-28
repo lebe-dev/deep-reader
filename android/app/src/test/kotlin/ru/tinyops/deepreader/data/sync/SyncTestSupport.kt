@@ -66,8 +66,10 @@ internal class FakeSyncWorkScheduler : SyncWorkScheduler {
 }
 
 /** Network state the test controls. */
-internal class FakeNetworkMonitor(online: Boolean = true) : NetworkMonitor {
-    override val isOnline = MutableStateFlow(online)
+internal class FakeNetworkMonitor(online: Boolean = true, metered: Boolean = false) : NetworkMonitor {
+    override val hasNetwork = MutableStateFlow(online)
+    override val isOnline: MutableStateFlow<Boolean> = hasNetwork
+    override val isMetered = MutableStateFlow(metered)
 }
 
 /** Credentials stored as cleartext; the encryption itself has its own tests. */
