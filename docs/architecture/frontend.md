@@ -1,4 +1,4 @@
-# Frontend and Mobile Architecture
+# Frontend and iOS Architecture
 
 The frontend is a SvelteKit application (`frontend/`) compiled with `adapter-static` into `web/dist/` and embedded into the Go binary via `go:embed` (`web/web.go`).
 
@@ -43,8 +43,10 @@ IndexedDB is a local cache; the server SQLite database is the source of truth.
 - **Language tagging**: Translated words, phrases, sentences, and vocabulary definitions carry `lang` matching `Settings.target_language` for screen readers, while English summaries remain untagged.
 - **Visual and motion**: Supports light, sepia, and dark reader themes (using `--reader-accent` for dark-mode contrast), adjustable typography including Atkinson Hyperlegible, and `prefers-reduced-motion`.
 
-## Mobile Wrapper (CapacitorJS)
+## iOS Wrapper (CapacitorJS)
 
 `frontend/src/lib/platform/` is the only layer aware of Capacitor (`Capacitor.isNativePlatform()`):
-- Native iOS (`frontend/ios/`) and Android (`frontend/android/`) projects bundle the static SvelteKit output (`just cap-sync`) and connect to a user-configured remote server URL (`/connect`).
-- Platform helpers adapt HTTP transport, key-value storage, lifecycle events, network status, native UI chrome, and passkey handling while keeping the web PWA and mobile codebase unified.
+- The native iOS project (`frontend/ios/`) bundles the static SvelteKit output (`just cap-sync`) and connects to a user-configured remote server URL (`/connect`).
+- Platform helpers adapt HTTP transport, key-value storage, lifecycle events, network status, native UI chrome, and passkey handling while keeping the web PWA and iOS codebase unified.
+
+Android ships as the native client in `android/`, described in [android.md](android.md).

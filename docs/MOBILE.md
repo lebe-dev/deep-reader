@@ -1,44 +1,90 @@
-# Building and deploying the iOS/Android apps
+# Building and deploying the mobile apps
 
-Deep Reader's SvelteKit frontend is packaged into native iOS and Android apps
-with [CapacitorJS](https://capacitorjs.com/). This is for **personal sideload
-use only** — installing on your own devices, no App Store / Play Store release.
+Deep Reader has two mobile clients: a native Android app (Kotlin + Jetpack Compose, `android/`) and an iOS app that packages the SvelteKit frontend with [CapacitorJS](https://capacitorjs.com/) (`frontend/ios/`). Both are for **personal sideload use only** - installing on your own devices, no App Store / Play Store release.
 
-The native app loads the same static bundle as the web PWA (`frontend/build`)
-and talks to a **remote** Deep Reader server you configure on first launch — it
-does not run a backend on the device.
+Both clients load their UI locally and talk to a **remote** Deep Reader server you configure on first launch. Neither runs a backend on the device.
 
 ## Prerequisites
 
-- **iOS**: a Mac with Xcode installed, and an Apple ID signed into Xcode
-  (free Apple Development provisioning is enough — no paid account required,
-  except for passkeys; see [Passkeys on device](#passkeys-on-device)).
-  Capacitor 8 uses Swift Package Manager, so CocoaPods is not needed.
-- **Android**: Android Studio (for the SDK/build tools) or a standalone
-  Android SDK with `ANDROID_SDK_ROOT`/`ANDROID_HOME` set.
-- Node.js + npm (same as frontend development).
-- A physical device for `deploy-ios` / `deploy-android`, or a
-  simulator/emulator for `ios-run` / `android-run`.
+- **Android**: a JDK 17 or newer plus an Android SDK with platform 36 and build-tools. Point `ANDROID_SDK_ROOT` (or `ANDROID_HOME`) at the SDK, or create `android/local.properties` with `sdk.dir`. `adb` lives in `<SDK>/platform-tools`.
+- **iOS**: a Mac with Xcode installed, and an Apple ID signed into Xcode (free Apple Development provisioning is enough, no paid account required, except for passkeys; see [Passkeys on iOS](#passkeys-on-ios)).
+- Node.js + npm for the iOS build (same as frontend development).
+- A physical device, or an emulator/simulator for `deploy-android` / `ios-run`.
 
-## First-time setup
+## Android
+
+The Gradle build reads the root `VERSION` file, so `versionName` is the project version (`<VERSION>+<git short hash>` on debug builds) and `versionCode` is derived from the semantic version.
+
+```sh
+just build-android          # debug APK
+just build-android-release  # minified, signed release APK
+just test-android           # :core and :app unit tests
+just lint-android           # ktlint, detekt, Android lint
+just deploy-android         # build debug, install, launch on the connected device
+just deploy-android-release # build release, install, launch on the connected device
+```
+
+| Recipe | Artifact |
+|---|---|
+| `just build-android` | `android/app/build/outputs/apk/debug/app-debug.apk` |
+| `just build-android-release` | `android/app/build/outputs/apk/release/app-release.apk` |
+
+`test-android` and `lint-android` run the `:app` tasks only when an SDK is configured; otherwise they fall back to the pure-JVM `:core` tests and to ktlint plus detekt. Both deploy recipes find `adb` through `ANDROID_SDK_ROOT` / `ANDROID_HOME`, then `PATH`, install with `adb install -r`, and launch `ru.tinyops.deepreader/.MainActivity`. With several devices attached, disconnect all but one, because `adb` does not pick a target for these recipes.
+
+### Android release signing
+
+Release builds read the signing configuration from the environment, the root `.env` (loaded automatically by the Justfile), or `android/keystore.properties` (gitignored):
+
+| Variable | Purpose |
+|---|---|
+| `ANDROID_KEYSTORE_PATH` (or `storeFile`) | Path to the keystore, relative to the repository root or absolute. |
+| `ANDROID_KEYSTORE_PASSWORD` (or `storePassword`) | Keystore password. |
+| `ANDROID_KEY_ALIAS` (or `keyAlias`) | Key alias. |
+| `ANDROID_KEY_PASSWORD` (or `keyPassword`) | Key password; defaults to the keystore password. |
+
+Debug builds use the Gradle debug keystore and need no setup. When no release signing is configured, `just build-android-release` still produces an APK signed with the debug key and Gradle prints a warning, so the recipe works for local testing but not for an install that must keep a stable signing identity.
+
+Release builds enable R8 code and resource shrinking. `android/app/proguard-rules.pro` keeps the reflected entry points of kotlinx.serialization, Retrofit, Room, Hilt workers, Credential Manager exceptions, and Sentry.
+
+### First launch on Android
+
+The app opens on a "connect to server" screen, validates the address against `GET /api/config`, and then presents setup or login. The server URL and bearer token are stored in an encrypted DataStore file that survives cache clearing. Once signed in, the app boots straight into the library, online or offline.
+
+### Passkeys on Android
+
+Passkey sign-in and passkey management are **not enabled** in the app. The login screen has a passkey slot that the navigation layer leaves empty, and the Security settings section shows a placeholder.
+
+The build already publishes the Android domain association: `PASSKEY_RP_ID` from `.env` becomes the `asset_statements` resource, which points at `https://<PASSKEY_RP_ID>`. The server side is the matching half and is served from `/.well-known/assetlinks.json` using:
+
+| Server variable | Purpose |
+|---|---|
+| `PASSKEY_ANDROID_PACKAGE` | Application id, `ru.tinyops.deepreader`. |
+| `PASSKEY_ANDROID_FINGERPRINTS` | Comma-separated SHA-256 signing-certificate fingerprints. |
+
+Both the debug and the release certificate must be listed so a debug sideload and a signed release install are equally trusted. Take a fingerprint with:
+
+```sh
+keytool -list -v -keystore <keystore-file> -alias <alias> | grep SHA256
+```
+
+The server must be reachable over real HTTPS on the RP ID's own domain. Since passkey sign-in is not enabled, this setup is not required for the app to work.
+
+## iOS (CapacitorJS)
+
+The iOS project (`frontend/ios/`) is checked into git; you do not need to run `cap add`. Install the frontend dependencies once:
 
 ```sh
 cd frontend
 npm install
 ```
 
-The native projects (`frontend/ios/`, `frontend/android/`) are already checked
-into git — you don't need to run `cap add`.
-
-## Building the SPA into the native projects
+### Building the SPA into the iOS project
 
 ```sh
 just cap-sync
 ```
 
-Runs `npm run build` and `npx cap sync`, copying the fresh SvelteKit build into
-both native shells. Run this after any frontend change you want to test on
-device.
+Runs `npm run build` and `npx cap sync ios`, copying the fresh SvelteKit build into the iOS project. Run this after any frontend change you want to test on device.
 
 To regenerate native icons/splash screens from `frontend/assets/icon.png`:
 
@@ -46,149 +92,49 @@ To regenerate native icons/splash screens from `frontend/assets/icon.png`:
 just cap-assets
 ```
 
-## Opening in the native IDEs (manual build/signing)
+### Opening in Xcode, simulator, and device
 
 ```sh
-just ios-build       # cap-sync, then open Xcode
-just android-build   # cap-sync, then open Android Studio
+just ios-build   # cap-sync, then open Xcode
+just ios-run     # build and run on a simulator
+just deploy-ios  # build, install, and launch on a connected iPhone
 ```
 
-## Running on a simulator/emulator
-
-```sh
-just ios-run
-just android-run
-```
-
-## Deploying to a physically connected device (no IDE)
-
-```sh
-just deploy-ios
-just deploy-android
-```
-
-Both targets first run `cap-sync-versioned`, which stamps `VERSION` + the short
-git commit hash into `frontend/package.json` for the duration of the build (so
-the installed app reports exactly which commit it is), then restores the
-original file — the stamp never lands in your working tree.
+`deploy-ios` first runs `cap-sync-versioned`, which stamps `VERSION` plus the short git commit hash into `frontend/package.json` for the duration of the build (so the installed app reports exactly which commit it is), then restores the original file. The stamp never lands in your working tree.
 
 ### iOS signing
 
-`deploy-ios` runs `xcodebuild` with automatic signing, then installs and
-launches via `xcrun devicectl`. Configure signing/device selection in `.env`
-(gitignored, loaded automatically by the Justfile):
+`deploy-ios` runs `xcodebuild` with automatic signing, then installs and launches via `xcrun devicectl`. Configure signing and device selection in `.env` (gitignored, loaded automatically by the Justfile):
 
 | Variable | Default | Purpose |
 |---|---|---|
-| `IOS_DEV_TEAM_ID` | auto-detected from the keychain (see below) | Apple Developer Team ID used for code signing. |
+| `IOS_DEV_TEAM_ID` | auto-detected from the keychain | Apple Developer Team ID used for code signing. |
 | `IOS_DEVICE_ID` | the single connected device | UDID to target when multiple devices are connected. |
 
-Team ID auto-detection reads the **OU** field of the signing certificate's
-subject — that is where the Team ID lives. It is *not* the 10-character code in
-the certificate's name (`Apple Development: you@example.com (N264NVXPH7)`);
-that one identifies the certificate, and passing it as `DEVELOPMENT_TEAM` makes
-`xcodebuild` fail with `No Account for Team "…"` plus `No profiles for
-'ru.tinyops.deepreader' were found`. When the keychain holds signing
-certificates for several teams, the one whose installed provisioning profile
-already covers `ru.tinyops.deepreader` wins. Override with `IOS_DEV_TEAM_ID` if
-you need a specific team.
+Team ID auto-detection reads the **OU** field of the signing certificate's subject, which is where the Team ID lives. It is not the 10-character code in the certificate's name (`Apple Development: you@example.com (N264NVXPH7)`); that one identifies the certificate, and passing it as `DEVELOPMENT_TEAM` makes `xcodebuild` fail with `No Account for Team "..."` plus `No profiles for 'ru.tinyops.deepreader' were found`. When the keychain holds signing certificates for several teams, the one whose installed provisioning profile already covers `ru.tinyops.deepreader` wins. Override with `IOS_DEV_TEAM_ID` if you need a specific team.
 
-On a free Apple Development profile, the app's provisioning expires after 7
-days — just re-run `just deploy-ios` to reinstall. On first launch on device,
-trust the developer certificate once under **Settings → General → VPN & Device
-Management**.
+On a free Apple Development profile, the app's provisioning expires after 7 days; re-run `just deploy-ios` to reinstall. On first launch on device, trust the developer certificate once under **Settings > General > VPN & Device Management**.
 
-`deploy-ios` also verifies the code signature of the Capacitor xcframeworks that
-SwiftPM unpacks into `frontend/ios/DerivedData/SourcePackages/artifacts`. If a
-tool has rewritten a file inside one of them the seal breaks and Xcode fails
-with `a sealed resource is missing or invalid`; the recipe then deletes
-`SourcePackages` so SwiftPM unpacks a pristine copy. Deleting only `artifacts/`
-is not enough — `workspace-state.json` keeps claiming they are installed.
-Formatters are kept out of these trees by `frontend/.prettierignore`.
+`deploy-ios` also verifies the code signature of the Capacitor xcframeworks that SwiftPM unpacks into `frontend/ios/DerivedData/SourcePackages/artifacts`. If a tool has rewritten a file inside one of them the seal breaks and Xcode fails with `a sealed resource is missing or invalid`; the recipe then deletes `SourcePackages` so SwiftPM unpacks a pristine copy. Deleting only `artifacts/` is not enough, because `workspace-state.json` keeps claiming they are installed. Formatters are kept out of these trees by `frontend/.prettierignore`.
 
-### Android signing
+### Passkeys on iOS
 
-`deploy-android` runs `./gradlew assembleDebug` (signed with the Gradle debug
-keystore — no setup needed), then `adb install -r` + launches the app.
+Passkeys on iOS require the **Associated Domains** entitlement (`webcredentials:<domain>`), which a free Apple Development personal team cannot provision. Adding it without a paid Apple Developer Program membership makes `just deploy-ios` fail to find a matching provisioning profile.
 
-| Variable | Default | Purpose |
-|---|---|---|
-| `ANDROID_SDK_ROOT` | `$ANDROID_HOME`, else `~/Library/Android/sdk` | Where `adb` is found. |
-| `ANDROID_DEVICE_ID` | the single connected device | Target device when several are attached via `adb`. |
+The iOS wiring is therefore behind its own flag and **off by default**: every `cap sync` runs with an empty `PASSKEY_RP_ID` for the iOS pass so the entitlement is stripped and iOS keeps building on a free account. When you do have a paid membership:
 
-Bundle ID for both platforms: `ru.tinyops.deepreader`.
+1. Enable the Associated Domains capability for the app id in the Apple Developer portal.
+2. Set `PASSKEY_IOS_ENABLED=true` and `PASSKEY_IOS_APP_ID=<TeamID>.ru.tinyops.deepreader` in `.env`.
+3. Run `just cap-sync && just deploy-ios`.
 
-## First launch on a device
+Setting the flag back to `false` removes the entitlement again on the next sync.
 
-The native app has no built-in server — on first launch it lands on a
-"connect to server" screen (`/connect`) asking for your Deep Reader server URL.
-It validates the URL against `GET /api/config` before proceeding, then hands
-off to the normal login/setup flow. The URL and auth token are mirrored into
-`@capacitor/preferences` so they survive a WebView storage eviction; see
-[MOBILE-ARCH.md §6.5](../MOBILE-ARCH.md) for details.
+Until then the iOS app signs in with the password, and passkeys work on the web PWA.
 
-## Passkeys on device
+## Bundles and versions
 
-The native app can sign in with a passkey, but the OS has to be told that this
-app speaks for the server's domain — and that association is baked into the
-build, not read from the server URL the user types on `/connect`.
-
-Set `PASSKEY_RP_ID` in `.env` before syncing. `just cap-sync` passes it to
-`frontend/capacitor.config.ts`, which hands it to the Capacitor passkey plugin;
-the plugin then writes the platform wiring into `frontend/android/**` and
-`frontend/ios/**` during `npx cap sync`. Both trees are generated, so the edits
-are expected and must not be hand-maintained.
-
-The server side is the matching half — the app is only trusted if the domain
-publishes an association document, which the backend serves from
-`PASSKEY_ANDROID_PACKAGE` / `PASSKEY_ANDROID_FINGERPRINTS` / `PASSKEY_IOS_APP_ID`
-(see [DEV.md](../DEV.md#passkeys-webauthn)). It must be reachable over real
-HTTPS on the RP ID's own domain.
-
-### Android
-
-Works with the debug keystore `deploy-android` already uses. Take its
-fingerprint and put it in the **server's** `.env`:
-
-```sh
-keytool -list -v -keystore ~/.android/debug.keystore \
-    -alias androiddebugkey -storepass android -keypass android | grep SHA256
-```
-
-```
-PASSKEY_ANDROID_PACKAGE=ru.tinyops.deepreader
-PASSKEY_ANDROID_FINGERPRINTS=48:BC:5A:…
-```
-
-Restart the server, re-run `just cap-sync`, reinstall the app. Android caches
-`assetlinks.json`; if the passkey prompt does not appear, clear the Google Play
-Services storage or reinstall.
-
-### iOS — needs a paid Apple Developer account
-
-Passkeys on iOS require the **Associated Domains** entitlement
-(`webcredentials:<domain>`), which a free Apple Development personal team cannot
-provision. Adding it without a paid Apple Developer Program membership makes
-`just deploy-ios` fail to find a matching provisioning profile.
-
-The iOS wiring is therefore behind its own flag, and **off by default** — every
-`cap sync` clears `PASSKEY_RP_ID` for the iOS pass so the entitlement is stripped
-and iOS keeps building on a free account. When you do have a paid membership:
-
-1. Enable the Associated Domains capability for the app id in the Apple
-   Developer portal.
-2. Set `PASSKEY_IOS_ENABLED=true` and `PASSKEY_IOS_APP_ID=<TeamID>.ru.tinyops.deepreader`
-   in `.env`.
-3. `just cap-sync && just deploy-ios`.
-
-Setting the flag back to `false` removes the entitlement again on the next sync,
-so this is not a one-way door.
-
-Until then the iOS app signs in with the password, and passkeys work on the web
-PWA and on Android.
+Bundle id for both platforms: `ru.tinyops.deepreader`. The Android app reads `VERSION` at build time; the iOS app receives the same value from the Justfile through `package.json`. The release changelog and the version reported inside each app therefore always refer to the commit that was built.
 
 ## What's out of scope
 
-No push notifications, no background sync, no App/Play Store distribution, no
-OTA/live updates — updating the app means re-running `just deploy-ios` /
-`just deploy-android`.
+No push notifications, no App Store or Play Store distribution, and no OTA or live updates. Android syncs in the background through WorkManager; iOS syncs while it is open. Updating a sideloaded app means re-running `just deploy-android`, `just deploy-android-release`, or `just deploy-ios`.
