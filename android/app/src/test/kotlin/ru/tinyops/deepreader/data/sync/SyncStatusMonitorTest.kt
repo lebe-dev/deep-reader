@@ -162,13 +162,21 @@ class SyncStatusMonitorTest {
             scope
         )
         triggers.start(FakeLifecycleOwner())
+        awaitPeriodicRequests(scheduler)
 
+        val periodicBefore = scheduler.periodicRequests
         devicePrefs.setBackgroundSyncIntervalMinutes(60)
 
         withTimeout(TIMEOUT_MILLIS) {
+            while (scheduler.periodicRequests == periodicBefore) delay(POLL_MILLIS)
+        }
+        assertTrue(scheduler.periodicRequests > periodicBefore)
+    }
+
+    private suspend fun awaitPeriodicRequests(scheduler: FakeSyncWorkScheduler) {
+        withTimeout(TIMEOUT_MILLIS) {
             while (scheduler.periodicRequests == 0) delay(POLL_MILLIS)
         }
-        assertEquals(1, scheduler.periodicRequests)
     }
 
     private fun monitor(): SyncStatusMonitor = SyncStatusMonitor(

@@ -23,8 +23,8 @@ import ru.tinyops.deepreader.di.ApplicationScope
 
 /**
  * Starts the right background work when the app comes to the foreground, the
- * network comes back, or the operation mode changes, and reschedules the
- * periodic job when the background interval changes.
+ * network comes back, or the operation mode changes, and keeps the periodic job
+ * in step with the stored background interval.
  *
  * In server mode the trigger runs the shared sync engine. Local mode never
  * reaches the server: it wakes the on-device pipeline and translation jobs when
@@ -61,7 +61,6 @@ class SyncTriggers @Inject constructor(
             devicePrefsStore.prefs
                 .map { it.backgroundSyncIntervalMinutes }
                 .distinctUntilChanged()
-                .drop(1)
                 .collect { schedulePeriodicSyncIfServer() }
         }
         scope.launch {

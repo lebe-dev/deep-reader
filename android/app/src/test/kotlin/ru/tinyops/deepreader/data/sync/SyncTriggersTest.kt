@@ -86,6 +86,7 @@ class SyncTriggersTest {
         )
         network.isOnline.value = false
         triggers().start(TriggerOwner())
+        await { network.isOnline.subscriptionCount.value > 0 }
 
         network.isOnline.value = true
 
