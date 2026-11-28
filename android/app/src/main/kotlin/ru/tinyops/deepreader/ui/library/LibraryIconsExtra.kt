@@ -207,3 +207,48 @@ internal fun CloseGlyph(modifier: Modifier = Modifier, color: Color = LocalConte
         )
     }
 }
+
+/** A cloud with a slash: the body is only on the server. */
+@Composable
+internal fun CloudOffGlyph(modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.08f
+        val cloud = Path().apply {
+            moveTo(size.width * 0.28f, size.height * 0.76f)
+            lineTo(size.width * 0.78f, size.height * 0.76f)
+            cubicTo(
+                size.width * 0.94f,
+                size.height * 0.76f,
+                size.width * 0.96f,
+                size.height * 0.5f,
+                size.width * 0.78f,
+                size.height * 0.48f
+            )
+            cubicTo(
+                size.width * 0.74f,
+                size.height * 0.24f,
+                size.width * 0.4f,
+                size.height * 0.2f,
+                size.width * 0.3f,
+                size.height * 0.4f
+            )
+            cubicTo(
+                size.width * 0.12f,
+                size.height * 0.4f,
+                size.width * 0.1f,
+                size.height * 0.76f,
+                size.width * 0.28f,
+                size.height * 0.76f
+            )
+            close()
+        }
+        drawPath(cloud, color, style = Stroke(width = stroke, join = StrokeJoin.Round))
+        drawLine(
+            color = color,
+            start = Offset(size.width * 0.14f, size.height * 0.14f),
+            end = Offset(size.width * 0.86f, size.height * 0.86f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}

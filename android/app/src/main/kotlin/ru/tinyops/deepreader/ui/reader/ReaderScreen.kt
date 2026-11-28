@@ -6,6 +6,7 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -18,20 +19,24 @@ import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
@@ -45,6 +50,7 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -189,6 +195,7 @@ private fun ReaderScreenContent(
         onOpenMenu = { menuOpen = true },
         onDismissMenu = { menuOpen = false },
         onReEnrich = viewModel::reEnrich,
+        onRetryEnrichment = viewModel::retryEnrichment,
         onToggleRead = {
             val isRead = state.article.progress?.isRead == true
             viewModel.markRead(!isRead)
@@ -371,6 +378,9 @@ private fun ReaderLayout(
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             if (!chrome.fullscreen) ReaderTopBar(title = state.article.title, state = state, chrome = chrome)
+            state.banner?.let { banner ->
+                ReaderBannerStrip(banner = banner, onRetry = chrome.onRetryEnrichment)
+            }
             when (val load = state.load) {
                 is ReaderLoad.Ready -> ReaderBody(
                     state = state,
@@ -453,7 +463,7 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
     val canPublish = chrome.onPublish != null && isEnriched
     DropdownMenu(expanded = expanded, onDismissRequest = chrome.onDismissMenu) {
         SectionLabel(text = stringResource(R.string.reader_menu_translation))
-        ReEnrichItems(chrome = chrome, canTopUp = canTopUp)
+        ReEnrichItems(chrome = chrome, canTopUp = canTopUp, offline = !state.online)
         HorizontalDivider()
         SectionLabel(text = stringResource(R.string.reader_menu_reading))
         ReadingItems(
@@ -489,9 +499,10 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
 }
 
 @Composable
-private fun ReEnrichItems(chrome: ReaderChromeUi, canTopUp: Boolean) {
+private fun ReEnrichItems(chrome: ReaderChromeUi, canTopUp: Boolean, offline: Boolean) {
     DropdownMenuItem(
         text = { Text(text = stringResource(R.string.reader_reenrich_full)) },
+        enabled = !offline,
         onClick = {
             chrome.onDismissMenu()
             chrome.onReEnrich(ReEnrichMode.FULL)
@@ -630,6 +641,50 @@ private fun ReaderListItemContent(item: ReaderListItem, state: ReaderUiState, ui
 }
 
 @Composable
+private fun ReaderBannerStrip(banner: ReaderBanner, onRetry: () -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    val failed = banner is ReaderBanner.EnrichFailed
+    val container = if (failed) colors.errorContainer else colors.secondaryContainer
+    val content = if (failed) colors.onErrorContainer else colors.onSecondaryContainer
+    Surface(color = container, modifier = Modifier.fillMaxWidth()) {
+        Row(
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            if (banner is ReaderBanner.Processing && !banner.queued) {
+                val dot = Modifier.size(6.dp).clip(CircleShape).background(colors.primary)
+                Box(modifier = dot)
+                Spacer(Modifier.width(8.dp))
+            }
+            Text(
+                text = bannerText(banner),
+                style = MaterialTheme.typography.bodySmall,
+                color = content,
+                modifier = Modifier.weight(1f)
+            )
+            if (failed) {
+                TextButton(
+                    onClick = onRetry,
+                    colors = ButtonDefaults.textButtonColors(contentColor = content)
+                ) {
+                    Text(text = stringResource(R.string.reader_retry))
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun bannerText(banner: ReaderBanner): String = when (banner) {
+    is ReaderBanner.Processing -> when {
+        banner.queued -> stringResource(R.string.reader_banner_queued)
+        banner.stage.isNotBlank() -> banner.stage
+        else -> stringResource(R.string.reader_processing)
+    }
+    ReaderBanner.EnrichFailed -> stringResource(R.string.reader_banner_failed)
+}
+
+@Composable
 private fun ReaderStatusScreen(
     load: ReaderLoad,
     onBack: () -> Unit,
@@ -644,6 +699,7 @@ private fun ReaderStatusScreen(
         when (load) {
             is ReaderLoad.Loading -> LoadingStatus()
             is ReaderLoad.Offline -> OfflineStatus(onBack = onBack)
+            is ReaderLoad.Queued -> QueuedStatus(onBack = onBack)
             is ReaderLoad.Processing -> ProcessingStatus(load = load, onBack = onBack)
             is ReaderLoad.Stalled -> StalledStatus(onBack = onBack, onRetry = onRetry)
             is ReaderLoad.Failed -> FailedStatus(load = load, onBack = onBack, onRetry = onRetry)
@@ -663,6 +719,16 @@ private fun LoadingStatus() {
 private fun OfflineStatus(onBack: () -> Unit) {
     StatusTitle(text = stringResource(R.string.reader_offline_title))
     StatusBody(text = stringResource(R.string.reader_offline_body))
+    Spacer(Modifier.height(24.dp))
+    Button(onClick = onBack) {
+        Text(text = stringResource(R.string.reader_back_to_library))
+    }
+}
+
+@Composable
+private fun QueuedStatus(onBack: () -> Unit) {
+    StatusTitle(text = stringResource(R.string.reader_queued_title))
+    StatusBody(text = stringResource(R.string.reader_queued_body))
     Spacer(Modifier.height(24.dp))
     Button(onClick = onBack) {
         Text(text = stringResource(R.string.reader_back_to_library))
@@ -791,6 +857,7 @@ private data class ReaderChromeUi(
     val onOpenMenu: () -> Unit,
     val onDismissMenu: () -> Unit,
     val onReEnrich: (String) -> Unit,
+    val onRetryEnrichment: () -> Unit,
     val onToggleRead: () -> Unit,
     val onResetProgress: () -> Unit,
     val onShowLegend: () -> Unit,

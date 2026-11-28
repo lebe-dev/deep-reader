@@ -57,6 +57,9 @@ private fun noticeText(notice: SettingsNotice): String = when (notice) {
     SettingsNotice.CacheCleared -> stringResource(R.string.settings_cache_cleared)
     SettingsNotice.SignedOut -> stringResource(R.string.settings_signed_out)
     SettingsNotice.ServerSwitched -> stringResource(R.string.settings_server_switched)
+    is SettingsNotice.OfflineDownloaded -> stringResource(R.string.settings_offline_downloaded, notice.count)
+    SettingsNotice.OfflineDownloadOffline -> stringResource(R.string.settings_offline_download_offline)
+    SettingsNotice.OfflineDownloadFailed -> stringResource(R.string.settings_offline_download_failed)
     is SettingsNotice.InvalidInput -> invalidInputText(notice.input)
 }
 
@@ -73,6 +76,8 @@ private fun SettingsNotice.isProblem(): Boolean = when (this) {
     SettingsNotice.SyncOffline,
     SettingsNotice.SyncFailed,
     SettingsNotice.ConnectionFailed,
+    SettingsNotice.OfflineDownloadOffline,
+    SettingsNotice.OfflineDownloadFailed,
     is SettingsNotice.InvalidInput -> true
     else -> false
 }

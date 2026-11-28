@@ -284,14 +284,15 @@ class ReaderViewModelTest {
     }
 
     @Test
-    fun aQueuedReEnrichKeepsPollingPastAnEnrichedSnapshot() = runTest(dispatcher) {
+    fun aQueuedReEnrichKeepsTheBodyAndPollsPastAnEnrichedSnapshot() = runTest(dispatcher) {
         seedPayload()
         start()
         awaitState { it.load is ReaderLoad.Ready }
 
         viewModel.reEnrich(ReEnrichMode.FULL)
-        val processing = awaitState { it.load is ReaderLoad.Processing }
-        assertIs<ReaderLoad.Processing>(processing.load)
+        val processing = awaitState { it.banner is ReaderBanner.Processing }
+        assertIs<ReaderLoad.Ready>(processing.load)
+        assertEquals(ARTICLE_ID, processing.article.payload?.id)
         val queued = database.outboxDao().getByKind(OutboxKind.REENRICH)
         assertEquals(1, queued.size)
         assertTrue(syncEngine.isReEnrichPending(ARTICLE_ID))
@@ -302,7 +303,7 @@ class ReaderViewModelTest {
             runCurrent()
         }
         assertEquals(0, harness.server.requestCount)
-        assertIs<ReaderLoad.Processing>(viewModel.state.value.load)
+        assertIs<ReaderLoad.Ready>(viewModel.state.value.load)
 
         database.outboxDao().deleteByIds(queued.map { it.id })
         assertFalse(syncEngine.isReEnrichPending(ARTICLE_ID))
@@ -312,6 +313,93 @@ class ReaderViewModelTest {
         val ready = awaitState { it.load is ReaderLoad.Ready }
         assertEquals(ARTICLE_ID, ready.article.payload?.id)
         assertEquals("no-store", harness.takeRequest().getHeader("Cache-Control"))
+    }
+
+    @Test
+    fun rawCachedTextOpensBeforeEnrichmentCompletesWithVocabularyOverlays() = runTest(dispatcher) {
+        seedRawPayload(ArticleStatus.FETCHED)
+        seedVocabWord(lemma = "fox", translation = "лиса")
+        start()
+
+        val state = awaitState { it.load is ReaderLoad.Ready }
+        assertEquals(ARTICLE_ID, state.article.payload?.id)
+        assertTrue(state.items.isNotEmpty())
+        val banner = assertIs<ReaderBanner.Processing>(state.banner)
+        assertFalse(banner.queued)
+
+        viewModel.onTokenTap(2)
+        val word = assertIs<PopoverContent.Word>(awaitOverlays { it.popover != null }.popover?.content)
+        assertTrue(word.fromVocab)
+        assertEquals("лиса", word.translation)
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun queuedArticleWithoutABodyReportsTheQueueInsteadOfOffline() = runTest(dispatcher) {
+        database.articleMetaDao().upsert(articleMetaEntity(ARTICLE_ID, status = ArticleStatus.QUEUED))
+        networkMonitor.isOnline.value = false
+        start()
+
+        val queued = assertIs<ReaderLoad.Queued>(awaitState { it.load is ReaderLoad.Queued }.load)
+        assertEquals(ArticleStatus.QUEUED, queued.status)
+    }
+
+    @Test
+    fun enrichedArticleWithoutABodyStaysOffline() = runTest(dispatcher) {
+        database.articleMetaDao().upsert(articleMetaEntity(ARTICLE_ID, status = ArticleStatus.ENRICHED))
+        networkMonitor.isOnline.value = false
+        start()
+
+        awaitState { it.load is ReaderLoad.Offline }
+    }
+
+    @Test
+    fun fullReEnrichIsIgnoredOfflineAndKeepsTheBody() = runTest(dispatcher) {
+        seedPayload()
+        networkMonitor.isOnline.value = false
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.reEnrich(ReEnrichMode.FULL)
+        runCurrent()
+
+        assertEquals(0, database.outboxDao().count())
+        assertEquals(ArticleStatus.ENRICHED, database.articleMetaDao().getById(ARTICLE_ID)?.status)
+        assertEquals(ARTICLE_ID, database.articlePayloadDao().getById(ARTICLE_ID)?.id)
+    }
+
+    @Test
+    fun topUpOfflineKeepsTheBodyAndBannersTheQueuedStage() = runTest(dispatcher) {
+        seedPayload()
+        networkMonitor.isOnline.value = false
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.reEnrich(ReEnrichMode.TOPUP)
+
+        val state = awaitState { (it.banner as? ReaderBanner.Processing)?.queued == true }
+        assertEquals(ArticleStatus.TOPUP_QUEUED, database.articleMetaDao().getById(ARTICLE_ID)?.status)
+        assertEquals(ARTICLE_ID, database.articlePayloadDao().getById(ARTICLE_ID)?.id)
+        assertIs<ReaderLoad.Ready>(state.load)
+        assertEquals(listOf(OutboxKind.REENRICH), database.outboxDao().getAll().map { it.kind })
+        viewModel.viewModelScope.cancel()
+    }
+
+    @Test
+    fun failedEnrichmentKeepsTheRawTextAndOffersRetry() = runTest(dispatcher) {
+        database.articleMetaDao().upsert(articleMetaEntity(ARTICLE_ID, status = ArticleStatus.ENRICH_FAILED))
+        database.articlePayloadDao().upsert(rawPayloadEntity(ArticleStatus.FETCHED))
+        start()
+
+        val state = awaitState { it.banner is ReaderBanner.EnrichFailed }
+        assertIs<ReaderLoad.Ready>(state.load)
+        assertTrue(state.items.isNotEmpty())
+
+        viewModel.retryEnrichment()
+
+        awaitOutbox(OutboxKind.RETRY) { it.isNotEmpty() }
+        assertEquals(ArticleStatus.FETCHED, database.articleMetaDao().getById(ARTICLE_ID)?.status)
+        viewModel.viewModelScope.cancel()
     }
 
     @Test
@@ -417,6 +505,14 @@ class ReaderViewModelTest {
         )
         database.articlePayloadDao().upsert(payloadEntity())
     }
+
+    private suspend fun seedRawPayload(status: String) {
+        database.articleMetaDao().upsert(articleMetaEntity(ARTICLE_ID, status = status))
+        database.articlePayloadDao().upsert(rawPayloadEntity(status))
+    }
+
+    private fun rawPayloadEntity(status: String): ArticlePayloadEntity =
+        payloadEntity().copy(status = status, enrichment = null, enrichmentCoverage = 0.0)
 
     private suspend fun seedVocabWord(lemma: String, translation: String) {
         database.vocabDao().upsert(

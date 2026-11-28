@@ -20,12 +20,16 @@ import ru.tinyops.deepreader.core.library.isDiscussion
 import ru.tinyops.deepreader.core.library.readingProgressPercent
 import ru.tinyops.deepreader.core.library.sortLibrary
 import ru.tinyops.deepreader.core.model.ArticleMeta
+import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.RawResponse
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.safeApiCall
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.OutboxEntity
+import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
 import ru.tinyops.deepreader.data.db.SyncStateEntity
 import ru.tinyops.deepreader.data.repo.ArticleRepository
@@ -41,12 +45,28 @@ data class LibraryItem(
     val article: ArticleMeta,
     val isRead: Boolean,
     /** Furthest reading position as a percentage in [0, 100]. */
-    val progressPercent: Int
+    val progressPercent: Int,
+    /** The article body is cached on this device and readable without a connection. */
+    val isCachedOffline: Boolean,
+    /** A cached body exists while enrichment has not finished, so it opens as raw text. */
+    val canReadRaw: Boolean
+)
+
+/** A queued add that has no article on the server yet. */
+data class PendingItem(
+    /** Outbox row id, which the cancel action removes. */
+    val outboxId: Long,
+    val url: String,
+    val title: String,
+    /** Body excerpt for a pasted text; the URL itself for a link. */
+    val preview: String
 )
 
 /** Everything the library screen renders. */
 data class LibraryUiState(
     val items: List<LibraryItem> = emptyList(),
+    /** Adds queued while offline, shown above the synced articles. */
+    val pendingItems: List<PendingItem> = emptyList(),
     /** Size of the unfiltered library, which separates the empty and filtered-empty states. */
     val totalCount: Int = 0,
     val filter: LibraryFilter = LibraryFilter.ALL,
@@ -97,18 +117,26 @@ class LibraryViewModel @Inject constructor(
         LibraryChrome(selected, dismissed, busy)
     }
 
-    val state: StateFlow<LibraryUiState> = combine(
+    private val library = combine(
         articles.articles,
         database.progressDao().observeAll(),
+        articles.observeCachedArticleIds()
+    ) { rows, progress, cachedIds -> LibraryData(rows, progress, cachedIds) }
+
+    val state: StateFlow<LibraryUiState> = combine(
+        library,
         database.syncStateDao().observe(),
         syncStatusMonitor.status,
+        database.outboxDao().observeAll(),
         chrome
-    ) { rows, progress, syncState, syncStatus, chrome ->
+    ) { data, syncState, syncStatus, outbox, chrome ->
         buildLibraryState(
-            articles = rows,
-            progress = progress,
+            articles = data.articles,
+            progress = data.progress,
+            cachedIds = data.cachedIds,
             syncState = syncState,
             syncStatus = syncStatus,
+            outbox = outbox,
             chrome = chrome
         )
     }.stateIn(viewModelScope + Dispatchers.Default, SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS), LibraryUiState())
@@ -131,6 +159,11 @@ class LibraryViewModel @Inject constructor(
 
     fun addText(text: String, title: String, url: String) {
         viewModelScope.launch { addTextNow(text, title, url) }
+    }
+
+    /** Removes a queued add before it reaches the server. */
+    fun cancelPendingAdd(outboxId: Long) {
+        viewModelScope.launch { cancelPendingAddNow(outboxId) }
     }
 
     fun setPinned(id: String, pinned: Boolean) {
@@ -190,6 +223,8 @@ class LibraryViewModel @Inject constructor(
         articles.addText(text = body, title = title.trim(), url = url.trim())
     }
 
+    internal suspend fun cancelPendingAddNow(outboxId: Long) = articles.cancelPendingAdd(outboxId)
+
     internal suspend fun setPinnedNow(id: String, pinned: Boolean) = articles.setPinned(id, pinned)
 
     internal suspend fun setReadNow(id: String, isRead: Boolean) = articles.setRead(id, isRead)
@@ -216,17 +251,27 @@ internal data class LibraryChrome(
     val refreshing: Boolean
 )
 
+internal data class LibraryData(
+    val articles: List<ArticleMeta>,
+    val progress: List<ProgressEntity>,
+    val cachedIds: Set<String>
+)
+
 /**
  * Projects the database snapshot into the screen state.
  *
  * The list keeps the newest article first within each sorting group because the
- * DAO already orders by creation time descending and the sort is stable.
+ * DAO already orders by creation time descending and the sort is stable. Queued
+ * adds are projected from the outbox, so the library can show them before the
+ * server assigns an article id.
  */
 internal fun buildLibraryState(
     articles: List<ArticleMeta>,
     progress: List<ProgressEntity>,
+    cachedIds: Set<String>,
     syncState: SyncStateEntity?,
     syncStatus: SyncStatus,
+    outbox: List<OutboxEntity>,
     chrome: LibraryChrome
 ): LibraryUiState {
     val readIds = progress.filter { it.isRead }.map { it.articleId }.toSet()
@@ -238,16 +283,25 @@ internal fun buildLibraryState(
         val progressPercent = positionById[article.id]?.let { position ->
             readingProgressPercent(position = position, tokenCount = article.tokenCount)
         } ?: 0
+        val isCachedOffline = article.id in cachedIds
         LibraryItem(
             article = article,
             isRead = article.id in readIds,
-            progressPercent = progressPercent
+            progressPercent = progressPercent,
+            isCachedOffline = isCachedOffline,
+            canReadRaw = isCachedOffline && article.status in RawReadableStatuses
         )
+    }
+    val pendingItems = if (effectiveFilter == LibraryFilter.DISCUSSIONS) {
+        emptyList()
+    } else {
+        projectPendingAdds(outbox)
     }
     val threshold = syncState?.settings?.markdownWarnThreshold ?: SettingsDefaults.MARKDOWN_WARN_THRESHOLD
     val budget = markdownBudgetStatus(syncState?.markdownBudget, threshold)
     return LibraryUiState(
         items = items,
+        pendingItems = pendingItems,
         totalCount = articles.size,
         filter = effectiveFilter,
         hasDiscussions = hasDiscussions,
@@ -260,6 +314,25 @@ internal fun buildLibraryState(
     )
 }
 
+/** Queued add rows without an article yet, in enqueue order. */
+internal fun projectPendingAdds(entries: List<OutboxEntity>): List<PendingItem> = entries.mapNotNull { entry ->
+    when (val payload = runCatching { OutboxPayloads.decode(entry.payloadJson) }.getOrNull()) {
+        is OutboxPayload.AddArticle -> PendingItem(
+            outboxId = entry.id,
+            url = payload.url,
+            title = "",
+            preview = payload.url
+        )
+        is OutboxPayload.AddText -> PendingItem(
+            outboxId = entry.id,
+            url = payload.url,
+            title = payload.title,
+            preview = payload.text.take(PENDING_PREVIEW_CHARS).trim()
+        )
+        else -> null
+    }
+}
+
 /** A dismissal holds until the UTC day changes or the remaining count drops further. */
 internal fun budgetBannerVisible(status: MarkdownBudgetStatus, dismissal: BannerDismissal?, day: String): Boolean {
     if (status.level == MarkdownBudgetLevel.HIDDEN) return false
@@ -268,3 +341,13 @@ internal fun budgetBannerVisible(status: MarkdownBudgetStatus, dismissal: Banner
 }
 
 private fun utcDay(): String = LocalDate.now(ZoneOffset.UTC).toString()
+
+/** Statuses whose cached body is readable before enrichment completes. */
+internal val RawReadableStatuses = setOf(
+    ArticleStatus.FETCHED,
+    ArticleStatus.ENRICHING,
+    ArticleStatus.TOPUP_QUEUED,
+    ArticleStatus.ENRICH_FAILED
+)
+
+private const val PENDING_PREVIEW_CHARS = 160

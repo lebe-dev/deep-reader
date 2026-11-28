@@ -38,6 +38,7 @@ import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
+import ru.tinyops.deepreader.data.sync.articlePayloadEntity
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 
 @RunWith(RobolectricTestRunner::class)
@@ -214,6 +215,60 @@ class LibraryViewModelTest {
 
         setBudget(remaining = 3, threshold = 5)
         assertTrue(awaitState { it.budget.remaining == 3 }.budgetBannerVisible)
+    }
+
+    @Test
+    fun marksCachedBodiesAndAllowsReadingRawCachedText() = runBlocking {
+        insert("cached", createdAt = "2026-01-03T00:00:00Z")
+        insert("raw", createdAt = "2026-01-02T00:00:00Z", status = ArticleStatus.FETCHED)
+        insert("remote", createdAt = "2026-01-01T00:00:00Z")
+        harness.database.articlePayloadDao().upsert(articlePayloadEntity("cached"))
+        harness.database.articlePayloadDao().upsert(articlePayloadEntity("raw"))
+
+        val state = awaitState {
+            it.items.size == 3 && it.items.any { item -> item.article.id == "cached" && item.isCachedOffline }
+        }
+
+        val byId = state.items.associateBy { it.article.id }
+        assertTrue(byId.getValue("cached").isCachedOffline)
+        assertFalse(byId.getValue("cached").canReadRaw)
+        assertTrue(byId.getValue("raw").isCachedOffline)
+        assertTrue(byId.getValue("raw").canReadRaw)
+        assertFalse(byId.getValue("remote").isCachedOffline)
+        assertFalse(byId.getValue("remote").canReadRaw)
+    }
+
+    @Test
+    fun projectsQueuedAddsAsPendingCardsAndCancelsThem() = runBlocking {
+        network.isOnline.value = false
+
+        viewModel.addUrlNow("https://example.com/post")
+        viewModel.addTextNow(text = "A pasted body", title = "Pasted", url = "")
+
+        val state = awaitState { it.pendingItems.size == 2 }
+        assertEquals("https://example.com/post", state.pendingItems[0].url)
+        assertEquals("https://example.com/post", state.pendingItems[0].preview)
+        assertEquals("Pasted", state.pendingItems[1].title)
+        assertEquals("A pasted body", state.pendingItems[1].preview)
+
+        viewModel.cancelPendingAddNow(state.pendingItems[0].outboxId)
+
+        val remaining = awaitState { it.pendingItems.size == 1 }
+        assertEquals("Pasted", remaining.pendingItems.single().title)
+        assertEquals(listOf(OutboxKind.ADD_TEXT), queuedKinds())
+    }
+
+    @Test
+    fun hidesQueuedAddsUnderTheDiscussionFilter() = runBlocking {
+        insert("thread", createdAt = "2026-01-01T00:00:00Z", sourceType = SourceType.COMMENTS)
+        viewModel.addUrlNow("https://example.com/post")
+        awaitState { it.pendingItems.size == 1 }
+
+        viewModel.selectFilter(LibraryFilter.DISCUSSIONS)
+
+        val state = awaitState { it.filter == LibraryFilter.DISCUSSIONS }
+        assertTrue(state.pendingItems.isEmpty())
+        assertEquals(listOf("thread"), state.items.map { it.article.id })
     }
 
     @Test

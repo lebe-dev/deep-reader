@@ -43,6 +43,10 @@ class ArticleRepository @Inject constructor(
     fun observePayload(id: String): Flow<ArticlePayload?> =
         database.articlePayloadDao().observeById(id).map { it?.toModel() }
 
+    /** Ids of articles whose body is cached and can be read without a connection. */
+    fun observeCachedArticleIds(): Flow<Set<String>> =
+        database.articlePayloadDao().observeCachedIds().map { ids -> ids.toSet() }
+
     fun observeProgress(articleId: String): Flow<Progress?> =
         database.progressDao().observeById(articleId).map { it?.toModel() }
 
@@ -87,6 +91,19 @@ class ArticleRepository @Inject constructor(
         outboxWriter.enqueue(OutboxKind.ADD_TEXT, OutboxPayload.AddText(text = text, title = title, url = url))
     }
 
+    /**
+     * Drops a queued add that has not reached the server yet.
+     *
+     * Only add entries are cancellable; other outbox rows belong to actions on
+     * articles that already exist.
+     */
+    suspend fun cancelPendingAdd(outboxId: Long) {
+        val entry = database.outboxDao().getAll().firstOrNull { it.id == outboxId } ?: return
+        if (entry.kind == OutboxKind.ADD_ARTICLE || entry.kind == OutboxKind.ADD_TEXT) {
+            database.outboxDao().deleteById(outboxId)
+        }
+    }
+
     suspend fun setPinned(id: String, pinned: Boolean) {
         database.withTransaction {
             database.articleMetaDao().setPinned(id, pinned)
@@ -123,20 +140,24 @@ class ArticleRepository @Inject constructor(
     }
 
     /**
-     * Queues a re-enrichment and drops the cached body.
+     * Queues a re-enrichment and keeps the cached body readable.
      *
-     * The server keeps the enrichment version on a re-run, so the cached
-     * payload would otherwise survive the change and keep showing the old
-     * translation.
+     * The previous payload stays until the refreshed one arrives, so the reader
+     * keeps showing the current translation while the server works. A top-up
+     * reports its queued state through [ArticleStatus.TOPUP_QUEUED]; a full run
+     * restarts from [ArticleStatus.FETCHED].
      */
     suspend fun reEnrich(id: String, mode: String) {
         database.withTransaction {
             val meta = database.articleMetaDao().getById(id)
             if (meta != null) {
-                val status = if (mode == ReEnrichMode.TOPUP) ArticleStatus.ENRICHING else ArticleStatus.FETCHED
+                val status = if (mode == ReEnrichMode.TOPUP) {
+                    ArticleStatus.TOPUP_QUEUED
+                } else {
+                    ArticleStatus.FETCHED
+                }
                 database.articleMetaDao().upsert(meta.copy(status = status))
             }
-            database.localStoreDao().deletePayloads(listOf(id))
             outboxWriter.insertOnly(OutboxKind.REENRICH, OutboxPayload.ReEnrich(id = id, mode = mode))
         }
         outboxWriter.scheduleDrain()

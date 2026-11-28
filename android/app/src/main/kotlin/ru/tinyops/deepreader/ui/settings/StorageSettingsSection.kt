@@ -34,6 +34,7 @@ internal fun StorageSettingsSection(
             description = stringResource(R.string.settings_storage_description)
         )
         StorageMetricsCard(state)
+        OfflineDownloadCard(state = state, onEvent = onEvent)
         SettingsGroupCard {
             SettingsLabel(stringResource(R.string.settings_storage_clear))
             SettingsHint(stringResource(R.string.settings_storage_clear_hint))
@@ -78,6 +79,37 @@ internal fun StorageSettingsSection(
             },
             onDismiss = { confirmingResync = false }
         )
+    }
+}
+
+@Composable
+private fun OfflineDownloadCard(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
+    SettingsGroupCard {
+        SettingsLabel(stringResource(R.string.settings_storage_download))
+        SettingsHint(stringResource(R.string.settings_storage_download_hint))
+        OutlinedButton(
+            onClick = { onEvent(SettingsEvent.Storage.DownloadAllOffline) },
+            enabled = state.task == null && state.storage.loaded
+        ) {
+            Text(
+                text = stringResource(
+                    if (state.task == SettingsTask.DOWNLOAD_OFFLINE) {
+                        R.string.settings_storage_downloading
+                    } else {
+                        R.string.settings_storage_download
+                    }
+                )
+            )
+        }
+        state.offlineDownload?.let { progress ->
+            SettingsHint(
+                stringResource(
+                    R.string.settings_storage_download_progress,
+                    progress.done,
+                    progress.total
+                )
+            )
+        }
     }
 }
 
