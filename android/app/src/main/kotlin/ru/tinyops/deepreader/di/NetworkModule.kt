@@ -31,6 +31,16 @@ annotation class PlainOkHttpClient
 @Retention(AnnotationRetention.BINARY)
 annotation class ApiOkHttpClient
 
+/**
+ * The OkHttp client for remote audio transcription endpoints.
+ *
+ * It carries no Deep Reader interceptors, no cache, and timeouts sized for long
+ * Whisper jobs on a mobile network.
+ */
+@Qualifier
+@Retention(AnnotationRetention.BINARY)
+annotation class AudioTranscriptionOkHttpClient
+
 /** HTTP stack: OkHttp clients, JSON, and the Retrofit API. */
 @Module
 @InstallIn(SingletonComponent::class)
@@ -39,6 +49,9 @@ object NetworkModule {
     private const val CONNECT_TIMEOUT_SECONDS = 15L
     private const val READ_TIMEOUT_SECONDS = 60L
     private const val WRITE_TIMEOUT_SECONDS = 60L
+    private const val AUDIO_CONNECT_TIMEOUT_SECONDS = 30L
+    private const val AUDIO_WRITE_TIMEOUT_SECONDS = 120L
+    private const val AUDIO_READ_TIMEOUT_SECONDS = 240L
 
     @Provides
     @Singleton
@@ -56,6 +69,15 @@ object NetworkModule {
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
+
+    @Provides
+    @Singleton
+    @AudioTranscriptionOkHttpClient
+    fun provideAudioTranscriptionOkHttpClient(): OkHttpClient = OkHttpClient.Builder()
+        .connectTimeout(AUDIO_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .writeTimeout(AUDIO_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .readTimeout(AUDIO_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .build()
 
     @Provides
