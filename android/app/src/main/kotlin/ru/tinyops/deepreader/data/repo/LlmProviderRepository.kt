@@ -7,23 +7,42 @@ import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.LlmProviderUpdateRequest
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.safeApiCall
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
+import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 
 /**
- * LLM connection profiles.
+ * Model provider profiles, routed by the current operation mode.
  *
- * Providers are edited only while online and their API keys never enter the
- * outbox, so these calls go straight to the server.
+ * Standalone mode reads and writes the on-device profile table, so provider
+ * editing works offline. Server mode keeps the calls online-only: keys never
+ * enter the outbox, so a queued write could not be replayed safely.
  */
 @Singleton
-class LlmProviderRepository @Inject constructor(private val api: DeepReaderApi) {
-    suspend fun list(): List<LlmProvider> = safeApiCall { api.listLlmProviders() }.providers
+class LlmProviderRepository @Inject constructor(
+    private val api: DeepReaderApi,
+    private val authStore: EncryptedAuthStore,
+    private val localStore: LocalLlmProviderStore
+) {
+    suspend fun list(): List<LlmProvider> =
+        if (isLocal()) localStore.list() else safeApiCall { api.listLlmProviders() }.providers
 
-    suspend fun create(request: LlmProviderCreateRequest): LlmProvider = safeApiCall { api.createLlmProvider(request) }
+    suspend fun create(request: LlmProviderCreateRequest): LlmProvider =
+        if (isLocal()) localStore.create(request) else safeApiCall { api.createLlmProvider(request) }
 
-    suspend fun update(id: String, request: LlmProviderUpdateRequest): LlmProvider =
+    suspend fun update(id: String, request: LlmProviderUpdateRequest): LlmProvider = if (isLocal()) {
+        localStore.update(id, request)
+    } else {
         safeApiCall { api.updateLlmProvider(id, request) }
+    }
 
-    suspend fun delete(id: String) = safeApiCall { api.deleteLlmProvider(id) }
+    suspend fun delete(id: String) {
+        if (isLocal()) localStore.delete(id) else safeApiCall { api.deleteLlmProvider(id) }
+    }
 
-    suspend fun activate(id: String) = safeApiCall { api.activateLlmProvider(id) }
+    suspend fun activate(id: String) {
+        if (isLocal()) localStore.activate(id) else safeApiCall { api.activateLlmProvider(id) }
+    }
+
+    private suspend fun isLocal(): Boolean = authStore.snapshot().mode == AppMode.LOCAL
 }

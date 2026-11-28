@@ -89,6 +89,41 @@ class DevicePrefsStoreTest {
     }
 
     @Test
+    fun localPipelineDefaultsMatchTheDocumentedValues() = runTest {
+        val defaults = store.current()
+        assertTrue(defaults.localMarkdownNewEnabled)
+        assertEquals("https://markdown.new", defaults.localMarkdownBaseUrl)
+        assertEquals(500, defaults.localMarkdownDailyLimit)
+        assertTrue(defaults.localNormalizeEnabled)
+        assertEquals(400, defaults.localChunkTokensDefault)
+        assertEquals(3, defaults.localMaxRetries)
+        assertEquals(120, defaults.localRequestTimeoutSeconds)
+    }
+
+    @Test
+    fun localPipelineSettersPersistAcrossStoreInstances() = runTest {
+        store.setLocalMarkdownNewEnabled(false)
+        store.setLocalMarkdownBaseUrl("https://mirror.example/md")
+        store.setLocalMarkdownDailyLimit(50)
+        store.setLocalNormalizeEnabled(false)
+        store.setLocalChunkTokensDefault(800)
+        store.setLocalMaxRetries(5)
+        store.setLocalRequestTimeoutSeconds(30)
+
+        scope.cancel()
+        store = DevicePrefsStore(newDataStore())
+
+        val prefs = store.current()
+        assertEquals(false, prefs.localMarkdownNewEnabled)
+        assertEquals("https://mirror.example/md", prefs.localMarkdownBaseUrl)
+        assertEquals(50, prefs.localMarkdownDailyLimit)
+        assertEquals(false, prefs.localNormalizeEnabled)
+        assertEquals(800, prefs.localChunkTokensDefault)
+        assertEquals(5, prefs.localMaxRetries)
+        assertEquals(30, prefs.localRequestTimeoutSeconds)
+    }
+
+    @Test
     fun prefsFlowEmitsEachUpdate() = runTest {
         store.prefs.test {
             assertEquals(DevicePrefs(), awaitItem())

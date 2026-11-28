@@ -7,10 +7,14 @@ import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
 
 /** Model provider profiles available in standalone mode. */
+@Suppress("TooManyFunctions")
 @Dao
 abstract class LocalProviderDao {
     @Query("SELECT * FROM local_providers ORDER BY created_at ASC")
     abstract fun observeAll(): Flow<List<LocalProviderEntity>>
+
+    @Query("SELECT * FROM local_providers ORDER BY created_at ASC")
+    abstract suspend fun list(): List<LocalProviderEntity>
 
     @Query("SELECT * FROM local_providers WHERE id = :id")
     abstract suspend fun getById(id: String): LocalProviderEntity?
@@ -26,6 +30,24 @@ abstract class LocalProviderDao {
 
     @Query("DELETE FROM local_providers WHERE id = :id")
     abstract suspend fun deleteById(id: String)
+
+    @Query(
+        "UPDATE local_providers SET is_active = 1 " +
+            "WHERE id = (SELECT id FROM local_providers ORDER BY created_at DESC, id DESC LIMIT 1)"
+    )
+    abstract suspend fun promoteNewest()
+
+    /**
+     * Removes [id] and promotes the newest remaining provider when the deleted
+     * one was active, so a usable provider always stays active while any
+     * provider remains.
+     */
+    @Transaction
+    open suspend fun deleteAndPromote(id: String) {
+        val wasActive = getById(id)?.isActive ?: return
+        deleteById(id)
+        if (wasActive) promoteNewest()
+    }
 
     @Query("UPDATE local_providers SET is_active = 0 WHERE is_active = 1")
     abstract suspend fun deactivateAll()

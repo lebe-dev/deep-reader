@@ -16,6 +16,7 @@ import ru.tinyops.deepreader.core.model.ServerInfo
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsLimits
 import ru.tinyops.deepreader.core.model.SettingsPatch
+import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.repo.LlmProviderRepository
@@ -46,12 +47,12 @@ enum class LlmPromptKind {
         ENRICHMENT -> SettingsPatch(enrichmentPrompt = value)
     }
 
-    /** Built-in default shown by the editor when [serverInfo] is available. */
+    /** Built-in default the editor shows; [PipelineDefaults] apply when the server is absent or blank. */
     internal fun defaultFrom(serverInfo: ServerInfo?): String = when (this) {
-        NORMALIZE -> serverInfo?.normalizePromptDefault.orEmpty()
-        TRANSLATE -> serverInfo?.translatePromptDefault.orEmpty()
-        SUMMARY -> serverInfo?.summaryPromptDefault.orEmpty()
-        ENRICHMENT -> serverInfo?.enrichmentPromptDefault.orEmpty()
+        NORMALIZE -> serverInfo?.normalizePromptDefault.orFallback(PipelineDefaults.DEFAULT_NORMALIZE_PROMPT)
+        TRANSLATE -> serverInfo?.translatePromptDefault.orFallback(PipelineDefaults.DEFAULT_TRANSLATE_PROMPT)
+        SUMMARY -> serverInfo?.summaryPromptDefault.orFallback(PipelineDefaults.DEFAULT_SUMMARY_PROMPT)
+        ENRICHMENT -> serverInfo?.enrichmentPromptDefault.orFallback(PipelineDefaults.DEFAULT_ENRICHMENT_PROMPT)
     }
 }
 
@@ -446,6 +447,9 @@ private fun List<LlmProvider>.withProvider(saved: LlmProvider): List<LlmProvider
         deactivated.toMutableList().apply { this[existing] = saved }
     }
 }
+
+/** Uses the built-in pipeline default when the server does not describe one. */
+private fun String?.orFallback(fallback: String): String = if (isNullOrBlank()) fallback else this
 
 /** OpenRouter's OpenAI-compatible base URL, offered as a one-tap fill. */
 private const val OPENROUTER_BASE_URL = "https://openrouter.ai/api/v1"

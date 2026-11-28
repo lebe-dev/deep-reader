@@ -4,6 +4,10 @@ import java.io.File
 import kotlin.test.assertEquals
 import kotlin.test.assertNull
 import kotlin.test.assertTrue
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.SupervisorJob
+import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.runBlocking
 import org.junit.After
@@ -15,6 +19,7 @@ import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
 import ru.tinyops.deepreader.core.model.ArticleStatus
+import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.model.SettingsDefaults
@@ -25,7 +30,12 @@ import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.ProgressEntity
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
+import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
+import ru.tinyops.deepreader.data.sync.PassThroughCipher
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
 import ru.tinyops.deepreader.data.sync.articlePayloadEntity
@@ -45,6 +55,10 @@ class RepositoriesTest {
     private lateinit var articles: ArticleRepository
     private lateinit var vocabulary: VocabRepository
     private lateinit var settings: SettingsRepository
+    private lateinit var providerRepository: LlmProviderRepository
+    private lateinit var localProviders: LocalLlmProviderStore
+    private lateinit var secrets: EncryptedProviderSecretsStore
+    private lateinit var scope: CoroutineScope
 
     private val database get() = harness.database
 
@@ -56,10 +70,17 @@ class RepositoriesTest {
         articles = ArticleRepository(database, harness.api, writer)
         vocabulary = VocabRepository(database, harness.api, writer)
         settings = SettingsRepository(database, writer)
+        scope = CoroutineScope(Dispatchers.IO + SupervisorJob())
+        secrets = EncryptedProviderSecretsStore(
+            createEncryptedProviderSecretsDataStore(File(tempFolder.root, "secrets.enc"), PassThroughCipher, scope)
+        )
+        localProviders = LocalLlmProviderStore(database.localProviderDao(), secrets)
+        providerRepository = LlmProviderRepository(harness.api, harness.authStore, localProviders)
     }
 
     @After
     fun tearDown() {
+        scope.cancel()
         harness.close()
     }
 
@@ -294,6 +315,61 @@ class RepositoriesTest {
     }
 
     @Test
+    fun localModeProviderCallsStayOfflineAndUseTheLocalStore() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+
+        val created = providerRepository.create(providerCreateRequest(apiKey = "sk-local-1234"))
+        providerRepository.activate(created.id)
+        val listed = providerRepository.list()
+
+        assertEquals(created.id, listed.single().id)
+        assertTrue(listed.single().isActive)
+        assertEquals("sk-...1234", listed.single().keyPreview)
+        assertEquals("sk-local-1234", localProviders.activeProvider()?.apiKey)
+        assertEquals(0, harness.server.requestCount)
+        assertTrue(database.outboxDao().getAll().isEmpty())
+    }
+
+    @Test
+    fun serverModeProviderCallsGoToTheApi() = runBlocking {
+        harness.enqueue(body = providerJson(id = "p1", name = "OpenRouter"), code = 201)
+
+        val created = providerRepository.create(providerCreateRequest(apiKey = "sk-remote-1234"))
+
+        val request = harness.takeRequest()
+        assertEquals("POST", request.method)
+        assertEquals("/api/llm-providers", request.path)
+        assertEquals("p1", created.id)
+        assertTrue(database.localProviderDao().list().isEmpty())
+        assertNull(secrets.getKey("p1"))
+    }
+
+    @Test
+    fun localProviderDeleteRemovesTheStoredSecret() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        val created = providerRepository.create(providerCreateRequest(apiKey = "sk-local-1234"))
+
+        providerRepository.delete(created.id)
+
+        assertTrue(providerRepository.list().isEmpty())
+        assertNull(secrets.getKey(created.id))
+        assertEquals(0, harness.server.requestCount)
+    }
+
+    @Test
+    fun providerCallsFollowAModeSwitchWithoutARestart() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        providerRepository.create(providerCreateRequest(apiKey = "sk-local-1234"))
+
+        harness.authStore.setMode(AppMode.SERVER)
+        harness.enqueue(providersResponse())
+        assertTrue(providerRepository.list().isEmpty())
+
+        assertEquals("GET", harness.takeRequest().method)
+        assertEquals(1, database.localProviderDao().list().size)
+    }
+
+    @Test
     fun settingsUpdateSeedsDefaultsAndKeepsThePatch() = runBlocking {
         settings.update(SettingsPatch(cefrLevel = "C1"))
 
@@ -328,3 +404,21 @@ class RepositoriesTest {
             lookupEventJson(id = "evt-1", translation = translation, source = source)
         )
 }
+
+private fun providerCreateRequest(apiKey: String? = null): LlmProviderCreateRequest = LlmProviderCreateRequest(
+    name = "Local",
+    baseUrl = "http://localhost:11434/v1",
+    model = "llama3",
+    forceJsonObject = false,
+    apiKey = apiKey
+)
+
+private fun providersResponse(vararg providers: String): String = """{"providers":[${providers.joinToString(",")}]}"""
+
+private fun providerJson(id: String, name: String = "OpenRouter"): String = """
+    {
+      "id": "$id", "name": "$name", "base_url": "https://openrouter.ai/api/v1", "model": "openai/gpt-4o-mini",
+      "is_active": true, "force_json_object": false, "has_key": true, "key_preview": "sk-...1234",
+      "created_at": "2026-08-01T00:00:00Z", "updated_at": "2026-08-01T00:00:00Z"
+    }
+""".trimIndent()
