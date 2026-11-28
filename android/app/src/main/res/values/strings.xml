@@ -221,4 +221,8 @@
         <item quantity="one">%1$d reply</item>
         <item quantity="other">%1$d replies</item>
     </plurals>
+
+    <!-- T07 offline image fallback -->
+    <string name="reader_image_unavailable">Image unavailable offline</string>
+    <string name="reader_image_retry">Retry</string>
 </resources>

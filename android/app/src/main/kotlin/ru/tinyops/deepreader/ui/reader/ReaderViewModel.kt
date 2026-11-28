@@ -98,7 +98,8 @@ data class ReaderUiState(
     val appearance: ReaderAppearance = ReaderAppearance(),
     val items: List<ReaderListItem> = emptyList(),
     val textModels: Map<String, TokenTextModel> = emptyMap(),
-    val marks: ReaderMarks = ReaderMarks.EMPTY
+    val marks: ReaderMarks = ReaderMarks.EMPTY,
+    val online: Boolean = true
 )
 
 /**
@@ -169,9 +170,10 @@ class ReaderViewModel @Inject constructor(
         content,
         appearance,
         palette,
-        loadStatus
-    ) { content, appearance, palette, load ->
-        Draft(content = content, appearance = appearance, palette = palette, load = load)
+        loadStatus,
+        networkMonitor.isOnline
+    ) { content, appearance, palette, load, online ->
+        Draft(content = content, appearance = appearance, palette = palette, load = load, online = online)
     }
         .mapLatest { draft -> build(draft) }
         .stateIn(
@@ -630,7 +632,8 @@ class ReaderViewModel @Inject constructor(
                 articleId = articleId,
                 load = load,
                 article = article,
-                appearance = loaded
+                appearance = loaded,
+                online = draft.online
             )
         }
 
@@ -659,7 +662,8 @@ class ReaderViewModel @Inject constructor(
             appearance = loaded,
             items = flattened.items,
             textModels = flattened.models,
-            marks = flattened.marks
+            marks = flattened.marks,
+            online = draft.online
         )
     }
 
@@ -766,7 +770,8 @@ class ReaderViewModel @Inject constructor(
         val content: ContentSnapshot,
         val appearance: AppearanceSnapshot,
         val palette: ReaderPalette,
-        val load: ReaderLoad
+        val load: ReaderLoad,
+        val online: Boolean
     )
 
     private data class OverlayDraft(

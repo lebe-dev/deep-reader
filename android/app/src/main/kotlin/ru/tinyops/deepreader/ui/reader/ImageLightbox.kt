@@ -4,18 +4,25 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.gestures.detectTapGestures
 import androidx.compose.foundation.gestures.detectTransformGestures
 import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
 import androidx.compose.foundation.layout.width
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableFloatStateOf
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
@@ -33,19 +40,23 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.customActions
 import androidx.compose.ui.semantics.paneTitle
 import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.window.Dialog
 import androidx.compose.ui.window.DialogProperties
 import coil3.compose.AsyncImage
+import coil3.compose.AsyncImagePainter
 import kotlin.math.abs
 import ru.tinyops.deepreader.R
 
-/** Full-screen viewer with pinch, double-tap, and pan. */
+/** Full-screen viewer with pinch, double-tap, and pan, plus an offline fallback. */
 @Composable
-internal fun ImageLightbox(image: ReaderImageTap?, onDismiss: () -> Unit) {
+internal fun ImageLightbox(image: ReaderImageTap?, online: Boolean, onDismiss: () -> Unit) {
     if (image == null) return
     val label = image.alt.ifBlank { stringResource(R.string.reader_lightbox_label) }
+    var failed by remember(image.url) { mutableStateOf(false) }
+    var retryKey by remember(image.url) { mutableIntStateOf(0) }
     Dialog(
         onDismissRequest = onDismiss,
         properties = DialogProperties(usePlatformDefaultWidth = false, decorFitsSystemWindows = false)
@@ -56,14 +67,29 @@ internal fun ImageLightbox(image: ReaderImageTap?, onDismiss: () -> Unit) {
                 .background(Color.Black.copy(alpha = 0.94f))
                 .semantics { paneTitle = label }
         ) {
-            ZoomableImage(
-                url = image.url,
-                description = label,
-                zoomInLabel = stringResource(R.string.reader_zoom_in),
-                zoomOutLabel = stringResource(R.string.reader_zoom_out),
-                resetLabel = stringResource(R.string.reader_zoom_reset),
-                onDismiss = onDismiss
-            )
+            if (failed) {
+                ImageUnavailableOverlay(
+                    online = online,
+                    onRetry = {
+                        failed = false
+                        retryKey++
+                    },
+                    modifier = Modifier.align(Alignment.Center)
+                )
+            } else {
+                ZoomableImage(
+                    url = image.url,
+                    description = label,
+                    retryKey = retryKey,
+                    labels = ZoomLabels(
+                        zoomIn = stringResource(R.string.reader_zoom_in),
+                        zoomOut = stringResource(R.string.reader_zoom_out),
+                        reset = stringResource(R.string.reader_zoom_reset)
+                    ),
+                    onError = { failed = true },
+                    onDismiss = onDismiss
+                )
+            }
             CloseControl(onDismiss = onDismiss, modifier = Modifier.align(Alignment.TopEnd).statusBarsPadding())
             if (image.alt.isNotBlank()) {
                 Text(
@@ -84,9 +110,9 @@ internal fun ImageLightbox(image: ReaderImageTap?, onDismiss: () -> Unit) {
 private fun ZoomableImage(
     url: String,
     description: String,
-    zoomInLabel: String,
-    zoomOutLabel: String,
-    resetLabel: String,
+    retryKey: Int,
+    labels: ZoomLabels,
+    onError: () -> Unit,
     onDismiss: () -> Unit
 ) {
     var scale by remember(url) { mutableFloatStateOf(1f) }
@@ -107,9 +133,10 @@ private fun ZoomableImage(
         offset = clampOffset(offset, scale)
     }
     AsyncImage(
-        model = url,
+        model = articleImageRequest(url, retryKey),
         contentDescription = description,
         contentScale = ContentScale.Fit,
+        onState = { state -> if (state is AsyncImagePainter.State.Error) onError() },
         modifier = Modifier
             .fillMaxSize()
             .onSizeChanged { size = it }
@@ -121,15 +148,15 @@ private fun ZoomableImage(
             )
             .semantics {
                 customActions = listOf(
-                    CustomAccessibilityAction(zoomInLabel) {
+                    CustomAccessibilityAction(labels.zoomIn) {
                         applyScale(scale * ZOOM_STEP)
                         true
                     },
-                    CustomAccessibilityAction(zoomOutLabel) {
+                    CustomAccessibilityAction(labels.zoomOut) {
                         applyScale(scale / ZOOM_STEP)
                         true
                     },
-                    CustomAccessibilityAction(resetLabel) {
+                    CustomAccessibilityAction(labels.reset) {
                         applyScale(MIN_SCALE)
                         true
                     }
@@ -159,6 +186,32 @@ private fun ZoomableImage(
     )
 }
 
+/** Shown in place of an image that cannot be loaded or is not cached. */
+@Composable
+private fun ImageUnavailableOverlay(online: Boolean, onRetry: () -> Unit, modifier: Modifier = Modifier) {
+    Column(
+        modifier = modifier.fillMaxWidth().padding(32.dp),
+        horizontalAlignment = Alignment.CenterHorizontally
+    ) {
+        ImageOffGlyph(modifier = Modifier.size(32.dp), tint = Color.White.copy(alpha = 0.7f))
+        Spacer(Modifier.height(12.dp))
+        Text(
+            text = stringResource(R.string.reader_image_unavailable),
+            style = MaterialTheme.typography.bodyMedium,
+            color = Color.White.copy(alpha = 0.85f),
+            textAlign = TextAlign.Center
+        )
+        Spacer(Modifier.height(12.dp))
+        OutlinedButton(
+            onClick = onRetry,
+            enabled = online,
+            colors = ButtonDefaults.outlinedButtonColors(contentColor = Color.White)
+        ) {
+            Text(text = stringResource(R.string.reader_image_retry))
+        }
+    }
+}
+
 @Composable
 private fun CloseControl(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
     val description = stringResource(R.string.reader_lightbox_close)
@@ -169,6 +222,9 @@ private fun CloseControl(onDismiss: () -> Unit, modifier: Modifier = Modifier) {
         CloseGlyph(modifier = Modifier.width(20.dp).height(20.dp), tint = Color.White)
     }
 }
+
+/** Accessibility labels of the zoom actions. */
+private data class ZoomLabels(val zoomIn: String, val zoomOut: String, val reset: String)
 
 private const val MIN_SCALE = 1f
 private const val MAX_SCALE = 6f

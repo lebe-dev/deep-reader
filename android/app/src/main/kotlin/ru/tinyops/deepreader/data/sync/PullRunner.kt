@@ -17,6 +17,7 @@ import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.SyncStateEntity
 import ru.tinyops.deepreader.data.db.toEntity
+import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
 import ru.tinyops.deepreader.data.nowIsoTimestamp
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 
@@ -31,6 +32,7 @@ internal class PullRunner(
     private val api: DeepReaderApi,
     private val database: DeepReaderDatabase,
     private val authStore: EncryptedAuthStore,
+    private val imagePrefetcher: ArticleImagePrefetcher,
     errorReporter: SyncErrorReporter
 ) {
     private val telemetry = SyncTelemetry(errorReporter)
@@ -143,11 +145,16 @@ internal class PullRunner(
 
     /** Writes a prefetched payload only if the article was not deleted or re-enriched mid-fetch. */
     private suspend fun commitPrefetchedPayload(id: String, version: String, result: ArticleFetchResult.Ready) {
+        var committed = false
         database.withTransaction {
             val meta = database.articleMetaDao().getById(id) ?: return@withTransaction
             if (meta.status != ArticleStatus.ENRICHED || meta.enrichedAt.orEmpty() != version) return@withTransaction
             if (id in pendingDeleteIds() || id in pendingReEnrichIds()) return@withTransaction
             database.articlePayloadDao().upsert(result.payload.toEntity(syncedUpdatedAt = version))
+            committed = true
+        }
+        if (committed) {
+            imagePrefetcher.prefetchForArticle(result.payload.originalText, result.payload.contentFormat)
         }
     }
 
