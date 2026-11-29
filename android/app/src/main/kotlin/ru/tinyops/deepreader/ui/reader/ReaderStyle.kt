@@ -80,7 +80,6 @@ data class ReaderAppearance(
     val lineHeight: ReaderLineHeight = ReaderLineHeight.NORMAL,
     val measure: ReaderMeasure = ReaderMeasure.MEDIUM,
     val showMarks: Boolean = true,
-    val legendDismissed: Boolean = false,
     val targetLanguage: String = SettingsDefaults.TARGET_LANGUAGE,
     val vocabAssist: Boolean = true
 ) {

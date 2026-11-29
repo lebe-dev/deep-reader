@@ -141,7 +141,6 @@ class ReaderAudioTranscriptTest {
             summary = "",
             glossary = emptyList(),
             collapsed = emptySet(),
-            showLegend = false,
             showEndActions = true
         )
     )

@@ -67,7 +67,6 @@ sealed interface ReaderListItem {
 val ReaderListItem.contentType: String
     get() = when (this) {
         is ArticleHeaderItem -> "article_header"
-        is LegendHintItem -> "legend"
         is SummaryCardItem -> "summary"
         is ReaderOutlineItem -> "outline"
         is HeadingItem -> "heading"
@@ -90,17 +89,6 @@ data class ArticleHeaderItem(
     override val firstTokenIndex: Int = 0,
     override val lastTokenIndex: Int = 0
 ) : ReaderListItem
-
-/** The dismissible explanation of the reading marks. */
-data class LegendHintItem(
-    override val key: String = KEY,
-    override val firstTokenIndex: Int = 0,
-    override val lastTokenIndex: Int = 0
-) : ReaderListItem {
-    companion object {
-        const val KEY = "legend"
-    }
-}
 
 /** The collapsible article summary card. */
 data class SummaryCardItem(

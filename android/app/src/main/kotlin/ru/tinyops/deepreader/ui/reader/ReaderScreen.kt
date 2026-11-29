@@ -212,7 +212,6 @@ private fun ReaderScreenContent(
             if (!isRead) scrollToTop()
         },
         onResetProgress = viewModel::resetProgress,
-        onShowLegend = viewModel::showLegend,
         onPublish = { showPublish = true },
         onDelete = { confirmDelete = true }
     )
@@ -225,8 +224,7 @@ private fun ReaderScreenContent(
         actions = interactiveActions,
         viewModel = viewModel,
         scrollToTop = scrollToTop,
-        onOutlineJump = jumpToOutline,
-        onDismissLegend = viewModel::dismissLegend
+        onOutlineJump = jumpToOutline
     )
     val overlayUi = readerOverlayUi(
         overlays = overlays,
@@ -351,7 +349,6 @@ private fun rememberReaderBodyUi(
     highlight: TokenHighlight?,
     summaryExpanded: Boolean,
     onToggleSummary: () -> Unit,
-    onDismissLegend: () -> Unit,
     actions: ReaderActions,
     viewModel: ReaderViewModel,
     scrollToTop: () -> Unit,
@@ -364,7 +361,6 @@ private fun rememberReaderBodyUi(
         highlight = highlight,
         summaryExpanded = summaryExpanded,
         onToggleSummary = onToggleSummary,
-        onDismissLegend = onDismissLegend,
         onOutlineJump = onOutlineJump,
         onToggleCollapse = viewModel::toggleCollapsed,
         onMarkRead = {
@@ -489,8 +485,7 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
         ReadingItems(
             chrome = chrome,
             isRead = isRead,
-            position = position,
-            legendDismissed = state.appearance.legendDismissed
+            position = position
         )
         if (canPublish) {
             HorizontalDivider()
@@ -570,7 +565,7 @@ private fun ProviderHintLine() {
 }
 
 @Composable
-private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, position: Int, legendDismissed: Boolean) {
+private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, position: Int) {
     DropdownMenuItem(
         text = {
             Text(
@@ -588,15 +583,6 @@ private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, position: Int,
             onClick = {
                 chrome.onDismissMenu()
                 chrome.onResetProgress()
-            }
-        )
-    }
-    if (legendDismissed) {
-        DropdownMenuItem(
-            text = { Text(text = stringResource(R.string.reader_legend_show)) },
-            onClick = {
-                chrome.onDismissMenu()
-                chrome.onShowLegend()
             }
         )
     }
@@ -658,7 +644,6 @@ private fun ReaderListItemContent(item: ReaderListItem, state: ReaderUiState, ui
     val models = state.textModels
     when (item) {
         is ArticleHeaderItem -> ArticleHeaderBlock(item = item, onOpenUrl = ui.onOpenUrl)
-        is LegendHintItem -> LegendHintBlock(onDismiss = ui.onDismissLegend)
         is SummaryCardItem -> SummaryCardBlock(
             summary = item.summary,
             expanded = ui.summaryExpanded,
@@ -893,7 +878,6 @@ private data class ReaderBodyUi(
     val highlight: TokenHighlight?,
     val summaryExpanded: Boolean,
     val onToggleSummary: () -> Unit,
-    val onDismissLegend: () -> Unit,
     val onOutlineJump: (String) -> Unit,
     val onToggleCollapse: (Int) -> Unit,
     val onMarkRead: () -> Unit,
@@ -913,7 +897,6 @@ private data class ReaderChromeUi(
     val onRetryEnrichment: () -> Unit,
     val onToggleRead: () -> Unit,
     val onResetProgress: () -> Unit,
-    val onShowLegend: () -> Unit,
     val onPublish: (() -> Unit)?,
     val onDelete: () -> Unit
 )

@@ -36,7 +36,6 @@ data class ReaderFlattenInput(
     val summary: String,
     val glossary: List<GlossaryEntry>,
     val collapsed: Set<Int>,
-    val showLegend: Boolean,
     val showEndActions: Boolean
 )
 
@@ -59,7 +58,6 @@ private class ReaderFlattener(private val input: ReaderFlattenInput) {
 
     fun build(): List<ReaderListItem> {
         items += ArticleHeaderItem(key = ARTICLE_HEADER_KEY, header = input.header)
-        if (input.showLegend) items += LegendHintItem()
         if (input.summary.isNotBlank()) items += SummaryCardItem(summary = input.summary)
         val outlineAnchor = items.size
         if (input.content.contentFormat == ContentFormat.MARKDOWN) {

@@ -181,7 +181,6 @@ class ReaderPerformanceTest {
         summary = "A short summary of the article.",
         glossary = emptyList(),
         collapsed = emptySet(),
-        showLegend = true,
         showEndActions = true
     )
 
@@ -191,7 +190,6 @@ class ReaderPerformanceTest {
         summary = "",
         glossary = emptyList(),
         collapsed = emptySet(),
-        showLegend = false,
         showEndActions = true
     )
 

@@ -78,8 +78,6 @@
 	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
 	import LanguagesIcon from '@lucide/svelte/icons/languages';
 	import ListPlusIcon from '@lucide/svelte/icons/list-plus';
-	import XIcon from '@lucide/svelte/icons/x';
-	import CircleHelpIcon from '@lucide/svelte/icons/circle-help';
 	import LoaderCircleIcon from '@lucide/svelte/icons/loader-circle';
 	import CheckCheckIcon from '@lucide/svelte/icons/check-check';
 	import CircleIcon from '@lucide/svelte/icons/circle';
@@ -176,21 +174,6 @@
 
 	// Summary disclosure — collapsed by default; the user expands on demand.
 	let summaryOpen = $state(false);
-
-	// Marker legend — shown by default, dismissible per-device (it's a one-time
-	// hint, not something to re-read on every open). Dismissing leaves a small "?"
-	// affordance to bring it back. Guarded for SSR (localStorage is client-only).
-	let legendDismissed = $state(browser && localStorage.getItem('reader-legend-dismissed') === '1');
-
-	function dismissLegend() {
-		legendDismissed = true;
-		if (browser) localStorage.setItem('reader-legend-dismissed', '1');
-	}
-
-	function showLegend() {
-		legendDismissed = false;
-		if (browser) localStorage.removeItem('reader-legend-dismissed');
-	}
 
 	// Popover / sheet state.
 	let wordContent: PopoverContent | null = $state(null);
@@ -911,42 +894,6 @@
 					<Badge variant="secondary" class="ml-auto text-xs">Read</Badge>
 				{/if}
 			</div>
-
-			<!-- Enrichment legend hint — dismissible one-time guidance, recallable via "?". -->
-			{#if legendDismissed}
-				<button
-					type="button"
-					onclick={showLegend}
-					class="text-muted-foreground hover:text-foreground inline-flex w-fit items-center gap-1 text-xs transition-colors"
-				>
-					<CircleHelpIcon class="size-3.5" />
-					Reading marks
-				</button>
-			{:else}
-				<div
-					class="text-muted-foreground bg-muted/40 flex items-start gap-2 rounded-md px-3 py-2 text-xs"
-				>
-					<p class="flex-1">
-						<span class="underline decoration-dotted decoration-1 underline-offset-3">Dotted</span>
-						= difficult word ·
-						<span class="underline decoration-solid decoration-1 underline-offset-3">Solid</span>
-						= phrase · Tap a word to translate · Long-press or right-click to save a word or open the
-						sentence · Keyboard:
-						<kbd class="font-sans">Tab</kbd>
-						into the text,
-						<kbd class="font-sans">←</kbd> <kbd class="font-sans">→</kbd> between words,
-						<kbd class="font-sans">Enter</kbd> to translate
-					</p>
-					<button
-						type="button"
-						onclick={dismissLegend}
-						aria-label="Dismiss hint"
-						class="hover:text-foreground -mr-1 shrink-0 transition-colors"
-					>
-						<XIcon class="size-3.5" />
-					</button>
-				</div>
-			{/if}
 		</div>
 
 		<!-- Summary (if any) — collapsed by default, toggled by the header. -->

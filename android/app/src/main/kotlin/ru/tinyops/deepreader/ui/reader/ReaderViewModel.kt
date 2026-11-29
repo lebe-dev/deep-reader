@@ -314,14 +314,6 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    fun dismissLegend() {
-        viewModelScope.launch { devicePrefsStore.setLegendDismissed(true) }
-    }
-
-    fun showLegend() {
-        viewModelScope.launch { devicePrefsStore.setLegendDismissed(false) }
-    }
-
     /** Deletes the article locally and on the server, then leaves the reader. */
     fun delete(onDeleted: () -> Unit) {
         pollJob?.cancel()
@@ -719,7 +711,6 @@ class ReaderViewModel @Inject constructor(
             collapsed = snapshot.collapsed,
             isRead = snapshot.progress?.isRead ?: false,
             vocabIndex = if (loaded.vocabAssist) snapshot.vocabIndex else noVocabIndex,
-            legendDismissed = loaded.legendDismissed,
             palette = draft.palette,
             copyLinks = copyLinks
         )
@@ -781,7 +772,6 @@ class ReaderViewModel @Inject constructor(
             summary = payload.summary.ifBlank { meta?.summary.orEmpty() },
             glossary = payload.enrichment?.glossary.orEmpty(),
             collapsed = article.collapsed,
-            showLegend = !loaded.legendDismissed,
             showEndActions = true
         )
 
@@ -822,7 +812,6 @@ class ReaderViewModel @Inject constructor(
         lineHeight = readerLineHeightOf(snapshot.settings?.lineHeight),
         measure = readerMeasureOf(snapshot.prefs.readerWidth),
         showMarks = snapshot.prefs.showReaderMarks,
-        legendDismissed = snapshot.prefs.legendDismissed,
         targetLanguage = snapshot.settings?.targetLanguage ?: SettingsDefaults.TARGET_LANGUAGE,
         vocabAssist = snapshot.settings?.vocabAssist ?: true
     )
@@ -878,7 +867,6 @@ class ReaderViewModel @Inject constructor(
         val collapsed: Set<Int>,
         val isRead: Boolean,
         val vocabIndex: VocabIndex,
-        val legendDismissed: Boolean,
         val palette: ReaderPalette,
         val copyLinks: Boolean
     )

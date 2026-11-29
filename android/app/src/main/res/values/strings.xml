@@ -208,10 +208,6 @@
     <string name="reader_processing_body">This article is still being processed. It opens as soon as translation finishes.</string>
     <string name="reader_coverage">%1$d%% translated</string>
 
-    <string name="reader_legend_marks">Reading marks</string>
-    <string name="reader_legend_body">Dotted marks a difficult word, solid marks a phrase. Tap a word to translate it, or long-press to save it or read the sentence.</string>
-    <string name="reader_legend_dismiss">Dismiss the reading marks hint</string>
-    <string name="reader_legend_show">Show the reading marks hint</string>
     <string name="reader_summary">Summary</string>
     <string name="reader_outline_title">Contents</string>
     <string name="reader_glossary">Glossary</string>

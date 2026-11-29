@@ -88,15 +88,6 @@ class ReaderFlattenerTest {
     }
 
     @Test
-    fun keepsTheLegendUnlessDismissed() {
-        val shown = flattenPlain("Text.")
-        val hidden = flattenPlain("Text.", showLegend = false)
-
-        assertEquals(1, shown.count { it is LegendHintItem })
-        assertEquals(0, hidden.count { it is LegendHintItem })
-    }
-
-    @Test
     fun appendsTheGlossaryAndTheEndActions() {
         val items = flattenReader(
             ReaderFlattenInput(
@@ -105,12 +96,11 @@ class ReaderFlattenerTest {
                 summary = "A short summary.",
                 glossary = listOf(GlossaryEntry(term = "Word", definition = "Slovo")),
                 collapsed = emptySet(),
-                showLegend = true,
                 showEndActions = true
             )
         )
 
-        assertIs<SummaryCardItem>(items[2])
+        assertIs<SummaryCardItem>(items[1])
         val glossary = items.filterIsInstance<GlossaryRowItem>().single()
         assertEquals("Word", glossary.term)
         assertEquals("Slovo", glossary.definition)
@@ -149,14 +139,13 @@ class ReaderFlattenerTest {
         assertEquals("end_actions", items.last().contentType)
     }
 
-    private fun flattenPlain(text: String, showLegend: Boolean = true): List<ReaderListItem> = flattenReader(
+    private fun flattenPlain(text: String): List<ReaderListItem> = flattenReader(
         ReaderFlattenInput(
             header = testHeader(),
             content = content(text, ContentFormat.PLAIN, SourceType.ARTICLE),
             summary = "",
             glossary = emptyList(),
             collapsed = emptySet(),
-            showLegend = showLegend,
             showEndActions = true
         )
     )
@@ -168,7 +157,6 @@ class ReaderFlattenerTest {
             summary = "",
             glossary = emptyList(),
             collapsed = emptySet(),
-            showLegend = true,
             showEndActions = true
         )
     )
@@ -180,7 +168,6 @@ class ReaderFlattenerTest {
             summary = "",
             glossary = emptyList(),
             collapsed = collapsed,
-            showLegend = false,
             showEndActions = true
         )
     )

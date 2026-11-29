@@ -41,7 +41,6 @@ data class DevicePrefs(
     val readerFont: ReaderFont = ReaderFont.PT_SERIF,
     val readerWidth: ReaderWidth = ReaderWidth.MEDIUM,
     val showReaderMarks: Boolean = true,
-    val legendDismissed: Boolean = false,
     val lastLoginUsername: String = "",
     val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
     val prefetchImages: Boolean = true,
@@ -91,10 +90,6 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
 
     suspend fun setShowReaderMarks(enabled: Boolean) {
         dataStore.edit { it[Keys.SHOW_READER_MARKS] = enabled }
-    }
-
-    suspend fun setLegendDismissed(dismissed: Boolean) {
-        dataStore.edit { it[Keys.LEGEND_DISMISSED] = dismissed }
     }
 
     suspend fun setLastLoginUsername(username: String) {
@@ -151,7 +146,6 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         readerFont = this[Keys.READER_FONT].toReaderFont(),
         readerWidth = this[Keys.READER_WIDTH].toReaderWidth(),
         showReaderMarks = this[Keys.SHOW_READER_MARKS] ?: true,
-        legendDismissed = this[Keys.LEGEND_DISMISSED] ?: false,
         lastLoginUsername = this[Keys.LAST_LOGIN_USERNAME] ?: "",
         backgroundSyncIntervalMinutes = this[Keys.BACKGROUND_SYNC_INTERVAL_MINUTES]
             ?: DevicePrefs.DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
@@ -175,7 +169,6 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         val READER_FONT = stringPreferencesKey("reader_font")
         val READER_WIDTH = stringPreferencesKey("reader_width")
         val SHOW_READER_MARKS = booleanPreferencesKey("show_reader_marks")
-        val LEGEND_DISMISSED = booleanPreferencesKey("legend_dismissed")
         val LAST_LOGIN_USERNAME = stringPreferencesKey("last_login_username")
         val BACKGROUND_SYNC_INTERVAL_MINUTES = intPreferencesKey("background_sync_interval_minutes")
         val PREFETCH_IMAGES = booleanPreferencesKey("prefetch_images")

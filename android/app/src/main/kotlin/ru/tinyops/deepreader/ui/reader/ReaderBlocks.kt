@@ -155,42 +155,6 @@ private fun CoverageLabel(coverage: Double) {
     )
 }
 
-/** The dismissible explanation of the reading marks. */
-@Composable
-internal fun LegendHintBlock(onDismiss: () -> Unit) {
-    val muted = MaterialTheme.colorScheme.onSurfaceVariant
-    val dismissDescription = stringResource(R.string.reader_legend_dismiss)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .padding(bottom = BlockSpacing)
-            .clip(RoundedCornerShape(8.dp))
-            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
-            .padding(start = 12.dp, top = 8.dp, end = 4.dp, bottom = 8.dp),
-        verticalAlignment = Alignment.Top
-    ) {
-        Column(modifier = Modifier.weight(1f)) {
-            Text(
-                text = stringResource(R.string.reader_legend_marks),
-                style = MaterialTheme.typography.labelLarge,
-                color = muted
-            )
-            Spacer(Modifier.height(2.dp))
-            Text(
-                text = stringResource(R.string.reader_legend_body),
-                style = MaterialTheme.typography.labelSmall,
-                color = muted
-            )
-        }
-        IconButton(
-            onClick = onDismiss,
-            modifier = Modifier.semantics { contentDescription = dismissDescription }
-        ) {
-            CloseGlyph(modifier = Modifier.size(12.dp), tint = muted)
-        }
-    }
-}
-
 /** The table of contents of an audio transcript, one row per chapter. */
 @Composable
 internal fun ReaderOutlineBlock(item: ReaderOutlineItem, onJump: (String) -> Unit) {

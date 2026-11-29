@@ -50,7 +50,6 @@ class DevicePrefsStoreTest {
         assertEquals(ReaderFont.PT_SERIF, defaults.readerFont)
         assertEquals(ReaderWidth.MEDIUM, defaults.readerWidth)
         assertTrue(defaults.showReaderMarks)
-        assertEquals(false, defaults.legendDismissed)
         assertEquals("", defaults.lastLoginUsername)
         assertEquals(30, defaults.backgroundSyncIntervalMinutes)
         assertTrue(defaults.prefetchImages)
@@ -63,7 +62,6 @@ class DevicePrefsStoreTest {
         store.setReaderFont(ReaderFont.MERRIWEATHER)
         store.setReaderWidth(ReaderWidth.WIDE)
         store.setShowReaderMarks(false)
-        store.setLegendDismissed(true)
         store.setLastLoginUsername("eugene")
         store.setBackgroundSyncIntervalMinutes(120)
         store.setPrefetchImages(false)
@@ -78,7 +76,6 @@ class DevicePrefsStoreTest {
                 readerFont = ReaderFont.MERRIWEATHER,
                 readerWidth = ReaderWidth.WIDE,
                 showReaderMarks = false,
-                legendDismissed = true,
                 lastLoginUsername = "eugene",
                 backgroundSyncIntervalMinutes = 120,
                 prefetchImages = false,
