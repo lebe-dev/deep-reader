@@ -84,28 +84,40 @@ fun WordsGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.cu
     }
 }
 
-/** Settings tab: a gear. */
+/** Settings tab: a cog with teeth around a hub. */
 @Composable
 fun SettingsGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
     Canvas(modifier) {
-        val stroke = size.minDimension * 0.09f
+        val stroke = size.minDimension * 0.08f
         val center = Offset(size.width / 2f, size.height / 2f)
-        val inner = size.minDimension * 0.2f
-        val outer = size.minDimension * 0.42f
-        drawCircle(tint, radius = inner, center = center, style = Stroke(stroke))
-        repeat(6) { spoke ->
-            val angle = Math.toRadians((spoke * 60).toDouble())
-            val direction = Offset(cos(angle).toFloat(), sin(angle).toFloat())
-            drawLine(
-                color = tint,
-                start = center + direction * inner,
-                end = center + direction * outer,
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
+        val tip = size.minDimension / 2f - stroke / 2f
+        val root = tip * 0.72f
+        val hub = tip * 0.34f
+        val step = 2.0 * Math.PI / COG_TEETH
+
+        fun polar(angle: Double, radius: Float): Offset = Offset(
+            center.x + (cos(angle) * radius).toFloat(),
+            center.y + (sin(angle) * radius).toFloat()
+        )
+
+        val outline = Path()
+        repeat(COG_TEETH) { tooth ->
+            val base = tooth * step
+            val corner = polar(base + step * 0.18, root)
+            if (tooth == 0) outline.moveTo(corner.x, corner.y) else outline.lineTo(corner.x, corner.y)
+            listOf(
+                polar(base + step * 0.28, tip),
+                polar(base + step * 0.72, tip),
+                polar(base + step * 0.82, root)
+            ).forEach { point -> outline.lineTo(point.x, point.y) }
         }
+        outline.close()
+        drawPath(outline, tint, style = Stroke(width = stroke, join = StrokeJoin.Round))
+        drawCircle(tint, radius = hub, center = center, style = Stroke(stroke))
     }
 }
+
+private const val COG_TEETH = 8
 
 /** Theme switcher: a half-filled circle. */
 @Composable

@@ -408,11 +408,21 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun switchingToAnAddressWithoutASchemeUsesHttps() = runBlocking {
+        seedSettings()
+
+        viewModel.switchServer("other.example.com")
+
+        assertEquals("https://other.example.com", harness.authStore.snapshot().serverUrl)
+        assertEquals(SettingsNotice.ServerSwitched, viewModel.state.value.notice)
+    }
+
+    @Test
     fun switchingToAnInvalidAddressChangesNothing() = runBlocking {
         seedSettings()
         val before = harness.authStore.snapshot()
 
-        viewModel.switchServer("reader.example.com")
+        viewModel.switchServer("ftp://reader.example.com")
 
         assertEquals(SettingsNotice.InvalidInput(SettingsInput.SERVER_URL), viewModel.state.value.notice)
         assertEquals(before, harness.authStore.snapshot())

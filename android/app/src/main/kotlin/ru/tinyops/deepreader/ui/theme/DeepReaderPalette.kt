@@ -163,19 +163,21 @@ internal object DeepReaderPalette {
     const val LIGHT_READER_ACCENT: Long = LIGHT_PRIMARY
     const val SEPIA_READER_ACCENT: Long = SEPIA_PRIMARY
 
-    const val LIGHT_UNDERLINE_DIFFICULT: Long = 0xFFBAB9B6
-    const val LIGHT_UNDERLINE_PHRASE: Long = 0xFFC5C3C1
-    const val LIGHT_UNDERLINE_VOCAB: Long = 0xFFCFCECB
+    // Word marks use the accent ink so they stand out against the body text;
+    // the alpha levels keep the three mark kinds distinguishable.
+    const val LIGHT_UNDERLINE_DIFFICULT: Long = 0xFF0067A5
+    const val LIGHT_UNDERLINE_PHRASE: Long = 0xD90067A5
+    const val LIGHT_UNDERLINE_VOCAB: Long = 0xBF0067A5
     const val LIGHT_TOKEN_ACTIVE_BG: Long = 0xFFD5E3EA
 
-    const val SEPIA_UNDERLINE_DIFFICULT: Long = 0xFFBCB2A3
-    const val SEPIA_UNDERLINE_PHRASE: Long = 0xFFC5BBAC
-    const val SEPIA_UNDERLINE_VOCAB: Long = 0xFFCDC4B5
+    const val SEPIA_UNDERLINE_DIFFICULT: Long = 0xFF0067A5
+    const val SEPIA_UNDERLINE_PHRASE: Long = 0xD90067A5
+    const val SEPIA_UNDERLINE_VOCAB: Long = 0xBF0067A5
     const val SEPIA_TOKEN_ACTIVE_BG: Long = 0xFFDCE3DE
 
-    const val DARK_UNDERLINE_DIFFICULT: Long = 0xFF585858
-    const val DARK_UNDERLINE_PHRASE: Long = 0xFF4C4C4C
-    const val DARK_UNDERLINE_VOCAB: Long = 0xFF404040
+    const val DARK_UNDERLINE_DIFFICULT: Long = 0xFF52A5E0
+    const val DARK_UNDERLINE_PHRASE: Long = 0xD952A5E0
+    const val DARK_UNDERLINE_VOCAB: Long = 0xBF52A5E0
     const val DARK_TOKEN_ACTIVE_BG: Long = 0xFF1C2831
 
     /** Border of the animated gradient drawn around cards that are still processing. */

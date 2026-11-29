@@ -6,18 +6,23 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 /**
  * Normalizes a typed server address into the form stored in the credentials.
  *
- * Surrounding whitespace and trailing slashes are dropped, scheme and host are
- * lowercased, and the scheme must be `http://` or `https://`. A path prefix is
- * kept, because a Deep Reader instance may be mounted under one. Returns null
- * for anything that cannot be used as a server base.
+ * An address typed without a scheme gets `https://`, surrounding whitespace and
+ * trailing slashes are dropped, scheme and host are lowercased, and the scheme
+ * must be `http://` or `https://`. A path prefix is kept, because a Deep Reader
+ * instance may be mounted under one. Returns null for anything that cannot be
+ * used as a server base.
  */
 fun normalizeServerUrl(raw: String): String? {
-    val trimmed = raw.trim().trimEnd('/')
-    if (!hasExplicitHostSyntax(trimmed)) return null
-    val parsed = trimmed.toHttpUrlOrNull() ?: return null
+    val address = withDefaultScheme(raw.trim()).trimEnd('/')
+    if (!hasExplicitHostSyntax(address)) return null
+    val parsed = address.toHttpUrlOrNull() ?: return null
     if (!isAllowedServerUrl(parsed)) return null
     return formatNormalizedUrl(parsed)
 }
+
+/** Adds `https://` unless the address already names a scheme. */
+internal fun withDefaultScheme(raw: String): String =
+    if (SCHEME_PREFIX.containsMatchIn(raw)) raw else "${HTTPS_SCHEME}://$raw"
 
 private fun hasExplicitHostSyntax(trimmed: String): Boolean {
     if (trimmed.isEmpty() || trimmed.any(Char::isWhitespace)) return false
@@ -44,5 +49,6 @@ private fun formatNormalizedUrl(parsed: HttpUrl): String {
 
 private const val HTTP_SCHEME = "http"
 private const val HTTPS_SCHEME = "https"
+private val SCHEME_PREFIX = Regex("^[a-zA-Z][a-zA-Z0-9+.-]*://")
 private const val HTTP_DEFAULT_PORT = 80
 private const val HTTPS_DEFAULT_PORT = 443

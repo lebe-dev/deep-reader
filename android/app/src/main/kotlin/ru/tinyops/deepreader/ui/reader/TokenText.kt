@@ -320,4 +320,4 @@ private fun lineUnderlineBounds(
     }
 }
 
-private const val UNDERLINE_OFFSET_DP = 2
+private const val UNDERLINE_OFFSET_DP = 4

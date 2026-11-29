@@ -17,8 +17,15 @@ class ServerUrlTest {
     }
 
     @Test
-    fun requiresAnHttpScheme() {
-        assertNull(normalizeServerUrl("reader.example.com"))
+    fun defaultsAMissingSchemeToHttps() {
+        assertEquals("https://reader.example.com", normalizeServerUrl("reader.example.com"))
+        assertEquals("https://reader.example.com", normalizeServerUrl("reader.example.com/"))
+        assertEquals("https://10.0.0.5:8080", normalizeServerUrl("10.0.0.5:8080"))
+        assertEquals("https://example.com/deep-reader", normalizeServerUrl("example.com/deep-reader"))
+    }
+
+    @Test
+    fun rejectsNonHttpSchemes() {
         assertNull(normalizeServerUrl("ftp://reader.example.com"))
         assertNull(normalizeServerUrl("javascript:alert(1)"))
     }

@@ -139,18 +139,6 @@ class ConnectViewModelTest {
     }
 
     @Test
-    fun rejectsAnAddressWithoutAScheme() = runBlocking {
-        harness.authStore.clearAll()
-        val viewModel = viewModel()
-
-        viewModel.onServerUrlChange("reader.example.com")
-        viewModel.submit()
-
-        assertEquals(ConnectError.InvalidUrl, viewModel.state.value.error)
-        assertEquals(0, harness.server.requestCount)
-    }
-
-    @Test
     fun rejectsANonHttpScheme() = runBlocking {
         harness.authStore.clearAll()
         val viewModel = viewModel()

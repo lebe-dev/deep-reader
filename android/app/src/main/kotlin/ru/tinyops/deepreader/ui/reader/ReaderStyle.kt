@@ -14,6 +14,7 @@ import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.data.prefs.ReaderFont as PrefReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
 import ru.tinyops.deepreader.ui.theme.DeepReaderColors
+import ru.tinyops.deepreader.ui.theme.DeepReaderPalette
 import ru.tinyops.deepreader.ui.theme.ReaderFont
 import ru.tinyops.deepreader.ui.theme.ReaderFontSize
 import ru.tinyops.deepreader.ui.theme.ReaderLineHeight
@@ -34,9 +35,9 @@ data class ReaderPalette(
             accent = Color(0xFF0067A5),
             highlightBackground = Color(0x260067A5),
             inlineCodeBackground = Color(0x14242220),
-            underlineDifficult = Color(0x4D242220),
-            underlinePhrase = Color(0x40242220),
-            underlineVocab = Color(0x33242220)
+            underlineDifficult = Color(DeepReaderPalette.LIGHT_UNDERLINE_DIFFICULT),
+            underlinePhrase = Color(DeepReaderPalette.LIGHT_UNDERLINE_PHRASE),
+            underlineVocab = Color(DeepReaderPalette.LIGHT_UNDERLINE_VOCAB)
         )
     }
 }
