@@ -53,6 +53,7 @@ import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
+import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
@@ -73,6 +74,7 @@ import ru.tinyops.deepreader.ui.words.MainDispatcherRule
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 @OptIn(ExperimentalCoroutinesApi::class)
+@Suppress("LargeClass")
 class ReaderViewModelTest {
     private val dispatcher = StandardTestDispatcher()
 
@@ -449,6 +451,37 @@ class ReaderViewModelTest {
         assertTrue(providerHintVisible(localMode = true, hasActiveLocalProvider = false))
         assertFalse(providerHintVisible(localMode = true, hasActiveLocalProvider = true))
         assertFalse(providerHintVisible(localMode = false, hasActiveLocalProvider = false))
+    }
+
+    @Test
+    fun setThemeUpdatesReaderStateAndDevicePrefs() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.setTheme(ReaderTheme.SEPIA)
+        val sepia = awaitState { it.theme == ReaderTheme.SEPIA }
+        assertEquals(ReaderTheme.SEPIA, sepia.theme)
+        assertEquals(ReaderTheme.SEPIA, devicePrefs.current().readerTheme)
+    }
+
+    @Test
+    fun localModeTapKeepsPreTapSeenCountInOpenPopover() = runTest(dispatcher) {
+        seedPayload()
+        seedVocabWord(lemma = "fox", translation = "лиса")
+        harness.authStore.setMode(AppMode.LOCAL)
+        start()
+        awaitState { it.load is ReaderLoad.Ready && it.mode == AppMode.LOCAL }
+
+        viewModel.onTokenTap(2)
+        val initial = assertIs<PopoverContent.Word>(
+            awaitPopover { (it.content as? PopoverContent.Word)?.fromVocab == true }.content
+        )
+        assertEquals(2, initial.seenCount)
+
+        awaitSuspending({ database.vocabDao().getByKey("word:ru:fox")?.count }, { it == 3 })
+        val afterCapture = assertIs<PopoverContent.Word>(viewModel.overlays.value.popover?.content)
+        assertEquals(2, afterCapture.seenCount)
     }
 
     @Test

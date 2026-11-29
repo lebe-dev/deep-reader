@@ -151,43 +151,6 @@ internal fun EllipsisGlyph(modifier: Modifier = Modifier, tint: Color = LocalCon
     }
 }
 
-/** Fullscreen reading: spread corners mean enter, pinched corners mean exit. */
-@Composable
-internal fun FullscreenGlyph(active: Boolean, modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
-    Canvas(modifier) {
-        val stroke = size.minDimension * 0.09f
-        val width = size.width
-        val height = size.height
-        val inset = if (active) 0.28f else 0.14f
-        val arm = 0.22f
-        val corners = listOf(
-            Offset(inset, inset),
-            Offset(1f - inset, inset),
-            Offset(inset, 1f - inset),
-            Offset(1f - inset, 1f - inset)
-        )
-        for (corner in corners) {
-            val from = Offset(width * corner.x, height * corner.y)
-            val dx = if (corner.x < 0.5f) arm else -arm
-            val dy = if (corner.y < 0.5f) arm else -arm
-            drawLine(
-                color = tint,
-                start = from,
-                end = Offset(from.x + width * dx, from.y),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
-            drawLine(
-                color = tint,
-                start = from,
-                end = Offset(from.x, from.y + height * dy),
-                strokeWidth = stroke,
-                cap = StrokeCap.Round
-            )
-        }
-    }
-}
-
 /** The public page of a published article. */
 @Composable
 internal fun GlobeGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {

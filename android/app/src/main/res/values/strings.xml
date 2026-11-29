@@ -218,8 +218,6 @@
     <string name="reader_article_image">Article image</string>
 
     <string name="reader_article_options">Article options</string>
-    <string name="reader_fullscreen">Fullscreen reading</string>
-    <string name="reader_fullscreen_exit">Exit fullscreen reading</string>
     <string name="reader_menu_translation">Improve translation</string>
     <string name="reader_menu_reading">Reading</string>
     <string name="reader_reenrich_full">Re-translate from scratch</string>
@@ -409,10 +407,9 @@
     <string name="settings_audio_provider_hint">Stored encrypted on this device; used for YouTube transcription.</string>
     <string name="settings_audio_preset_openrouter">OpenRouter</string>
     <string name="settings_audio_preset_openai">OpenAI</string>
-    <string name="settings_audio_preset_groq">Groq</string>
     <string name="settings_audio_field_base_url">Base URL</string>
     <string name="settings_audio_field_model">Model</string>
-    <string name="settings_audio_field_model_hint">For example openai/whisper-large-v3.</string>
+    <string name="settings_audio_field_model_hint">For example openai/gpt-transcribe.</string>
     <string name="settings_audio_field_outline_model">Outline model</string>
     <string name="settings_audio_field_outline_model_hint">Optional chat model on the same endpoint. Outlines videos without creator chapters.</string>
     <string name="settings_audio_field_api_key">API key</string>

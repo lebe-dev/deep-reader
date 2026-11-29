@@ -52,6 +52,7 @@ import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.repo.VocabRepository
@@ -112,6 +113,7 @@ data class ReaderUiState(
     val load: ReaderLoad = ReaderLoad.Loading,
     val article: ReaderArticle = ReaderArticle(),
     val appearance: ReaderAppearance = ReaderAppearance(),
+    val theme: ReaderTheme = ReaderTheme.LIGHT,
     val items: List<ReaderListItem> = emptyList(),
     val textModels: Map<String, TokenTextModel> = emptyMap(),
     val marks: ReaderMarks = ReaderMarks.EMPTY,
@@ -229,7 +231,7 @@ class ReaderViewModel @Inject constructor(
     ) { interaction, content, appearance, runtime ->
         OverlayDraft(interaction, content, appearance, runtime)
     }
-        .mapLatest { draft -> withContext(Dispatchers.Default) { buildOverlays(draft) } }
+        .map { draft -> buildOverlays(draft) }
         .stateIn(
             scope = viewModelScope,
             started = SharingStarted.WhileSubscribed(STOP_TIMEOUT_MS),
@@ -256,6 +258,11 @@ class ReaderViewModel @Inject constructor(
     /** Applies the theme colors the text models are built with. */
     fun setPalette(value: ReaderPalette) {
         if (palette.value != value) palette.value = value
+    }
+
+    /** Updates the active reader theme. */
+    fun setTheme(theme: ReaderTheme) {
+        viewModelScope.launch { devicePrefsStore.setReaderTheme(theme) }
     }
 
     /** Retries a failed or offline load. */
@@ -342,7 +349,10 @@ class ReaderViewModel @Inject constructor(
             val start = minOf(anchor, tokenIndex)
             val end = maxOf(anchor, tokenIndex)
             if (end - start + 1 > MAX_MANUAL_PHRASE_TOKENS) return
-            interaction.value = interaction.value.copy(selection = TokenSelection(start, end))
+            val existingSeen = content.value.payload?.let { payload ->
+                resolvePopover(payload, activeVocabIndex(), start, end, tapMaps.of(payload))?.content?.seenCountOrNull()
+            }
+            interaction.value = interaction.value.copy(selection = TokenSelection(start, end, seenCount = existingSeen))
             viewModelScope.launch { saveTerm(LookupKind.PHRASE, start, end) }
             return
         }
@@ -356,7 +366,7 @@ class ReaderViewModel @Inject constructor(
         }
         val range = resolved.tokenRange()
         interaction.value = interaction.value.copy(
-            selection = TokenSelection(range.first, range.last),
+            selection = TokenSelection(range.first, range.last, seenCount = resolved.seenCountOrNull()),
             menu = null,
             sheet = null
         )
@@ -699,6 +709,7 @@ class ReaderViewModel @Inject constructor(
                 load = load,
                 article = article,
                 appearance = loaded,
+                theme = draft.appearance.prefs.readerTheme,
                 online = draft.runtime.online,
                 mode = draft.runtime.account.mode,
                 hasActiveLocalProvider = draft.runtime.account.hasActiveLocalProvider
@@ -727,6 +738,7 @@ class ReaderViewModel @Inject constructor(
             load = load,
             article = article,
             appearance = loaded,
+            theme = draft.appearance.prefs.readerTheme,
             items = flattened.items,
             textModels = flattened.models,
             marks = flattened.marks,
@@ -791,7 +803,9 @@ class ReaderViewModel @Inject constructor(
         val index = if (assist) draft.content.vocabIndex else noVocabIndex
         val selection = draft.interaction.selection
         val maps = tapMaps.of(payload)
-        val popover = selection?.let { resolvePopover(payload, index, it.startIndex, it.endIndex, maps) }
+        val popover = selection?.let { sel ->
+            resolvePopover(payload, index, sel.startIndex, sel.endIndex, maps)?.withSeenCount(sel.seenCount)
+        }
         val highlight = popover?.highlight()
             ?: draft.interaction.phraseAnchor?.let { TokenHighlight.Word(it) }
         return ReaderOverlays(
@@ -824,7 +838,7 @@ class ReaderViewModel @Inject constructor(
         val sheet: ReaderSentenceSheet? = null
     )
 
-    private data class TokenSelection(val startIndex: Int, val endIndex: Int)
+    private data class TokenSelection(val startIndex: Int, val endIndex: Int, val seenCount: Int? = null)
 
     private data class ContentSnapshot(
         val meta: ArticleMeta?,

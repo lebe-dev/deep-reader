@@ -5,18 +5,16 @@ package ru.tinyops.deepreader.ui.reader
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
-import androidx.activity.compose.BackHandler
 import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
-import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
-import androidx.compose.foundation.layout.WindowInsets
-import androidx.compose.foundation.layout.displayCutout
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -25,10 +23,7 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
-import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
-import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
-import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -47,10 +42,10 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.rememberCoroutineScope
@@ -60,19 +55,18 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
-import androidx.compose.ui.platform.LocalView
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import androidx.core.view.WindowCompat
-import androidx.core.view.WindowInsetsCompat
-import androidx.core.view.WindowInsetsControllerCompat
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import kotlin.math.roundToInt
@@ -83,8 +77,9 @@ import ru.tinyops.deepreader.core.library.readingProgressPercent
 import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.reader.isHttpUrl
 import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
-import ru.tinyops.deepreader.ui.components.findActivity
+import ru.tinyops.deepreader.ui.theme.DeepReaderPalette
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
 import ru.tinyops.deepreader.ui.theme.motionPolicy
@@ -150,13 +145,13 @@ private fun ReaderScreenContent(
     val listState = rememberLazyListState()
     val reducedMotion = LocalReducedMotion.current
 
-    var fullscreen by rememberSaveable { mutableStateOf(false) }
     var menuOpen by remember { mutableStateOf(false) }
     var summaryExpanded by rememberSaveable(articleId) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showPublish by remember { mutableStateOf(false) }
     var copiedUrl by remember { mutableStateOf<String?>(null) }
-    var tokenAnchor by remember { mutableStateOf<Rect?>(null) }
+    val tokenAnchors = remember { mutableStateMapOf<Int, Rect>() }
+    var lastTappedToken by remember { mutableStateOf<Int?>(null) }
     var lightbox by remember { mutableStateOf<ReaderImageTap?>(null) }
 
     LaunchedEffect(copiedUrl) {
@@ -176,7 +171,10 @@ private fun ReaderScreenContent(
     val interactiveActions = readerInteractiveActions(
         actions = actions,
         viewModel = viewModel,
-        onAnchor = { tokenAnchor = it },
+        onAnchor = { tap ->
+            tokenAnchors[tap.tokenIndex] = tap.anchor
+            lastTappedToken = tap.tokenIndex
+        },
         onImage = { tap ->
             lightbox = tap
             actions.onImageTap?.invoke(tap)
@@ -207,10 +205,10 @@ private fun ReaderScreenContent(
         }
     }
     val chrome = ReaderChromeUi(
-        fullscreen = fullscreen,
+        theme = state.theme,
         menuOpen = menuOpen,
         onBack = onBack,
-        onToggleFullscreen = { fullscreen = !fullscreen },
+        onSelectTheme = viewModel::setTheme,
         onOpenMenu = { menuOpen = true },
         onDismissMenu = { menuOpen = false },
         onReEnrich = viewModel::reEnrich,
@@ -235,6 +233,7 @@ private fun ReaderScreenContent(
         scrollToTop = scrollToTop,
         onOutlineJump = jumpToOutline
     )
+    val tokenAnchor = resolveOverlayAnchor(overlays, tokenAnchors, lastTappedToken)
     val overlayUi = readerOverlayUi(
         overlays = overlays,
         anchor = tokenAnchor,
@@ -246,8 +245,6 @@ private fun ReaderScreenContent(
         }
     )
 
-    ReaderFullscreenEffect(active = fullscreen)
-    BackHandler(enabled = fullscreen) { fullscreen = false }
     ReaderProgressEffects(
         articleId = articleId,
         state = state,
@@ -286,21 +283,39 @@ private fun ReaderScreenContent(
 private fun readerInteractiveActions(
     actions: ReaderActions,
     viewModel: ReaderViewModel,
-    onAnchor: (Rect) -> Unit,
+    onAnchor: (TokenTap) -> Unit,
     onImage: (ReaderImageTap) -> Unit
 ): ReaderActions = ReaderActions(
     onTokenTap = actions.onTokenTap ?: { tap ->
-        onAnchor(tap.anchor)
+        onAnchor(tap)
         viewModel.onTokenTap(tap.tokenIndex)
     },
     onTokenLongPress = actions.onTokenLongPress ?: { tap ->
-        onAnchor(tap.anchor)
+        onAnchor(tap)
         viewModel.onTokenLongPress(tap.tokenIndex)
     },
     onLinkTap = actions.onLinkTap,
     onImageTap = onImage,
     onPublish = actions.onPublish
 )
+
+/** Binds the anchor rect to the active overlay's token range so a dismiss tap never shifts the card. */
+private fun resolveOverlayAnchor(overlays: ReaderOverlays, tokenAnchors: Map<Int, Rect>, lastTappedToken: Int?): Rect? {
+    overlays.popover?.let { popover ->
+        val range = popover.startIndex..popover.endIndex
+        if (lastTappedToken != null && lastTappedToken in range) {
+            tokenAnchors[lastTappedToken]?.let { return it }
+        }
+        for (index in range) {
+            tokenAnchors[index]?.let { return it }
+        }
+        return null
+    }
+    overlays.menu?.let { menu ->
+        return tokenAnchors[menu.tokenIndex]
+    }
+    return null
+}
 
 private fun readerOverlayUi(
     overlays: ReaderOverlays,
@@ -412,21 +427,13 @@ private fun ReaderLayout(
         }
     }
     Box(modifier = modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier
-                .fillMaxSize()
-                .readerSystemBarInsets(fullscreen = chrome.fullscreen)
-        ) {
-            if (chrome.fullscreen) {
-                ReaderFullscreenBar(onExit = chrome.onToggleFullscreen)
-            } else {
-                ReaderTopBar(
-                    title = state.article.title,
-                    readingProgress = readingProgress,
-                    state = state,
-                    chrome = chrome
-                )
-            }
+        Column(modifier = Modifier.fillMaxSize()) {
+            ReaderTopBar(
+                title = state.article.title,
+                readingProgress = readingProgress,
+                state = state,
+                chrome = chrome
+            )
             state.banner?.let { banner ->
                 ReaderBannerStrip(banner = banner, onRetry = chrome.onRetryEnrichment)
             }
@@ -450,43 +457,8 @@ private fun ReaderLayout(
     }
 }
 
-/**
- * Reserves the system bar areas while the bars are hidden. Their visible insets
- * collapse to zero in fullscreen, so the reading area would slide under the
- * status bar, the display cutout, and the navigation bar.
- */
-@Composable
-@OptIn(ExperimentalLayoutApi::class)
-private fun Modifier.readerSystemBarInsets(fullscreen: Boolean): Modifier = if (fullscreen) {
-    val bars = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
-    windowInsetsPadding(bars)
-} else {
-    this
-}
-
-/** Fullscreen replaces the top bar with a strip that only carries the exit control. */
-@Composable
-private fun ReaderFullscreenBar(onExit: () -> Unit) {
-    val description = stringResource(R.string.reader_fullscreen_exit)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .height(48.dp)
-            .padding(horizontal = 4.dp),
-        horizontalArrangement = Arrangement.End,
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IconButton(onClick = onExit, modifier = Modifier.semantics { contentDescription = description }) {
-            FullscreenGlyph(active = true, modifier = Modifier.width(20.dp).height(20.dp))
-        }
-    }
-}
-
 @Composable
 private fun ReaderTopBar(title: String, readingProgress: Float, state: ReaderUiState, chrome: ReaderChromeUi) {
-    val description = stringResource(
-        if (chrome.fullscreen) R.string.reader_fullscreen_exit else R.string.reader_fullscreen
-    )
     val options = stringResource(R.string.reader_article_options)
     val back = stringResource(R.string.action_back)
     Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -506,12 +478,10 @@ private fun ReaderTopBar(title: String, readingProgress: Float, state: ReaderUiS
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            IconButton(
-                onClick = chrome.onToggleFullscreen,
-                modifier = Modifier.semantics { contentDescription = description }
-            ) {
-                FullscreenGlyph(active = chrome.fullscreen, modifier = Modifier.width(18.dp).height(18.dp))
-            }
+            ReaderThemeSwitcher(
+                current = chrome.theme,
+                onSelect = chrome.onSelectTheme
+            )
             Box {
                 IconButton(
                     onClick = chrome.onOpenMenu,
@@ -546,19 +516,19 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
     val missingProvider = local && !state.hasActiveLocalProvider
     val canPublish = chrome.onPublish != null && isEnriched && !local
     DropdownMenu(expanded = expanded, onDismissRequest = chrome.onDismissMenu) {
+        SectionLabel(text = stringResource(R.string.reader_menu_reading))
+        ReadingItems(
+            chrome = chrome,
+            isRead = isRead,
+            position = position
+        )
+        HorizontalDivider()
         SectionLabel(text = stringResource(R.string.reader_menu_translation))
         ReEnrichItems(
             chrome = chrome,
             canTopUp = canTopUp,
             offline = !state.online && !local,
             missingProvider = missingProvider
-        )
-        HorizontalDivider()
-        SectionLabel(text = stringResource(R.string.reader_menu_reading))
-        ReadingItems(
-            chrome = chrome,
-            isRead = isRead,
-            position = position
         )
         if (canPublish) {
             HorizontalDivider()
@@ -920,23 +890,58 @@ private fun StatusBody(text: String) {
     )
 }
 
-/** Hides the system bars while reading fullscreen and restores them on exit. */
+/** Compact pill of Light, Sepia, and Dark swatches in the reader top bar. */
 @Composable
-private fun ReaderFullscreenEffect(active: Boolean) {
-    val view = LocalView.current
-    DisposableEffect(active, view) {
-        val window = view.context.findActivity()?.window
-        val controller = window?.let { WindowCompat.getInsetsController(it, view) }
-        if (active) {
-            controller?.systemBarsBehavior = WindowInsetsControllerCompat.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE
-            controller?.hide(WindowInsetsCompat.Type.systemBars())
-        } else {
-            controller?.show(WindowInsetsCompat.Type.systemBars())
-        }
-        onDispose {
-            if (active) controller?.show(WindowInsetsCompat.Type.systemBars())
+private fun ReaderThemeSwitcher(current: ReaderTheme, onSelect: (ReaderTheme) -> Unit, modifier: Modifier = Modifier) {
+    Row(
+        modifier = modifier
+            .clip(CircleShape)
+            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
+            .padding(horizontal = 4.dp, vertical = 3.dp),
+        horizontalArrangement = Arrangement.spacedBy(2.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        ReaderTheme.entries.forEach { theme ->
+            val selected = theme == current
+            val label = stringResource(theme.labelRes())
+            val borderColor = if (selected) {
+                MaterialTheme.colorScheme.primary
+            } else {
+                MaterialTheme.colorScheme.outlineVariant
+            }
+            Box(
+                modifier = Modifier
+                    .size(26.dp)
+                    .clip(CircleShape)
+                    .clickable(role = Role.RadioButton) { onSelect(theme) }
+                    .semantics {
+                        contentDescription = label
+                        this.selected = selected
+                    },
+                contentAlignment = Alignment.Center
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(18.dp)
+                        .clip(CircleShape)
+                        .background(theme.swatchColor())
+                        .border(width = if (selected) 2.dp else 1.dp, color = borderColor, shape = CircleShape)
+                )
+            }
         }
     }
+}
+
+private fun ReaderTheme.labelRes(): Int = when (this) {
+    ReaderTheme.LIGHT -> R.string.theme_light
+    ReaderTheme.SEPIA -> R.string.theme_sepia
+    ReaderTheme.DARK -> R.string.theme_dark
+}
+
+private fun ReaderTheme.swatchColor(): Color = when (this) {
+    ReaderTheme.LIGHT -> Color(DeepReaderPalette.LIGHT_BACKGROUND)
+    ReaderTheme.SEPIA -> Color(DeepReaderPalette.SEPIA_BACKGROUND)
+    ReaderTheme.DARK -> Color(DeepReaderPalette.DARK_BACKGROUND)
 }
 
 private fun openExternal(context: Context, url: String) {
@@ -960,10 +965,10 @@ private data class ReaderBodyUi(
 )
 
 private data class ReaderChromeUi(
-    val fullscreen: Boolean,
+    val theme: ReaderTheme,
     val menuOpen: Boolean,
     val onBack: () -> Unit,
-    val onToggleFullscreen: () -> Unit,
+    val onSelectTheme: (ReaderTheme) -> Unit,
     val onOpenMenu: () -> Unit,
     val onDismissMenu: () -> Unit,
     val onReEnrich: (String) -> Unit,
