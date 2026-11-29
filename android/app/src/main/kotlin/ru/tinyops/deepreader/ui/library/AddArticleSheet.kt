@@ -42,6 +42,7 @@ import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.transcript.YouTubeUrl
 import ru.tinyops.deepreader.core.transcript.YouTubeUrlError
 import ru.tinyops.deepreader.core.transcript.YouTubeUrlResult
+import ru.tinyops.deepreader.ui.components.ExpressiveButtonGroup
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetStatus
 
@@ -56,14 +57,15 @@ enum class AddArticleMode {
  * Bottom sheet for adding an article URL, pasted text, or a YouTube video.
  *
  * Every mode queues the write through the repository, so adding works offline;
- * a YouTube link starts an on-device transcription job instead. The sheet
+ * a YouTube link starts an on-device transcription job instead. The mode switch
+ * at the top keeps a single entry point in the library header. The sheet
  * reports the remaining markdown.new budget because only the URL path uses it
  * on the server.
  */
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun AddArticleSheet(
-    mode: AddArticleMode,
+    initialMode: AddArticleMode = AddArticleMode.URL,
     budget: MarkdownBudgetStatus,
     onDismiss: () -> Unit,
     onSubmitUrl: (String) -> Unit,
@@ -72,12 +74,12 @@ fun AddArticleSheet(
     onSubmitYouTube: (String) -> Unit = {},
     onOpenAudioSettings: () -> Unit = {}
 ) {
-    var currentMode by rememberSaveable(mode) { mutableStateOf(mode) }
-    var url by rememberSaveable(mode) { mutableStateOf("") }
-    var text by rememberSaveable(mode) { mutableStateOf("") }
-    var title by rememberSaveable(mode) { mutableStateOf("") }
-    var sourceUrl by rememberSaveable(mode) { mutableStateOf("") }
-    var error by rememberSaveable(mode) { mutableStateOf<AddArticleError?>(null) }
+    var currentMode by rememberSaveable(initialMode) { mutableStateOf(initialMode) }
+    var url by rememberSaveable(initialMode) { mutableStateOf("") }
+    var text by rememberSaveable(initialMode) { mutableStateOf("") }
+    var title by rememberSaveable(initialMode) { mutableStateOf("") }
+    var sourceUrl by rememberSaveable(initialMode) { mutableStateOf("") }
+    var error by rememberSaveable(initialMode) { mutableStateOf<AddArticleError?>(null) }
     val sheetState = rememberModalBottomSheetState(skipPartiallyExpanded = true)
 
     fun submit() {
@@ -103,6 +105,13 @@ fun AddArticleSheet(
                 .imePadding()
                 .padding(start = 24.dp, end = 24.dp, bottom = 24.dp)
         ) {
+            AddSheetModeSwitch(
+                mode = currentMode,
+                onSelect = {
+                    currentMode = it
+                    error = null
+                }
+            )
             AddSheetHeader(mode = currentMode)
             AddSheetFields(
                 mode = currentMode,
@@ -193,6 +202,28 @@ private fun AddSheetFields(
             }
         }
     }
+}
+
+/** Segmented switch between the link, text, and video inputs. */
+@Composable
+private fun AddSheetModeSwitch(mode: AddArticleMode, onSelect: (AddArticleMode) -> Unit) {
+    val options = AddArticleMode.entries
+    val labels = options.map { option ->
+        val labelRes = when (option) {
+            AddArticleMode.URL -> R.string.add_mode_link
+            AddArticleMode.TEXT -> R.string.add_mode_text
+            AddArticleMode.YOUTUBE -> R.string.add_mode_video
+        }
+        stringResource(labelRes)
+    }
+    ExpressiveButtonGroup(
+        options = labels,
+        selectedIndex = options.indexOf(mode),
+        onSelect = { index -> onSelect(options[index]) },
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = 16.dp)
+    )
 }
 
 @Composable

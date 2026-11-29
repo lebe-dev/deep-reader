@@ -27,7 +27,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
-import androidx.compose.material3.DropdownMenuItem
+import androidx.compose.material3.Button
 import androidx.compose.material3.ExperimentalMaterial3Api
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.MaterialTheme
@@ -57,7 +57,6 @@ import ru.tinyops.deepreader.core.library.LibraryFilter
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.ui.components.ExpressiveButtonGroup
-import ru.tinyops.deepreader.ui.components.ExpressiveSplitButton
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetBanner
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
 
@@ -79,7 +78,7 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
-    var sheetMode by rememberSaveable { mutableStateOf<AddArticleMode?>(null) }
+    var addSheetOpen by rememberSaveable { mutableStateOf(false) }
     val requestNotificationPermission = rememberNotificationPermissionRequest()
     val actions = remember(onOpenArticle, viewModel) {
         ArticleCardActions(
@@ -104,9 +103,7 @@ fun LibraryScreen(
             state = state,
             onRefresh = viewModel::refresh,
             onOpenModelSettings = onOpenModelSettings,
-            onAddUrl = { sheetMode = AddArticleMode.URL },
-            onAddText = { sheetMode = AddArticleMode.TEXT },
-            onAddYouTube = { sheetMode = AddArticleMode.YOUTUBE }
+            onAdd = { addSheetOpen = true }
         )
         if (state.budgetBannerVisible) {
             MarkdownBudgetBanner(
@@ -135,22 +132,21 @@ fun LibraryScreen(
                 state = state,
                 actions = actions,
                 transcriptionActions = transcriptionActions,
-                onAddArticle = { sheetMode = AddArticleMode.URL },
+                onAdd = { addSheetOpen = true },
                 onCancelPending = viewModel::cancelPendingAdd,
                 loadRawResponse = viewModel::loadRawResponse
             )
         }
     }
 
-    sheetMode?.let { mode ->
+    if (addSheetOpen) {
         AddArticleSheetHost(
-            mode = mode,
             state = state,
             viewModel = viewModel,
             requestNotificationPermission = requestNotificationPermission,
-            onDismiss = { sheetMode = null },
+            onDismiss = { addSheetOpen = false },
             onOpenAudioSettings = {
-                sheetMode = null
+                addSheetOpen = false
                 onOpenAudioSettings()
             }
         )
@@ -160,7 +156,6 @@ fun LibraryScreen(
 /** Hosts the add sheet and asks for notifications before the first transcription. */
 @Composable
 private fun AddArticleSheetHost(
-    mode: AddArticleMode,
     state: LibraryUiState,
     viewModel: LibraryViewModel,
     requestNotificationPermission: () -> Unit,
@@ -168,7 +163,6 @@ private fun AddArticleSheetHost(
     onOpenAudioSettings: () -> Unit
 ) {
     AddArticleSheet(
-        mode = mode,
         budget = state.budget,
         isAudioConfigured = state.isAudioConfigured,
         onDismiss = onDismiss,
@@ -209,7 +203,7 @@ private fun LibraryList(
     state: LibraryUiState,
     actions: ArticleCardActions,
     transcriptionActions: TranscriptionJobActions,
-    onAddArticle: () -> Unit,
+    onAdd: () -> Unit,
     onCancelPending: (Long) -> Unit,
     loadRawResponse: suspend (String) -> RawResponseResult
 ) {
@@ -228,7 +222,7 @@ private fun LibraryList(
                 FilteredEmptyState()
             }
             state.items.isEmpty() && noQueuedCards -> item {
-                EmptyLibrary(onAddArticle = onAddArticle)
+                EmptyLibrary(onAdd = onAdd)
             }
             else -> {
                 items(state.transcriptionJobs, key = { "job-${it.id}" }) { job ->
@@ -254,9 +248,7 @@ private fun LibraryHeader(
     state: LibraryUiState,
     onRefresh: () -> Unit,
     onOpenModelSettings: () -> Unit,
-    onAddUrl: () -> Unit,
-    onAddText: () -> Unit,
-    onAddYouTube: () -> Unit
+    onAdd: () -> Unit
 ) {
     Row(
         modifier = Modifier
@@ -283,37 +275,12 @@ private fun LibraryHeader(
         ) {
             RefreshGlyph(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
         }
-        ExpressiveSplitButton(
-            primaryLabel = stringResource(R.string.library_add_article),
-            onPrimaryClick = onAddUrl,
-            trailingContentDescription = stringResource(R.string.library_more_add_options),
-            leadingIcon = {
-                PlusGlyph(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
-            }
-        ) { dismiss ->
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.library_add_article)) },
-                leadingIcon = { PlusGlyph(modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    dismiss()
-                    onAddUrl()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.library_add_text)) },
-                leadingIcon = { FileTextGlyph(modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    dismiss()
-                    onAddText()
-                }
-            )
-            DropdownMenuItem(
-                text = { Text(stringResource(R.string.library_add_youtube)) },
-                leadingIcon = { VideoPlayGlyph(modifier = Modifier.size(18.dp)) },
-                onClick = {
-                    dismiss()
-                    onAddYouTube()
-                }
+        Button(onClick = onAdd) {
+            PlusGlyph(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
+            Spacer(Modifier.width(6.dp))
+            Text(
+                text = stringResource(R.string.library_add),
+                style = MaterialTheme.typography.labelLarge
             )
         }
     }
@@ -384,7 +351,7 @@ private fun SkeletonCard() {
 }
 
 @Composable
-private fun EmptyLibrary(onAddArticle: () -> Unit) {
+private fun EmptyLibrary(onAdd: () -> Unit) {
     Column(
         modifier = Modifier
             .fillMaxWidth()
@@ -411,10 +378,10 @@ private fun EmptyLibrary(onAddArticle: () -> Unit) {
             color = MaterialTheme.colorScheme.onSurfaceVariant,
             textAlign = TextAlign.Center
         )
-        TextButton(onClick = onAddArticle) {
+        TextButton(onClick = onAdd) {
             PlusGlyph(modifier = Modifier.size(16.dp))
             Spacer(Modifier.width(6.dp))
-            Text(stringResource(R.string.library_add_article))
+            Text(stringResource(R.string.library_add))
         }
     }
 }

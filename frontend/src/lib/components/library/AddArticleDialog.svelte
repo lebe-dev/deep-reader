@@ -1,6 +1,6 @@
 <script lang="ts">
 	import * as Dialog from '$lib/components/ui/dialog';
-	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
+	import * as Tabs from '$lib/components/ui/tabs';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Textarea } from '$lib/components/ui/textarea';
@@ -8,18 +8,14 @@
 	import { syncStatus } from '$lib/sync/store.svelte';
 	import { toast } from 'svelte-sonner';
 	import PlusIcon from '@lucide/svelte/icons/plus';
-	import ChevronDownIcon from '@lucide/svelte/icons/chevron-down';
-	import LinkIcon from '@lucide/svelte/icons/link';
-	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import Loader2Icon from '@lucide/svelte/icons/loader-2';
 	import SparklesIcon from '@lucide/svelte/icons/sparkles';
 	import TriangleAlertIcon from '@lucide/svelte/icons/triangle-alert';
 
-	// Internal-only open state — this dialog owns its visibility; the split
-	// trigger button (and the dropdown items) below open it. Not a prop: there
-	// is no parent control.
+	// Internal-only open state — this dialog owns its visibility; the trigger
+	// button below opens it. Not a prop: there is no parent control.
 	let open = $state(false);
-	// Which input mode the dialog is showing: a URL to fetch, or raw pasted text.
+	// Which input the dialog is showing: a URL to fetch, or raw pasted text.
 	let mode = $state<'url' | 'text'>('url');
 
 	// markdown.new daily budget (undefined until first sync, or when disabled).
@@ -65,10 +61,9 @@
 		}
 	}
 
-	function openWith(next: 'url' | 'text') {
-		mode = next;
+	function handleModeChange(value: string) {
+		mode = value as 'url' | 'text';
 		validationError = '';
-		open = true;
 	}
 
 	async function handleSubmit(e: SubmitEvent) {
@@ -121,6 +116,7 @@
 		if (!value) {
 			resetFields();
 			validationError = '';
+			mode = 'url';
 		}
 		open = value;
 	}
@@ -128,36 +124,10 @@
 	const canSubmit = $derived(mode === 'url' ? !!url.trim() : !!text.trim());
 </script>
 
-<!-- Split trigger: primary action adds by URL, the dropdown offers "Add text". -->
-<div class="flex">
-	<Button onclick={() => openWith('url')} class="gap-2 rounded-r-none">
-		<PlusIcon class="size-4" />
-		Add article
-	</Button>
-	<DropdownMenu.Root>
-		<DropdownMenu.Trigger>
-			{#snippet child({ props })}
-				<Button
-					{...props}
-					class="border-l-primary-foreground/20 rounded-l-none border-l px-2"
-					aria-label="More add options"
-				>
-					<ChevronDownIcon class="size-4" />
-				</Button>
-			{/snippet}
-		</DropdownMenu.Trigger>
-		<DropdownMenu.Content align="end">
-			<DropdownMenu.Item onSelect={() => openWith('url')}>
-				<LinkIcon class="size-4" />
-				Add article
-			</DropdownMenu.Item>
-			<DropdownMenu.Item onSelect={() => openWith('text')}>
-				<FileTextIcon class="size-4" />
-				Add text
-			</DropdownMenu.Item>
-		</DropdownMenu.Content>
-	</DropdownMenu.Root>
-</div>
+<Button onclick={() => (open = true)} class="gap-2">
+	<PlusIcon class="size-4" />
+	Add
+</Button>
 
 <Dialog.Root {open} onOpenChange={handleOpenChange}>
 	<!--
@@ -173,7 +143,7 @@
 		class="top-[calc(env(safe-area-inset-top)+1rem)] flex max-h-[calc(100dvh-env(safe-area-inset-top)-2rem)] max-w-md translate-y-0 flex-col sm:top-1/2 sm:max-h-[90vh] sm:-translate-y-1/2"
 	>
 		<Dialog.Header class="shrink-0">
-			<Dialog.Title>{mode === 'url' ? 'Add article' : 'Add text'}</Dialog.Title>
+			<Dialog.Title>Add to library</Dialog.Title>
 			<Dialog.Description>
 				{#if mode === 'url'}
 					Paste a URL to add an article to your library. It will be processed in the background.
@@ -183,9 +153,14 @@
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<form onsubmit={handleSubmit} class="flex min-h-0 flex-1 flex-col">
-			<div class="flex-1 overflow-y-auto px-1 py-1">
-				{#if mode === 'url'}
+		<Tabs.Root value={mode} onValueChange={handleModeChange} class="min-h-0 flex-1">
+			<Tabs.List class="w-full shrink-0">
+				<Tabs.Trigger value="url">Link</Tabs.Trigger>
+				<Tabs.Trigger value="text">Text</Tabs.Trigger>
+			</Tabs.List>
+
+			<form onsubmit={handleSubmit} class="flex min-h-0 flex-1 flex-col">
+				<Tabs.Content value="url" class="flex-1 overflow-y-auto px-1 py-1">
 					<div class="space-y-4">
 						<div class="space-y-1.5">
 							<Input
@@ -229,7 +204,8 @@
 							{/if}
 						{/if}
 					</div>
-				{:else}
+				</Tabs.Content>
+				<Tabs.Content value="text" class="flex-1 overflow-y-auto px-1 py-1">
 					<div class="space-y-3">
 						<Input
 							type="text"
@@ -258,25 +234,25 @@
 							<p id="add-error" class="text-destructive text-xs">{validationError}</p>
 						{/if}
 					</div>
-				{/if}
-			</div>
+				</Tabs.Content>
 
-			<Dialog.Footer class="shrink-0 pt-4">
-				<Button
-					type="button"
-					variant="outline"
-					onclick={() => handleOpenChange(false)}
-					disabled={submitting}
-				>
-					Cancel
-				</Button>
-				<Button type="submit" disabled={submitting || !canSubmit}>
-					{#if submitting}
-						<Loader2Icon class="size-4 animate-spin" />
-					{/if}
-					Add
-				</Button>
-			</Dialog.Footer>
-		</form>
+				<Dialog.Footer class="shrink-0 pt-4">
+					<Button
+						type="button"
+						variant="outline"
+						onclick={() => handleOpenChange(false)}
+						disabled={submitting}
+					>
+						Cancel
+					</Button>
+					<Button type="submit" disabled={submitting || !canSubmit}>
+						{#if submitting}
+							<Loader2Icon class="size-4 animate-spin" />
+						{/if}
+						Add
+					</Button>
+				</Dialog.Footer>
+			</form>
+		</Tabs.Root>
 	</Dialog.Content>
 </Dialog.Root>

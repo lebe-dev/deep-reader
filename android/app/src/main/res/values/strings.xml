@@ -93,9 +93,7 @@
         <item quantity="other">%1$d pending</item>
     </plurals>
     <string name="library_sync_now">Sync now</string>
-    <string name="library_add_article">Add article</string>
-    <string name="library_add_text">Add text</string>
-    <string name="library_more_add_options">More add options</string>
+    <string name="library_add">Add</string>
     <string name="library_filter_all">All</string>
     <string name="library_filter_articles">Articles</string>
     <string name="library_filter_discussions">Discussions</string>
@@ -105,7 +103,6 @@
     <string name="library_empty_filtered">Nothing here yet. Try another filter.</string>
 
     <!-- Library: YouTube transcription -->
-    <string name="library_add_youtube">YouTube video</string>
     <string name="library_filter_audio">Audio</string>
     <string name="library_transcription_progress">Transcription progress</string>
     <string name="library_transcription_dismiss">Dismiss</string>
@@ -166,6 +163,9 @@
     <string name="raw_response_failed">Could not load the raw response.</string>
     <string name="raw_response_close">Close</string>
 
+    <string name="add_mode_link">Link</string>
+    <string name="add_mode_text">Text</string>
+    <string name="add_mode_video">Video</string>
     <string name="add_article_title">Add article</string>
     <string name="add_article_description">Paste a URL to add an article to your library. It is processed in the background.</string>
     <string name="add_article_url_label">URL</string>

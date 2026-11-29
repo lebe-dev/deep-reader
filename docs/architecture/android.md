@@ -216,7 +216,7 @@ The library list mixes articles, pending adds, and transcription jobs: article c
 
 The filter group appears once the library holds a comment thread or an audio transcript and offers All, Articles, Discussions, and Audio; an active filter whose last record disappeared falls back to All.
 
-`AddArticleSheet` offers URL, text, and YouTube video modes. A pasted YouTube link in URL mode shows a hint that switches to the video mode; the video mode validates the link through `YouTubeUrl` and queues it with `TranscriptionRepository`. Without a configured Whisper provider, the sheet and the share sheet show a prompt that opens Settings, Audio.
+The library header offers one `Add` button that opens `AddArticleSheet`, which switches between URL, text, and YouTube video modes in place. A pasted YouTube link in URL mode shows a hint that switches to the video mode; the video mode validates the link through `YouTubeUrl` and queues it with `TranscriptionRepository`. Without a configured Whisper provider, the sheet and the share sheet show a prompt that opens Settings, Audio.
 
 ## Reader
 
