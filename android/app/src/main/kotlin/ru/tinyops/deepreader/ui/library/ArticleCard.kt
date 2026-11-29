@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
+import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
@@ -158,13 +159,7 @@ private fun ArticleHeader(
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.Top) {
         if (article.pinned) {
-            val unpinDescription = stringResource(R.string.article_unpin_short)
-            IconButton(
-                onClick = { actions.onTogglePin(article.id, false) },
-                modifier = Modifier.semantics { contentDescription = unpinDescription }
-            ) {
-                PinGlyph(modifier = Modifier.size(16.dp), color = colors.primary, filled = true)
-            }
+            PinnedControl(onUnpin = { actions.onTogglePin(article.id, false) }, tint = colors.primary)
         }
         Column(modifier = Modifier.weight(1f)) {
             Text(
@@ -219,6 +214,23 @@ private fun ArticleHeader(
                 )
             )
         }
+    }
+}
+
+/** A compact unpin control that sits flush with the first line of the title. */
+@Composable
+private fun PinnedControl(onUnpin: () -> Unit, tint: Color) {
+    val description = stringResource(R.string.article_unpin_short)
+    Box(
+        modifier = Modifier
+            .padding(top = 2.dp, end = 2.dp)
+            .size(20.dp)
+            .clip(CircleShape)
+            .clickable(onClick = onUnpin)
+            .semantics { contentDescription = description },
+        contentAlignment = Alignment.Center
+    ) {
+        PinGlyph(modifier = Modifier.size(13.dp), color = tint, filled = true)
     }
 }
 

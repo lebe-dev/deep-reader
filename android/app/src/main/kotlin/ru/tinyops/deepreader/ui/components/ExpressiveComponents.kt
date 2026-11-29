@@ -118,7 +118,7 @@ fun ExpressiveLoadingIndicator(
     CircularProgressIndicator(
         modifier = modifier.size(size),
         color = color,
-        strokeWidth = 2.5.dp
+        strokeWidth = (size.value * 0.11f).dp
     )
 }
 

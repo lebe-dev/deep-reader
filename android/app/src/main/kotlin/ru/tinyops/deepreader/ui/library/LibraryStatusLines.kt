@@ -54,7 +54,7 @@ internal fun LocalStatusLine(state: LibraryUiState, onOpenModelSettings: () -> U
                 StatusText(stringResource(R.string.library_local_idle))
             }
             is LocalLibraryStatus.Processing -> {
-                ExpressiveLoadingIndicator(size = 12.dp)
+                ExpressiveLoadingIndicator(size = 14.dp)
                 StatusText(pluralStringResource(R.plurals.library_local_processing, status.count, status.count))
             }
             is LocalLibraryStatus.Queued -> {
@@ -78,7 +78,7 @@ internal fun SyncStatusLine(status: SyncStatus, lastSyncedAt: String?) {
                 StatusText(stringResource(R.string.library_sync_offline))
             }
             SyncStatus.Syncing -> {
-                ExpressiveLoadingIndicator(size = 12.dp)
+                ExpressiveLoadingIndicator(size = 14.dp)
                 StatusText(stringResource(R.string.library_sync_syncing))
             }
             is SyncStatus.Pending -> {
