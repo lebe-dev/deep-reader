@@ -74,7 +74,7 @@ fun String.asResourceText(): String = replace("\\", "\\\\")
     .replace("<", "&lt;")
     .replace(">", "&gt;")
 
-val sentryDsn: String = buildProperty("SENTRY_ANDROID_DSN")
+val sentryDsn: String = buildProperty("SENTRY_ANDROID_DSN", "SENTRY_DSN")
 val sentryEnvironment: String = buildProperty("SENTRY_ENVIRONMENT")
 val passkeyRpId: String = buildProperty("PASSKEY_RP_ID")
 val assetStatements: String = if (passkeyRpId.isBlank()) {

@@ -242,7 +242,7 @@ Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Basker
 
 - **Model**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a test-connection action and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
 - **Audio**: the Whisper provider (presets, base URL, model, outline model, API key, test connection), transcript language, timestamp links, and the Wi-Fi-only option, plus the installed yt-dlp version with a one-tap update. The section appears in both modes because the audio config is device-scoped.
-- **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles in both. The page hosts the mode switch dialogs.
+- **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles and, when the build carries a Sentry DSN, the error-report consent switch in both. The page hosts the mode switch dialogs.
 - **Storage**: cache metrics (articles, bodies, pending writes, database, images, audio), the ZIP export and import card, and the maintenance actions. In standalone mode the cache action clears the image and audio caches only, because the cached bodies are the library itself; temporary audio of a transcription that is running right now is left untouched.
 
 The library status line follows the mode: server mode shows the sync state, local mode shows processing progress, the offline queue, or a missing-provider hint that opens the model section.
@@ -253,7 +253,7 @@ The library status line follows the mode: server mode shows the sync state, loca
 
 ## Telemetry
 
-`SentryInitializer` installs the SDK only when `SENTRY_ANDROID_DSN` produced a build config value; without a DSN the app runs with no telemetry threads or clients. Sessions and default PII are off, traces are not sampled, and `beforeSend` / `beforeBreadcrumb` pass every event through `SentryScrubber`, which removes URLs, credentials, emails, article bodies, prompts, and other sensitive keys and truncates long strings.
+`SentryInitializer` installs the SDK only when the build baked in a DSN (`SENTRY_ANDROID_DSN`, falling back to `SENTRY_DSN`) **and** the user opted in to error reports. The switch lives in Settings > Device > Diagnostics and is off by default; it is hidden when the build carries no DSN. Consent is stored in `DevicePrefs`, applied during `Application.onCreate`, and toggled in the running process without a restart, so a declined install runs with no telemetry threads or clients. With consent, the SDK captures uncaught exceptions, ANRs, and native crashes, plus the redacted reports that the sync, API, and pipeline layers raise. Sessions and default PII are off, traces are not sampled, and `beforeSend` / `beforeBreadcrumb` pass every event through `SentryScrubber`, which removes URLs, credentials, emails, article bodies, prompts, and other sensitive keys and truncates long strings.
 
 Events carry an `area` tag (`api`, `db`, `sync`, `reader`, `vocab`, `auth`, `audio`, `ui`, `work`). Sync and pipeline failures report counts and payload shape (`kind`, `payload_keys`, `payload_bytes`) rather than payload contents, and navigation breadcrumbs record route patterns without arguments. A failed transcription reports its stage, HTTP status, chunk index and count, duration bucket, and exception class, never a URL, a title, or a transcript fragment. `SentryScrubber` also drops any value stored under an `audio` or `transcript` key. No logging exists around the provider clients, so no key, prompt, or transcript can reach a log line.
 
@@ -262,7 +262,7 @@ Events carry an `area` tag (`api`, `db`, `sync`, `reader`, `vocab`, `auth`, `aud
 `android/app/build.gradle.kts` reads the repository root:
 
 - `VERSION` supplies `versionName`; `versionCode` is `major * 10000 + minor * 100 + patch`. Debug builds append `+<git short hash>`.
-- `SENTRY_ANDROID_DSN` and `SENTRY_ENVIRONMENT` become `BuildConfig` fields.
+- `SENTRY_ANDROID_DSN` (or `SENTRY_DSN`) and `SENTRY_ENVIRONMENT` become `BuildConfig` fields.
 - `PASSKEY_RP_ID` becomes the `asset_statements` resource that declares the app's web credentials origin to Android.
 - `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` come from the environment, root `.env`, or `android/keystore.properties`. Without them the release build is signed with the debug key and Gradle prints a warning.
 - Debug builds keep `arm64-v8a` and `x86_64`; release builds ship only `arm64-v8a`, because each set of `youtubedl-android` binaries adds tens of megabytes. `useLegacyPackaging` extracts the native files to disk, which yt-dlp and FFmpeg require.

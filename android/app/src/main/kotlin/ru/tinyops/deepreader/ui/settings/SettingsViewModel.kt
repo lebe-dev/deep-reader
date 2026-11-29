@@ -52,6 +52,7 @@ import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncResult
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
+import ru.tinyops.deepreader.telemetry.TelemetryConsent
 import ru.tinyops.deepreader.ui.components.utf8ByteCount
 import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
 
@@ -133,7 +134,9 @@ data class SettingsUiState(
     val task: SettingsTask? = null,
     val notice: SettingsNotice? = null,
     /** How the install gets its data; standalone hides the server-only sections. */
-    val mode: AppMode = AppMode.UNCONFIGURED
+    val mode: AppMode = AppMode.UNCONFIGURED,
+    /** True when the build carries a Sentry DSN, so the consent switch makes sense. */
+    val telemetryAvailable: Boolean = false
 )
 
 /** Every user action a settings section can raise. */
@@ -164,6 +167,7 @@ sealed interface SettingsEvent {
         data class SetBackgroundInterval(val minutes: Int) : Device
         data class SetPrefetchImages(val enabled: Boolean) : Device
         data class SetPrefetchImagesWifiOnly(val enabled: Boolean) : Device
+        data class SetSendErrorReports(val enabled: Boolean) : Device
         data object StartStandaloneSwitch : Device
         data object StartServerConnect : Device
     }
@@ -210,11 +214,14 @@ class SettingsViewModel @Inject constructor(
     private val articles: ArticleRepository,
     private val backupExporter: BackupExporter,
     private val backupImporter: BackupImporter,
+    private val telemetryConsent: TelemetryConsent,
     serverToLocal: ServerToLocalMigrator,
     localToServer: LocalToServerMigrator,
     serverConnect: ServerConnectService
 ) : ViewModel() {
-    private val _state = MutableStateFlow(SettingsUiState())
+    private val _state = MutableStateFlow(
+        SettingsUiState(telemetryAvailable = telemetryConsent.isAvailable)
+    )
     val state: StateFlow<SettingsUiState> = _state.asStateFlow()
 
     private val modeSwitch = ModeSwitchController(
@@ -444,6 +451,11 @@ class SettingsViewModel @Inject constructor(
     /** Restricts image prefetching to unmetered networks. */
     internal suspend fun applyPrefetchImagesWifiOnly(enabled: Boolean) {
         devicePrefsStore.setPrefetchImagesWifiOnly(enabled)
+    }
+
+    /** Persists the consent and starts or stops the SDK in the running process. */
+    internal suspend fun applySendErrorReports(enabled: Boolean) {
+        telemetryConsent.setEnabled(enabled)
     }
 
     internal suspend fun refreshStorage() {
@@ -692,6 +704,8 @@ class SettingsViewModel @Inject constructor(
             is SettingsEvent.Device.SetPrefetchImages -> launchAction { applyPrefetchImages(event.enabled) }
             is SettingsEvent.Device.SetPrefetchImagesWifiOnly ->
                 launchAction { applyPrefetchImagesWifiOnly(event.enabled) }
+            is SettingsEvent.Device.SetSendErrorReports ->
+                launchAction { applySendErrorReports(event.enabled) }
             SettingsEvent.Device.StartStandaloneSwitch -> modeSwitch.onEvent(ModeSwitchEvent.StartDisconnect)
             SettingsEvent.Device.StartServerConnect -> modeSwitch.onEvent(ModeSwitchEvent.StartConnect)
         }

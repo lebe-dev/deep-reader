@@ -45,6 +45,8 @@ data class DevicePrefs(
     val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
     val prefetchImages: Boolean = true,
     val prefetchImagesWifiOnly: Boolean = false,
+    /** Explicit consent to send redacted crash reports; off until the user opts in. */
+    val sendErrorReports: Boolean = false,
     val localMarkdownNewEnabled: Boolean = true,
     val localMarkdownBaseUrl: String = DEFAULT_LOCAL_MARKDOWN_BASE_URL,
     val localMarkdownDailyLimit: Int = DEFAULT_LOCAL_MARKDOWN_DAILY_LIMIT,
@@ -111,6 +113,11 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         dataStore.edit { it[Keys.PREFETCH_IMAGES_WIFI_ONLY] = wifiOnly }
     }
 
+    /** Stores the user's consent for sending redacted crash reports. */
+    suspend fun setSendErrorReports(enabled: Boolean) {
+        dataStore.edit { it[Keys.SEND_ERROR_REPORTS] = enabled }
+    }
+
     /** Enables the markdown.new fallback used by the on-device pipeline. */
     suspend fun setLocalMarkdownNewEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.LOCAL_MARKDOWN_NEW_ENABLED] = enabled }
@@ -151,6 +158,7 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
             ?: DevicePrefs.DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
         prefetchImages = this[Keys.PREFETCH_IMAGES] ?: true,
         prefetchImagesWifiOnly = this[Keys.PREFETCH_IMAGES_WIFI_ONLY] ?: false,
+        sendErrorReports = this[Keys.SEND_ERROR_REPORTS] ?: false,
         localMarkdownNewEnabled = this[Keys.LOCAL_MARKDOWN_NEW_ENABLED] ?: true,
         localMarkdownBaseUrl = this[Keys.LOCAL_MARKDOWN_BASE_URL]
             ?: DevicePrefs.DEFAULT_LOCAL_MARKDOWN_BASE_URL,
@@ -173,6 +181,7 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         val BACKGROUND_SYNC_INTERVAL_MINUTES = intPreferencesKey("background_sync_interval_minutes")
         val PREFETCH_IMAGES = booleanPreferencesKey("prefetch_images")
         val PREFETCH_IMAGES_WIFI_ONLY = booleanPreferencesKey("prefetch_images_wifi_only")
+        val SEND_ERROR_REPORTS = booleanPreferencesKey("send_error_reports")
         val LOCAL_MARKDOWN_NEW_ENABLED = booleanPreferencesKey("local_markdown_new_enabled")
         val LOCAL_MARKDOWN_BASE_URL = stringPreferencesKey("local_markdown_base_url")
         val LOCAL_MARKDOWN_DAILY_LIMIT = intPreferencesKey("local_markdown_daily_limit")

@@ -75,6 +75,7 @@ import ru.tinyops.deepreader.data.sync.articlePayloadJson
 import ru.tinyops.deepreader.data.sync.configJson
 import ru.tinyops.deepreader.data.sync.settingsJson
 import ru.tinyops.deepreader.di.NetworkModule
+import ru.tinyops.deepreader.telemetry.TelemetryConsent
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -91,6 +92,7 @@ class SettingsViewModelTest {
     private lateinit var settingsRepository: SettingsRepository
     private lateinit var articles: ArticleRepository
     private lateinit var transcriptionRepository: TranscriptionRepository
+    private lateinit var telemetryConsent: FakeTelemetryConsent
     private lateinit var viewModel: SettingsViewModel
 
     private val database get() = harness.database
@@ -122,6 +124,7 @@ class SettingsViewModelTest {
                 createEncryptedAudioConfigDataStore(File(tempFolder.root, "audio.pb"), PassThroughCipher, scope)
             )
         )
+        telemetryConsent = FakeTelemetryConsent()
         val authRepository = AuthRepository(
             api = harness.api,
             authStore = harness.authStore,
@@ -143,6 +146,7 @@ class SettingsViewModelTest {
             articles = articles,
             backupExporter = BackupExporter(database, devicePrefs),
             backupImporter = BackupImporter(database, devicePrefs, BackupLimits()),
+            telemetryConsent = telemetryConsent,
             serverToLocal = ServerToLocalMigrator(
                 api = harness.api,
                 database = database,
@@ -545,6 +549,16 @@ class SettingsViewModelTest {
     }
 
     @Test
+    fun errorReportsStayOffUntilTheUserOptsIn() = runBlocking {
+        assertFalse(devicePrefs.current().sendErrorReports)
+        assertTrue(viewModel.state.value.telemetryAvailable)
+
+        viewModel.applySendErrorReports(true)
+
+        assertEquals(listOf(true), telemetryConsent.applied)
+    }
+
+    @Test
     fun theHubStateTracksTheOperationMode() = runBlocking {
         harness.authStore.setMode(AppMode.LOCAL)
 
@@ -588,6 +602,18 @@ class SettingsViewModelTest {
 
     private suspend inline fun <reified T : OutboxPayload> queued(): T =
         OutboxPayloads.decode(database.outboxDao().getAll().last().payloadJson) as T
+}
+
+/** Records consent changes instead of touching the Sentry SDK. */
+private class FakeTelemetryConsent : TelemetryConsent {
+    override val isAvailable: Boolean = true
+    val applied = mutableListOf<Boolean>()
+
+    override suspend fun start() = Unit
+
+    override suspend fun setEnabled(enabled: Boolean) {
+        applied += enabled
+    }
 }
 
 /** Extractor stub: the storage tests only measure and delete cached audio. */

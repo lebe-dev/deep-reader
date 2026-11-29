@@ -56,6 +56,9 @@ internal fun DeviceSettingsSection(
             StandaloneSwitchCard(onEvent = onEvent)
         }
         PrefetchCard(state = state, onEvent = onEvent)
+        if (state.telemetryAvailable) {
+            ErrorReportsCard(state = state, onEvent = onEvent)
+        }
         SettingsGroupCard {
             Text(
                 text = stringResource(R.string.settings_app_version, BuildConfig.VERSION_NAME),
@@ -207,6 +210,18 @@ private fun PrefetchCard(state: SettingsUiState, onEvent: (SettingsEvent) -> Uni
             checked = state.devicePrefs.prefetchImagesWifiOnly,
             onCheckedChange = { onEvent(SettingsEvent.Device.SetPrefetchImagesWifiOnly(it)) },
             enabled = state.devicePrefs.prefetchImages
+        )
+    }
+}
+
+@Composable
+private fun ErrorReportsCard(state: SettingsUiState, onEvent: (SettingsEvent) -> Unit) {
+    SettingsGroupCard(title = stringResource(R.string.settings_error_reports_title)) {
+        SettingsSwitchRow(
+            label = stringResource(R.string.settings_error_reports),
+            description = stringResource(R.string.settings_error_reports_hint),
+            checked = state.devicePrefs.sendErrorReports,
+            onCheckedChange = { onEvent(SettingsEvent.Device.SetSendErrorReports(it)) }
         )
     }
 }

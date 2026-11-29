@@ -48,7 +48,15 @@ class SentryReporterTest {
     fun blankDsnSkipsSdkInitialization() {
         val context: Context = ApplicationProvider.getApplicationContext()
 
-        assertFalse(SentryInitializer.install(context, config(dsn = "")))
+        assertFalse(SentryInitializer.install(context, enabled = true, config = config(dsn = "")))
+    }
+
+    @Test
+    fun optedOutUserNeverStartsTheSdk() {
+        val context: Context = ApplicationProvider.getApplicationContext()
+
+        assertFalse(SentryInitializer.install(context, enabled = false, config = config()))
+        assertFalse(SentryInitializer.setEnabled(context, enabled = false, config = config()))
     }
 
     @Test

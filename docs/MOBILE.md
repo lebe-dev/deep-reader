@@ -46,6 +46,12 @@ Debug builds use the Gradle debug keystore and need no setup. When no release si
 
 Release builds enable R8 code and resource shrinking. `android/app/proguard-rules.pro` keeps the reflected entry points of kotlinx.serialization, Retrofit, Room, Hilt workers, Credential Manager exceptions, and Sentry.
 
+### Android error reports
+
+Set `SENTRY_ANDROID_DSN` (or `SENTRY_DSN`) in the environment or the root `.env` to embed a Sentry DSN in the APK; `SENTRY_ENVIRONMENT` tags the events. Without a DSN the build has no telemetry.
+
+The app still sends nothing until the user turns on **Send error reports to the developer** in Settings > Device > Diagnostics. The switch is off by default, and the hint states that only anonymized crash and error details leave the device. Reports pass through `SentryScrubber`, which drops URLs, credentials, emails, article text, prompts, and transcripts, and disables default PII.
+
 ### First launch on Android
 
 The app opens on a "connect to server" screen, validates the address against `GET /api/config`, and then presents setup or login. The server URL and bearer token are stored in an encrypted DataStore file that survives cache clearing. Once signed in, the app boots straight into the library, online or offline.

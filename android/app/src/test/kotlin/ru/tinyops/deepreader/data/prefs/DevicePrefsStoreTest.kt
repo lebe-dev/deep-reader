@@ -5,6 +5,7 @@ import androidx.datastore.preferences.core.Preferences
 import app.cash.turbine.test
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertFalse
 import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
@@ -66,6 +67,7 @@ class DevicePrefsStoreTest {
         store.setBackgroundSyncIntervalMinutes(120)
         store.setPrefetchImages(false)
         store.setPrefetchImagesWifiOnly(true)
+        store.setSendErrorReports(true)
 
         scope.cancel()
         store = DevicePrefsStore(newDataStore())
@@ -79,7 +81,8 @@ class DevicePrefsStoreTest {
                 lastLoginUsername = "eugene",
                 backgroundSyncIntervalMinutes = 120,
                 prefetchImages = false,
-                prefetchImagesWifiOnly = true
+                prefetchImagesWifiOnly = true,
+                sendErrorReports = true
             ),
             store.current()
         )
@@ -88,6 +91,7 @@ class DevicePrefsStoreTest {
     @Test
     fun localPipelineDefaultsMatchTheDocumentedValues() = runTest {
         val defaults = store.current()
+        assertFalse(defaults.sendErrorReports)
         assertTrue(defaults.localMarkdownNewEnabled)
         assertEquals("https://markdown.new", defaults.localMarkdownBaseUrl)
         assertEquals(500, defaults.localMarkdownDailyLimit)

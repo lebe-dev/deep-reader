@@ -15,7 +15,7 @@ import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.SyncTriggers
 import ru.tinyops.deepreader.di.ApplicationScope
-import ru.tinyops.deepreader.telemetry.SentryInitializer
+import ru.tinyops.deepreader.telemetry.TelemetryConsent
 
 @HiltAndroidApp
 class DeepReaderApp : Application(), SingletonImageLoader.Factory, Configuration.Provider {
@@ -32,12 +32,15 @@ class DeepReaderApp : Application(), SingletonImageLoader.Factory, Configuration
     lateinit var transcriptionRepository: TranscriptionRepository
 
     @Inject
+    lateinit var telemetryConsent: TelemetryConsent
+
+    @Inject
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
 
     override fun onCreate() {
         super.onCreate()
-        SentryInitializer.install(this)
+        applicationScope.launch(Dispatchers.IO) { telemetryConsent.start() }
         syncTriggers.start(ProcessLifecycleOwner.get())
         applicationScope.launch(Dispatchers.IO) {
             runCatching { transcriptionRepository.cleanupOrphanedCacheDirs() }

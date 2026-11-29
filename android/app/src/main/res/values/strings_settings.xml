@@ -118,6 +118,9 @@
     <string name="settings_interval_60">1 h</string>
     <string name="settings_interval_180">3 h</string>
     <string name="settings_interval_360">6 h</string>
+    <string name="settings_error_reports_title">Diagnostics</string>
+    <string name="settings_error_reports">Send error reports to the developer</string>
+    <string name="settings_error_reports_hint">Sends anonymized crash and error details so bugs are easier to find and fix. Article text, credentials, and other personal data are never included.</string>
     <string name="settings_app_version">App version %1$s</string>
     <string name="settings_switch_server_title">Switch server?</string>
     <string name="settings_switch_server_body">The local library cache and your session will be removed. Pending changes that have not synced yet will be lost.</string>
