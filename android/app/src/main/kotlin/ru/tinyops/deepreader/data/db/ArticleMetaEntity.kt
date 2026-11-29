@@ -42,5 +42,6 @@ data class ArticleMetaEntity(
     @ColumnInfo(name = "public_url") val publicUrl: String,
     @ColumnInfo(name = "url_hash", defaultValue = "''") val urlHash: String = "",
     @ColumnInfo(name = "updated_at", defaultValue = "''") val updatedAt: String = "",
-    @ColumnInfo(name = "raw_response", defaultValue = "''") val rawResponse: String = ""
+    @ColumnInfo(name = "raw_response", defaultValue = "''") val rawResponse: String = "",
+    @ColumnInfo(name = "retry_stage", defaultValue = "''") val retryStage: String = ""
 )

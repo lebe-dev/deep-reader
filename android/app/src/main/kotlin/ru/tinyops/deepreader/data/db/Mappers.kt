@@ -38,7 +38,8 @@ fun ArticleMeta.toEntity(
     error: String = "",
     urlHash: String = "",
     updatedAt: String = "",
-    rawResponse: String = ""
+    rawResponse: String = "",
+    retryStage: String = ""
 ): ArticleMetaEntity = ArticleMetaEntity(
     id = id,
     sourceUrl = sourceUrl,
@@ -60,7 +61,8 @@ fun ArticleMeta.toEntity(
     publicUrl = publicUrl,
     urlHash = urlHash,
     updatedAt = updatedAt,
-    rawResponse = rawResponse
+    rawResponse = rawResponse,
+    retryStage = retryStage
 )
 
 fun ArticlePayloadEntity.toModel(): ArticlePayload = ArticlePayload(

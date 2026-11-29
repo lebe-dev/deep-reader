@@ -308,6 +308,106 @@ class LocalPipelineWorkerTest {
         assertEquals(1, chatServer.requestCount)
     }
 
+    @Test
+    fun retrySkipsCompletedChunkWithUncoveredHeadingTokensAndStopsAtFirstFailedChunk() = runBlocking {
+        val tokens = tokensOf(THREE_SECTIONS)
+        val chunks = chunkSpans(THREE_SECTIONS, tokens, CHUNK_TOKENS)
+        assertEquals(3, chunks.size)
+        prefs.setLocalChunkTokensDefault(CHUNK_TOKENS)
+
+        val partialFirstChunk = Enrichment(
+            sentences = listOf(
+                SentenceTranslation(
+                    startIndex = chunks[0].startIndex + 2,
+                    endIndex = chunks[0].endIndex,
+                    translation = "First body."
+                )
+            )
+        )
+        chatServer.enqueue(completion(summaryAnswer("Three sections.")))
+        chatServer.enqueue(completion(enrichmentAnswer(partialFirstChunk)))
+        chatServer.enqueue(completion("not json"))
+        insertArticle(sourceUrl = "", status = ArticleStatus.FETCHED, title = "Sections")
+        insertPayload(status = ArticleStatus.FETCHED, title = "Sections", text = THREE_SECTIONS, tokens = tokens)
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val failed = requireNotNull(database.articleMetaDao().getById(ARTICLE_ID))
+        assertEquals(ArticleStatus.ENRICH_FAILED, failed.status)
+        // Summary + chunk 0 + failed chunk 1; chunk 2 was not attempted after chunk 1 failed.
+        assertEquals(3, chatServer.requestCount)
+
+        markRetryReady()
+        chatServer.enqueue(completion(enrichmentAnswer(sentenceAnswer(chunks[1], "Second section."))))
+        chatServer.enqueue(completion(enrichmentAnswer(sentenceAnswer(chunks[2], "Third section."))))
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val enriched = requireNotNull(database.articleMetaDao().getById(ARTICLE_ID))
+        assertEquals(ArticleStatus.ENRICHED, enriched.status)
+        assertEquals("", requireNotNull(database.articlePayloadDao().getById(ARTICLE_ID)).completedSpansJson)
+        // Only chunk 1 and chunk 2 ran on retry; summary and chunk 0 were not repeated.
+        assertEquals(5, chatServer.requestCount)
+    }
+
+    @Test
+    fun retryAfterFailedTopUpResumesTopUpInsteadOfFullChunkEnrichment() = runBlocking {
+        val tokens = tokensOf(TWO_SENTENCES)
+        val chunks = chunkSpans(TWO_SENTENCES, tokens, CHUNK_TOKENS)
+        assertEquals(2, chunks.size)
+        prefs.setLocalChunkTokensDefault(CHUNK_TOKENS)
+
+        val partialFirstChunk = Enrichment(
+            sentences = listOf(
+                SentenceTranslation(
+                    startIndex = chunks[0].startIndex + 2,
+                    endIndex = chunks[0].endIndex,
+                    translation = "Partial first chunk."
+                ),
+                SentenceTranslation(
+                    startIndex = chunks[1].startIndex,
+                    endIndex = chunks[1].endIndex,
+                    translation = "Second chunk."
+                )
+            )
+        )
+        chatServer.enqueue(completion("not json"))
+        insertArticle(sourceUrl = "", status = ArticleStatus.TOPUP_QUEUED, title = "Chunked")
+        insertPayload(
+            status = ArticleStatus.TOPUP_QUEUED,
+            title = "Chunked",
+            text = TWO_SENTENCES,
+            tokens = tokens,
+            enrichment = partialFirstChunk
+        )
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val failed = requireNotNull(database.articleMetaDao().getById(ARTICLE_ID))
+        assertEquals(ArticleStatus.ENRICH_FAILED, failed.status)
+        assertEquals(ArticleStatus.TOPUP_QUEUED, failed.retryStage)
+        assertEquals(1, chatServer.requestCount)
+
+        // Simulate ArticleRepository.requeueLocal preserving top-up stage on retry.
+        database.articleMetaDao().upsert(
+            failed.copy(
+                status = ArticleStatus.TOPUP_QUEUED,
+                error = "",
+                rawResponse = "",
+                progressStage = ""
+            )
+        )
+        chatServer.enqueue(completion(enrichmentAnswer(sentenceAnswer(chunks[0], "Filled first chunk."))))
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val enriched = requireNotNull(database.articleMetaDao().getById(ARTICLE_ID))
+        assertEquals(ArticleStatus.ENRICHED, enriched.status)
+        assertEquals("", enriched.retryStage)
+        // No summary call ran on retry because top-up resumed directly.
+        assertEquals(2, chatServer.requestCount)
+    }
+
     private fun worker(): LocalPipelineWorker = TestListenableWorkerBuilder<LocalPipelineWorker>(
         ApplicationProvider.getApplicationContext()
     )
@@ -486,6 +586,10 @@ class LocalPipelineWorkerTest {
         const val TWO_SENTENCES = "The first chapter explains how a compiler reads source text and checks " +
             "every grammar rule. The second chapter covers optimization passes that remove dead code and " +
             "fold constants."
+
+        const val THREE_SECTIONS = "## Intro\nA compiler reads source text and checks every grammar rule carefully. " +
+            "Optimization passes remove dead code and fold constant expressions early. " +
+            "Register allocation maps values into machine registers before emitting code."
 
         val THREAD_BODY = """
             {

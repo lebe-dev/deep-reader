@@ -197,7 +197,7 @@ class Migration1To2Test {
         DeepReaderDatabase::class.java,
         file.absolutePath
     )
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
         .allowMainThreadQueries()
         .build()
 
@@ -307,6 +307,6 @@ class Migration1To2Test {
         const val DATABASE_CLASS = "ru.tinyops.deepreader.data.db.DeepReaderDatabase"
         const val TIMESTAMP = "2026-01-02T00:00:00Z"
         const val DAY = "2026-01-02"
-        const val CURRENT_VERSION = 3
+        const val CURRENT_VERSION = 4
     }
 }

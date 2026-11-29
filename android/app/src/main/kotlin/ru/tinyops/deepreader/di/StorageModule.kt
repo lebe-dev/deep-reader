@@ -17,6 +17,7 @@ import ru.tinyops.deepreader.data.db.LocalProviderDao
 import ru.tinyops.deepreader.data.db.LocalStoreDao
 import ru.tinyops.deepreader.data.db.MIGRATION_1_2
 import ru.tinyops.deepreader.data.db.MIGRATION_2_3
+import ru.tinyops.deepreader.data.db.MIGRATION_3_4
 import ru.tinyops.deepreader.data.db.MarkdownUsageDao
 import ru.tinyops.deepreader.data.db.OutboxDao
 import ru.tinyops.deepreader.data.db.PendingTranslationDao
@@ -35,7 +36,7 @@ object StorageModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): DeepReaderDatabase =
         Room.databaseBuilder(context, DeepReaderDatabase::class.java, DeepReaderDatabase.NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
 
     @Provides

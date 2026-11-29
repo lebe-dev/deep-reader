@@ -94,7 +94,7 @@ class Migration2To3Test {
             database.close()
         }
 
-        assertSchema(file, version = 3)
+        assertSchema(file, version = CURRENT_VERSION)
     }
 
     private fun seedVersion2Database(file: File) {
@@ -145,7 +145,7 @@ class Migration2To3Test {
         DeepReaderDatabase::class.java,
         file.absolutePath
     )
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
         .allowMainThreadQueries()
         .build()
 
@@ -274,5 +274,6 @@ class Migration2To3Test {
         const val DATABASE_CLASS = "ru.tinyops.deepreader.data.db.DeepReaderDatabase"
         const val TIMESTAMP = "2026-01-02T00:00:00Z"
         const val HASH = "hash-a1"
+        const val CURRENT_VERSION = 4
     }
 }

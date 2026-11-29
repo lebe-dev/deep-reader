@@ -337,8 +337,8 @@ class ArticleRepository @Inject constructor(
     /**
      * Queues a stage-aware retry.
      *
-     * An enrichment failure keeps the fetched content, so it restarts from
-     * `fetched`; anything else restarts from `queued`.
+     * Stored text skips the fetch stage, a failed top-up resumes as a top-up,
+     * and only an article without downloaded content restarts from `queued`.
      */
     suspend fun retry(id: String) {
         if (authStore.isLocalMode()) {
@@ -347,10 +347,18 @@ class ArticleRepository @Inject constructor(
         }
         database.withTransaction {
             val meta = database.articleMetaDao().getById(id)
+            val payload = database.articlePayloadDao().getById(id)
             if (meta != null) {
-                val status =
-                    if (meta.status == ArticleStatus.ENRICH_FAILED) ArticleStatus.FETCHED else ArticleStatus.QUEUED
-                database.articleMetaDao().upsert(meta.copy(status = status))
+                val hasContent = payload != null && payload.originalText.isNotBlank()
+                val status = when {
+                    meta.retryStage == ArticleStatus.TOPUP_QUEUED && hasContent -> ArticleStatus.TOPUP_QUEUED
+                    meta.status == ArticleStatus.ENRICH_FAILED || hasContent -> ArticleStatus.FETCHED
+                    else -> ArticleStatus.QUEUED
+                }
+                database.articleMetaDao().upsert(meta.copy(status = status, error = "", progressStage = ""))
+                if (payload != null) {
+                    database.articlePayloadDao().upsert(payload.copy(status = status, progressStage = ""))
+                }
             }
             outboxWriter.insertOnly(OutboxKind.RETRY, OutboxPayload.Retry(id = id))
         }
@@ -372,13 +380,15 @@ class ArticleRepository @Inject constructor(
         }
         database.withTransaction {
             val meta = database.articleMetaDao().getById(id)
+            val payload = database.articlePayloadDao().getById(id)
             if (meta != null) {
-                val status = if (mode == ReEnrichMode.TOPUP) {
-                    ArticleStatus.TOPUP_QUEUED
-                } else {
-                    ArticleStatus.FETCHED
+                val topUp = mode == ReEnrichMode.TOPUP
+                val status = if (topUp) ArticleStatus.TOPUP_QUEUED else ArticleStatus.FETCHED
+                val retryStage = if (topUp) ArticleStatus.TOPUP_QUEUED else ""
+                database.articleMetaDao().upsert(meta.copy(status = status, retryStage = retryStage))
+                if (payload != null) {
+                    database.articlePayloadDao().upsert(payload.copy(status = status, progressStage = ""))
                 }
-                database.articleMetaDao().upsert(meta.copy(status = status))
             }
             outboxWriter.insertOnly(OutboxKind.REENRICH, OutboxPayload.ReEnrich(id = id, mode = mode))
         }
@@ -449,55 +459,77 @@ class ArticleRepository @Inject constructor(
     /**
      * Moves a failed local article back into the pipeline.
      *
-     * The stage decides the restart point: a failed enrichment keeps the fetched
-     * content, everything else re-runs the fetch.
+     * Stored text skips the fetch stage so downloaded, pasted, or transcribed
+     * bodies are never fetched again, and a failed top-up resumes as a top-up.
      */
     private suspend fun requeueLocal(id: String): Boolean = database.withTransaction {
         val meta = database.articleMetaDao().getById(id) ?: return@withTransaction false
-        val status = if (meta.status == ArticleStatus.ENRICH_FAILED) {
-            ArticleStatus.FETCHED
-        } else {
-            ArticleStatus.QUEUED
+        val payload = database.articlePayloadDao().getById(id)
+        val hasContent = payload != null && payload.originalText.isNotBlank()
+        val status = when {
+            meta.retryStage == ArticleStatus.TOPUP_QUEUED &&
+                (hasContent || meta.status == ArticleStatus.ENRICH_FAILED) -> ArticleStatus.TOPUP_QUEUED
+            meta.status == ArticleStatus.ENRICH_FAILED || hasContent -> ArticleStatus.FETCHED
+            else -> ArticleStatus.QUEUED
         }
-        database.articleMetaDao().upsert(meta.clearedFailure(status))
+        val retryStage = if (status == ArticleStatus.TOPUP_QUEUED) ArticleStatus.TOPUP_QUEUED else ""
+        database.articleMetaDao().upsert(meta.clearedFailure(status = status, retryStage = retryStage))
+        if (payload != null) {
+            database.articlePayloadDao().upsert(payload.copy(status = status, progressStage = ""))
+        }
         true
     }
 
     /**
      * Marks a local article for re-enrichment.
      *
-     * A full run clears the stored annotations while keeping the text and the
-     * tokens, so the pipeline annotates the whole article again and the reader
-     * still shows the content.
+     * A full run clears the stored annotations and chunk checkpoints while
+     * keeping the text and tokens, so the pipeline annotates the whole article
+     * again and the reader still shows the content.
      */
     private suspend fun reEnrichLocal(id: String, mode: String): Boolean = database.withTransaction {
         val meta = database.articleMetaDao().getById(id) ?: return@withTransaction false
         val topUp = mode == ReEnrichMode.TOPUP
+        val status = if (topUp) ArticleStatus.TOPUP_QUEUED else ArticleStatus.FETCHED
+        val retryStage = if (topUp) ArticleStatus.TOPUP_QUEUED else ""
         database.articleMetaDao().upsert(
             meta.clearedFailure(
-                status = if (topUp) ArticleStatus.TOPUP_QUEUED else ArticleStatus.FETCHED,
-                coverage = if (topUp) meta.enrichmentCoverage else 0.0
+                status = status,
+                coverage = if (topUp) meta.enrichmentCoverage else 0.0,
+                retryStage = retryStage
             )
         )
-        if (!topUp) clearLocalAnnotations(id)
+        val payload = database.articlePayloadDao().getById(id)
+        if (payload != null) {
+            val updated = if (topUp) {
+                payload.copy(status = status, progressStage = "")
+            } else {
+                payload.copy(
+                    status = status,
+                    enrichment = null,
+                    enrichmentCoverage = 0.0,
+                    progressStage = "",
+                    completedSpansJson = ""
+                )
+            }
+            database.articlePayloadDao().upsert(updated)
+        }
         true
-    }
-
-    private suspend fun clearLocalAnnotations(id: String) {
-        val payload = database.articlePayloadDao().getById(id) ?: return
-        database.articlePayloadDao().upsert(payload.copy(enrichment = null, enrichmentCoverage = 0.0))
     }
 
     private fun ArticleMetaEntity.clearedFailure(
         status: String,
-        coverage: Double = enrichmentCoverage
+        coverage: Double = enrichmentCoverage,
+        retryStage: String = this.retryStage
     ): ArticleMetaEntity = copy(
         status = status,
         error = "",
         rawResponse = "",
+        enrichedAt = if (status == ArticleStatus.TOPUP_QUEUED) enrichedAt else null,
         progressStage = "",
         enrichmentCoverage = coverage,
-        updatedAt = nowIsoTimestamp()
+        updatedAt = nowIsoTimestamp(),
+        retryStage = retryStage
     )
 
     private fun queuedLocalArticle(url: String, urlHash: String): ArticleMetaEntity {

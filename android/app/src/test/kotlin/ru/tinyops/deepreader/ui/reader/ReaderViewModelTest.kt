@@ -504,7 +504,7 @@ class ReaderViewModelTest {
     @Test
     fun failedEnrichmentKeepsTheRawTextAndOffersRetry() = runTest(dispatcher) {
         database.articleMetaDao().upsert(articleMetaEntity(ARTICLE_ID, status = ArticleStatus.ENRICH_FAILED))
-        database.articlePayloadDao().upsert(rawPayloadEntity(ArticleStatus.FETCHED))
+        database.articlePayloadDao().upsert(rawPayloadEntity(ArticleStatus.ENRICH_FAILED))
         start()
 
         val state = awaitState { it.banner is ReaderBanner.EnrichFailed }
@@ -514,7 +514,10 @@ class ReaderViewModelTest {
         viewModel.retryEnrichment()
 
         awaitOutbox(OutboxKind.RETRY) { it.isNotEmpty() }
+        val retrying = awaitState { it.banner is ReaderBanner.Processing }
+        assertIs<ReaderBanner.Processing>(retrying.banner)
         assertEquals(ArticleStatus.FETCHED, database.articleMetaDao().getById(ARTICLE_ID)?.status)
+        assertEquals(ArticleStatus.FETCHED, database.articlePayloadDao().getById(ARTICLE_ID)?.status)
         viewModel.viewModelScope.cancel()
     }
 

@@ -47,6 +47,7 @@ import ru.tinyops.deepreader.core.transcript.TranscriptSegment
 import ru.tinyops.deepreader.core.transcript.VideoChapter
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.audio.AudioChunkSpec
+import ru.tinyops.deepreader.data.audio.AudioExtractionException
 import ru.tinyops.deepreader.data.audio.AudioTranscriptionClient
 import ru.tinyops.deepreader.data.audio.TranscriptOutliner
 import ru.tinyops.deepreader.data.audio.VideoProbeMetadata
@@ -302,6 +303,62 @@ class YoutubeTranscriptionWorkerTest {
         assertNull(database.transcriptionJobDao().getById(JOB_ID))
         assertEquals(OutboxKind.ADD_TEXT, database.outboxDao().getAll().single().kind)
         assertFalse(workDir(JOB_ID).exists())
+    }
+
+    @Test
+    fun aFailedTranscodeReusesDownloadedAudioWithoutRedownloadingOnRetry() = runBlocking {
+        extractor.normalizeFailure = AudioExtractionException.TranscodeFailed(1, "ffmpeg error")
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val failed = requireNotNull(database.transcriptionJobDao().getById(JOB_ID))
+        assertEquals(TranscriptionJobStatus.FAILED, failed.status)
+        assertEquals(1, extractor.probeCalls)
+        assertEquals(1, extractor.downloadCalls)
+        assertEquals(1, extractor.normalizeCalls)
+
+        extractor.normalizeFailure = null
+        val repository = TranscriptionRepository(context, database, extractor, configStore)
+        repository.retry(JOB_ID)
+        whisperServer.enqueue(whisperAnswer("Recovered after transcode failure."))
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        assertEquals(1, extractor.probeCalls)
+        assertEquals(1, extractor.downloadCalls)
+        assertEquals(2, extractor.normalizeCalls)
+        assertNull(database.transcriptionJobDao().getById(JOB_ID))
+        assertEquals(OutboxKind.ADD_TEXT, database.outboxDao().getAll().single().kind)
+    }
+
+    @Test
+    fun retryReusesCompletedWhisperChunksEvenWhenAudioFilesAreRebuilt() = runBlocking {
+        extractor.chunkDurations = listOf(5.0, 5.0)
+        extractor.metadata = METADATA.copy(durationSeconds = 10)
+        whisperServer.enqueue(whisperAnswer("First half finished."))
+        repeat(CHUNK_FAILURE_ATTEMPTS) {
+            whisperServer.enqueue(MockResponse().setResponseCode(500))
+        }
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+        assertEquals(CHUNK_FAILURE_ATTEMPTS + 1, drainRequests().size)
+
+        // Simulate cache eviction or prior cancellation removing local MP3 files while keeping Room checkpoints.
+        workDir(JOB_ID).deleteRecursively()
+        val repository = TranscriptionRepository(context, database, extractor, configStore)
+        repository.retry(JOB_ID)
+        whisperServer.enqueue(whisperAnswer("Second half finished."))
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        // Only chunk 1 was requested on retry; chunk 0 checkpoint survived chunk regeneration.
+        assertEquals(1, drainRequests().size)
+        assertEquals(1, extractor.probeCalls)
+        assertEquals(2, extractor.downloadCalls)
+        assertEquals(2, extractor.normalizeCalls)
+        assertNull(database.transcriptionJobDao().getById(JOB_ID))
     }
 
     @Test
@@ -562,6 +619,7 @@ class YoutubeTranscriptionWorkerTest {
         var downloadCalls = 0
         var normalizeCalls = 0
         var downloadFailure: Throwable? = null
+        var normalizeFailure: Throwable? = null
         var beforeDownload: suspend () -> Unit = { }
         val cancelledProcessIds = mutableListOf<String>()
         val producedChunks = mutableListOf<File>()
@@ -591,6 +649,7 @@ class YoutubeTranscriptionWorkerTest {
             durationSeconds: Int
         ): List<AudioChunkSpec> {
             normalizeCalls++
+            normalizeFailure?.let { throw it }
             workDir.mkdirs()
             var offset = 0.0
             return chunkDurations.mapIndexed { index, duration ->

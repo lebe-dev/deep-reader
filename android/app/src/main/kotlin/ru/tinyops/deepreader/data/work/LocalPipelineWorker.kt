@@ -15,6 +15,9 @@ import kotlinx.coroutines.currentCoroutineContext
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.ensureActive
 import kotlinx.coroutines.withContext
+import kotlinx.serialization.SerialName
+import kotlinx.serialization.Serializable
+import kotlinx.serialization.encodeToString
 import org.jsoup.parser.Parser
 import ru.tinyops.deepreader.core.enrich.KnownVocabulary
 import ru.tinyops.deepreader.core.enrich.TokenSpan
@@ -37,6 +40,7 @@ import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
+import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.core.tokenize.Tokenizer
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
@@ -111,11 +115,14 @@ class LocalPipelineWorker @AssistedInject constructor(
 
     private suspend fun processArticle(article: ArticleMetaEntity) {
         val current = database.articleMetaDao().getById(article.id) ?: return
-        when (current.status) {
-            ArticleStatus.QUEUED, ArticleStatus.FETCHING -> runFetchStage(current)
-            ArticleStatus.FETCHED, ArticleStatus.ENRICHING -> runEnrichStage(current)
-            ArticleStatus.TOPUP_QUEUED -> runTopUpStage(current)
-            else -> Unit
+        when {
+            current.status == ArticleStatus.QUEUED || current.status == ArticleStatus.FETCHING ->
+                runFetchStage(current)
+            current.status == ArticleStatus.TOPUP_QUEUED ||
+                (current.status == ArticleStatus.ENRICHING && current.retryStage == ArticleStatus.TOPUP_QUEUED) ->
+                runTopUpStage(current)
+            current.status == ArticleStatus.FETCHED || current.status == ArticleStatus.ENRICHING ->
+                runEnrichStage(current)
         }
     }
 
@@ -224,7 +231,7 @@ class LocalPipelineWorker @AssistedInject constructor(
         val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction false
         val version = meta.enrichmentVersion.takeIf { it > 0 } ?: PipelineDefaults.ENRICHMENT_VERSION
         val existing = database.articlePayloadDao().getById(articleId)
-            ?.takeIf { it.enrichmentVersion == version }
+            ?.takeIf { it.enrichmentVersion == version && it.originalText == text }
         val coverage = existing?.enrichmentCoverage ?: 0.0
         val timestamp = nowIsoTimestamp()
         database.articleMetaDao().upsert(
@@ -242,7 +249,8 @@ class LocalPipelineWorker @AssistedInject constructor(
                 error = "",
                 rawResponse = "",
                 urlHash = meta.urlHash.ifBlank { urlHashOf(canonicalUrl) },
-                updatedAt = timestamp
+                updatedAt = timestamp,
+                retryStage = ""
             )
         )
         database.articlePayloadDao().upsert(
@@ -262,7 +270,8 @@ class LocalPipelineWorker @AssistedInject constructor(
                 enrichmentCoverage = coverage,
                 llmModel = meta.llmModel,
                 progressStage = "",
-                syncedUpdatedAt = ""
+                syncedUpdatedAt = "",
+                completedSpansJson = existing?.completedSpansJson.orEmpty()
             )
         )
         true
@@ -289,16 +298,17 @@ class LocalPipelineWorker @AssistedInject constructor(
 
     private suspend fun runEnrichStage(article: ArticleMetaEntity) {
         val payload = database.articlePayloadDao().getById(article.id)
-        if (payload == null) {
+        val canRefetch = article.sourceUrl.isNotBlank() && article.sourceType != SourceType.AUDIO
+        if (payload == null || (payload.originalText.isBlank() && canRefetch)) {
             restartFromFetch(article)
             return
         }
 
         val settings = currentSettings()
         val devicePrefs = prefs.current()
-        updateStatus(article.id, ArticleStatus.ENRICHING)
+        updateStatus(article.id, ArticleStatus.ENRICHING, retryStage = "")
         val known = loadKnownVocabulary(settings)
-        val summary = ensureSummary(article.id, payload, settings, devicePrefs.localMaxRetries)
+        val summary = ensureSummary(article, payload, settings, devicePrefs.localMaxRetries)
         val existing = payload.enrichment ?: Enrichment()
         val chunks = chunkSpans(payload.originalText, payload.tokens, chunkTokens(settings, devicePrefs))
         if (chunks.isEmpty()) {
@@ -336,50 +346,50 @@ class LocalPipelineWorker @AssistedInject constructor(
         maxRetries: Int
     ): ChunkOutcome {
         var running = existing
+        var completedSpans = decodeCompletedSpans(payload.completedSpansJson)
         var model = ""
         var failure: ChatError? = null
-        var done = chunks.count { spanCovered(running, it) }
+        var done = chunks.count { isChunkCompleted(running, completedSpans, it) }
         updateStage(article.id, LocalPipelineStages.translating(done, chunks.size))
 
-        for (span in chunks) {
-            if (!spanCovered(running, span)) {
-                ensureActive()
-                val addition = try {
-                    enrichSpansWithRetries(payload, summary, listOf(span), known, settings, maxRetries)
-                } catch (error: ChatError) {
-                    failure = error
-                    null
-                }
-                if (addition != null) {
-                    running = mergeEnrichment(
-                        running,
-                        sanitizeEnrichment(addition.value, payload.tokens, known)
-                    )
-                    model = addition.model
-                    done++
-                    saveProgress(article.id, running, payload.tokens.size)
-                    updateStage(article.id, LocalPipelineStages.translating(done, chunks.size))
-                }
+        val pendingChunks = chunks.filterNot { isChunkCompleted(running, completedSpans, it) }
+        for (span in pendingChunks) {
+            ensureActive()
+            val addition = try {
+                enrichSpansWithRetries(payload, summary, listOf(span), known, settings, maxRetries)
+            } catch (error: ChatError) {
+                failure = error
+                break
             }
+            running = mergeEnrichment(
+                running,
+                sanitizeEnrichment(addition.value, payload.tokens, known)
+            )
+            completedSpans = completedSpans + span
+            model = addition.model
+            done++
+            saveProgress(article.id, running, completedSpans, payload.tokens.size)
+            updateStage(article.id, LocalPipelineStages.translating(done, chunks.size))
         }
         return ChunkOutcome(running, model, failure)
     }
 
     private suspend fun ensureSummary(
-        articleId: String,
+        article: ArticleMetaEntity,
         payload: ArticlePayloadEntity,
         settings: Settings,
         maxRetries: Int
     ): String {
-        if (settings.skipSummary || payload.summary.isNotBlank()) return payload.summary
+        val existingSummary = payload.summary.ifBlank { article.summary }
+        if (settings.skipSummary || existingSummary.isNotBlank()) return existingSummary
         if (payload.originalText.isBlank()) return ""
-        updateStage(articleId, LocalPipelineStages.SUMMARIZING)
+        updateStage(article.id, LocalPipelineStages.SUMMARIZING)
         for (attempt in 0..maxRetries.coerceAtLeast(0)) {
             ensureActive()
             if (attempt > 0) delay(backoffMillis(attempt))
             try {
                 val summary = chat.summarize(payload.title, payload.originalText, settings).value
-                if (summary.isNotBlank()) saveSummary(articleId, summary)
+                if (summary.isNotBlank()) saveSummary(article.id, summary)
                 return summary
             } catch (error: ChatError) {
                 if (!error.retryable) return ""
@@ -418,7 +428,32 @@ class LocalPipelineWorker @AssistedInject constructor(
         throw lastError ?: error("Article could not be enriched")
     }
 
-    private suspend fun saveProgress(articleId: String, enrichment: Enrichment, tokenCount: Int) {
+    private suspend fun saveProgress(
+        articleId: String,
+        enrichment: Enrichment,
+        completedSpans: Set<TokenSpan>,
+        tokenCount: Int
+    ) {
+        val coverage = sentenceCoverage(enrichment, tokenCount)
+        val encodedSpans = encodeCompletedSpans(completedSpans)
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction
+            database.articleMetaDao().upsert(
+                meta.copy(enrichmentCoverage = coverage, updatedAt = nowIsoTimestamp())
+            )
+            val payload = database.articlePayloadDao().getById(articleId) ?: return@withTransaction
+            database.articlePayloadDao().upsert(
+                payload.copy(
+                    status = ArticleStatus.ENRICHING,
+                    enrichment = enrichment,
+                    enrichmentCoverage = coverage,
+                    completedSpansJson = encodedSpans
+                )
+            )
+        }
+    }
+
+    private suspend fun saveTopUpProgress(articleId: String, enrichment: Enrichment, tokenCount: Int) {
         val coverage = sentenceCoverage(enrichment, tokenCount)
         database.withTransaction {
             val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction
@@ -427,7 +462,11 @@ class LocalPipelineWorker @AssistedInject constructor(
             )
             val payload = database.articlePayloadDao().getById(articleId) ?: return@withTransaction
             database.articlePayloadDao().upsert(
-                payload.copy(enrichment = enrichment, enrichmentCoverage = coverage)
+                payload.copy(
+                    status = ArticleStatus.ENRICHING,
+                    enrichment = enrichment,
+                    enrichmentCoverage = coverage
+                )
             )
         }
     }
@@ -465,7 +504,8 @@ class LocalPipelineWorker @AssistedInject constructor(
                     progressStage = "",
                     error = "",
                     rawResponse = "",
-                    updatedAt = timestamp
+                    updatedAt = timestamp,
+                    retryStage = ""
                 )
             )
             val payload = database.articlePayloadDao().getById(articleId) ?: return@withTransaction
@@ -478,7 +518,8 @@ class LocalPipelineWorker @AssistedInject constructor(
                     enrichmentCoverage = coverage,
                     llmModel = model,
                     progressStage = "",
-                    syncedUpdatedAt = timestamp
+                    syncedUpdatedAt = timestamp,
+                    completedSpansJson = ""
                 )
             )
         }
@@ -490,7 +531,8 @@ class LocalPipelineWorker @AssistedInject constructor(
 
     private suspend fun runTopUpStage(article: ArticleMetaEntity) {
         val payload = database.articlePayloadDao().getById(article.id)
-        if (payload == null) {
+        val canRefetch = article.sourceUrl.isNotBlank() && article.sourceType != SourceType.AUDIO
+        if (payload == null || (payload.originalText.isBlank() && canRefetch)) {
             restartFromFetch(article)
             return
         }
@@ -498,7 +540,7 @@ class LocalPipelineWorker @AssistedInject constructor(
         val settings = currentSettings()
         val devicePrefs = prefs.current()
         val existing = payload.enrichment ?: Enrichment()
-        updateStatus(article.id, ArticleStatus.ENRICHING)
+        updateStatus(article.id, ArticleStatus.ENRICHING, retryStage = ArticleStatus.TOPUP_QUEUED)
         val gaps = uncoveredSpans(existing, payload.tokens.size)
         if (gaps.isEmpty()) {
             finishEnriched(article.id, existing, payload.summary, lastModel = "", tokenCount = payload.tokens.size)
@@ -507,15 +549,25 @@ class LocalPipelineWorker @AssistedInject constructor(
 
         updateStage(article.id, LocalPipelineStages.FILLING_GAPS)
         val spans = expandSpansToSentences(payload.originalText, payload.tokens, gaps)
+        val batches = batchSpans(spans, chunkTokens(settings, devicePrefs))
         val known = loadKnownVocabulary(settings)
-        val addition = try {
-            enrichSpansWithRetries(payload, payload.summary, spans, known, settings, devicePrefs.localMaxRetries)
-        } catch (error: ChatError) {
-            failArticle(article.id, ArticleStatus.ENRICH_FAILED, error)
-            return
+        var running = existing
+        var lastModel = ""
+        for (batch in batches) {
+            ensureActive()
+            val addition = try {
+                enrichSpansWithRetries(payload, payload.summary, batch, known, settings, devicePrefs.localMaxRetries)
+            } catch (error: ChatError) {
+                failArticle(article.id, ArticleStatus.ENRICH_FAILED, error)
+                return
+            }
+            running = mergeEnrichment(running, sanitizeEnrichment(addition.value, payload.tokens, known))
+            lastModel = addition.model
+            if (batches.size > 1) {
+                saveTopUpProgress(article.id, running, payload.tokens.size)
+            }
         }
-        val merged = mergeEnrichment(existing, sanitizeEnrichment(addition.value, payload.tokens, known))
-        finishEnriched(article.id, merged, payload.summary, addition.model, payload.tokens.size)
+        finishEnriched(article.id, running, payload.summary, lastModel, payload.tokens.size)
     }
 
     // ---------------------------------------------------------------------
@@ -524,7 +576,7 @@ class LocalPipelineWorker @AssistedInject constructor(
 
     /** Sends an article with no stored body back through the fetch stage. */
     private suspend fun restartFromFetch(article: ArticleMetaEntity) {
-        if (article.sourceUrl.isBlank()) {
+        if (article.sourceUrl.isBlank() || article.sourceType == SourceType.AUDIO) {
             failArticle(
                 article.id,
                 ArticleStatus.FETCH_FAILED,
@@ -532,15 +584,29 @@ class LocalPipelineWorker @AssistedInject constructor(
             )
             return
         }
-        updateStatus(article.id, ArticleStatus.QUEUED)
+        updateStatus(article.id, ArticleStatus.QUEUED, retryStage = "")
         val queued = database.articleMetaDao().getById(article.id) ?: return
         runFetchStage(queued)
     }
 
-    private suspend fun updateStatus(articleId: String, status: String) {
-        val dao = database.articleMetaDao()
-        val meta = dao.getById(articleId) ?: return
-        dao.upsert(meta.copy(status = status, error = "", updatedAt = nowIsoTimestamp()))
+    private suspend fun updateStatus(articleId: String, status: String, retryStage: String? = null) {
+        val timestamp = nowIsoTimestamp()
+        database.withTransaction {
+            val meta = database.articleMetaDao().getById(articleId) ?: return@withTransaction
+            database.articleMetaDao().upsert(
+                meta.copy(
+                    status = status,
+                    error = "",
+                    rawResponse = "",
+                    updatedAt = timestamp,
+                    retryStage = retryStage ?: meta.retryStage
+                )
+            )
+            val payload = database.articlePayloadDao().getById(articleId) ?: return@withTransaction
+            if (payload.status != status) {
+                database.articlePayloadDao().upsert(payload.copy(status = status))
+            }
+        }
     }
 
     private suspend fun updateStage(articleId: String, stage: String) {
@@ -628,6 +694,43 @@ class LocalPipelineWorker @AssistedInject constructor(
         tokens.subList(span.startIndex, span.endIndex + 1)
     }
 
+    private fun isChunkCompleted(enrichment: Enrichment, completedSpans: Set<TokenSpan>, span: TokenSpan): Boolean =
+        span in completedSpans || spanCovered(enrichment, span)
+
+    private fun batchSpans(spans: List<TokenSpan>, maxTokens: Int): List<List<TokenSpan>> {
+        if (spans.size <= 1) return if (spans.isEmpty()) emptyList() else listOf(spans)
+        val limit = maxTokens.coerceAtLeast(1)
+        val batches = mutableListOf<List<TokenSpan>>()
+        var current = mutableListOf<TokenSpan>()
+        var currentTokens = 0
+        for (span in spans) {
+            if (current.isNotEmpty() && currentTokens + span.length > limit) {
+                batches += current
+                current = mutableListOf()
+                currentTokens = 0
+            }
+            current += span
+            currentTokens += span.length
+        }
+        if (current.isNotEmpty()) batches += current
+        return batches
+    }
+
+    private fun encodeCompletedSpans(spans: Set<TokenSpan>): String = DeepReaderJson.encodeToString(
+        spans
+            .sortedWith(compareBy<TokenSpan> { it.startIndex }.thenBy { it.endIndex })
+            .map { StoredTokenSpan(it.startIndex, it.endIndex) }
+    )
+
+    private fun decodeCompletedSpans(raw: String): Set<TokenSpan> {
+        if (raw.isBlank()) return emptySet()
+        return runCatching {
+            DeepReaderJson.decodeFromString<List<StoredTokenSpan>>(raw)
+                .filter { it.startIndex <= it.endIndex }
+                .mapTo(LinkedHashSet()) { TokenSpan(it.startIndex, it.endIndex) }
+        }.getOrDefault(emptySet())
+    }
+
     /** The enrichment and model of a run that processed some or all chunks. */
     private data class ChunkOutcome(
         val enrichment: Enrichment,
@@ -641,6 +744,12 @@ class LocalPipelineWorker @AssistedInject constructor(
         const val MAX_BACKOFF_SHIFT = 5
     }
 }
+
+@Serializable
+private data class StoredTokenSpan(
+    @SerialName("start_index") val startIndex: Int,
+    @SerialName("end_index") val endIndex: Int
+)
 
 /** User-facing pipeline stage labels, kept in step with the server pipeline. */
 internal object LocalPipelineStages {

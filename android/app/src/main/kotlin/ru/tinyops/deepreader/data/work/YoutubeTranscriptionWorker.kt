@@ -14,6 +14,7 @@ import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
 import java.io.File
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.abs
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.channels.Channel
@@ -143,7 +144,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     // ---------------------------------------------------------------------
 
     private suspend fun probeIfNeeded(job: TranscriptionJobEntity): TranscriptionJobEntity {
-        if (job.title.isNotBlank() && job.durationSeconds > 0) return job
+        if (job.title.isNotBlank() && (job.durationSeconds > 0 || job.chaptersJson.isNotBlank())) return job
         stage = Stage.PROBE
         val probing = updateJob(job.id) {
             it.copy(
@@ -175,22 +176,15 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
 
     private suspend fun ensureChunks(job: TranscriptionJobEntity): List<AudioChunkSpec> {
         val stored = decodeChunks(job.chunksJson)
-        if (stored.isNotEmpty() && stored.all { File(it.filePath).isFile }) return stored
+        val completed = decodeCompleted(job.completedChunksJson)
+        val unfinished = stored.filter { it.index.toString() !in completed.keys }
+        if (stored.isNotEmpty() && unfinished.all { File(it.filePath).isFile }) return stored
 
         val workDir = workDir(job.id)
-        stage = Stage.DOWNLOAD
-        var current = updateJob(job.id) {
-            it.copy(
-                status = TranscriptionJobStatus.DOWNLOADING,
-                progressStage = TranscriptionStages.downloading(0),
-                progressPercent = 0
-            )
-        }
-        promote(current, TranscriptionStages.downloading(0), 0)
-        val raw = downloadWithProgress(current, workDir)
+        val raw = existingDownloadedAudio(workDir) ?: downloadRawAudio(job, workDir)
 
         stage = Stage.FFMPEG
-        current = updateJob(job.id) {
+        val current = updateJob(job.id) {
             it.copy(
                 status = TranscriptionJobStatus.EXTRACTING,
                 progressStage = TranscriptionStages.PREPARING,
@@ -200,11 +194,31 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         promote(current, TranscriptionStages.PREPARING)
 
         val specs = extractor.normalizeAndSplit(raw, workDir, current.durationSeconds)
-        // Regenerating chunks invalidates any previous per-chunk checkpoint.
+        clearDownloadMarker(workDir)
+        val retained = retainCompatibleCompleted(stored, specs, completed)
         updateJob(job.id) {
-            it.copy(chunksJson = encodeChunks(specs), completedChunksJson = "")
+            it.copy(
+                chunksJson = encodeChunks(specs),
+                completedChunksJson = if (retained.isEmpty()) "" else encodeCompleted(retained)
+            )
         }
         return specs
+    }
+
+    private suspend fun downloadRawAudio(job: TranscriptionJobEntity, workDir: File): File {
+        clearDownloadMarker(workDir)
+        stage = Stage.DOWNLOAD
+        val current = updateJob(job.id) {
+            it.copy(
+                status = TranscriptionJobStatus.DOWNLOADING,
+                progressStage = TranscriptionStages.downloading(0),
+                progressPercent = 0
+            )
+        }
+        promote(current, TranscriptionStages.downloading(0), 0)
+        val raw = downloadWithProgress(current, workDir)
+        recordDownloadMarker(workDir, raw)
+        return raw
     }
 
     private suspend fun downloadWithProgress(job: TranscriptionJobEntity, workDir: File): File = coroutineScope {
@@ -351,7 +365,11 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         }
         promote(outlining, TranscriptionStages.OUTLINING)
         val generated = outliner.outline(config, outlining.title, segments, outlining.durationSeconds)
-        return if (generated.size >= MIN_CHAPTERS) generated else creator
+        if (generated.size < MIN_CHAPTERS) return creator
+        updateJob(job.id) {
+            it.copy(chaptersJson = encodeChapters(generated))
+        }
+        return generated
     }
 
     // ---------------------------------------------------------------------
@@ -563,6 +581,41 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     private fun workDir(jobId: String): File =
         File(applicationContext.cacheDir, "${TranscriptionRepository.CACHE_DIR_NAME}/$jobId")
 
+    private suspend fun existingDownloadedAudio(workDir: File): File? = withContext(Dispatchers.IO) {
+        val marker = downloadMarkerFile(workDir)
+        if (!marker.isFile) return@withContext null
+        val fileName = runCatching { marker.readText().trim() }.getOrDefault("")
+        if (fileName.isEmpty() || fileName.contains('/') || fileName.contains('\\')) return@withContext null
+        File(workDir, fileName).takeIf { it.parentFile == workDir && it.isFile && it.length() > 0L }
+    }
+
+    private suspend fun recordDownloadMarker(workDir: File, rawAudioFile: File) = withContext(Dispatchers.IO) {
+        if (rawAudioFile.parentFile == workDir) {
+            workDir.mkdirs()
+            downloadMarkerFile(workDir).writeText(rawAudioFile.name)
+        }
+    }
+
+    private suspend fun clearDownloadMarker(workDir: File) = withContext(Dispatchers.IO) {
+        downloadMarkerFile(workDir).delete()
+    }
+
+    private fun downloadMarkerFile(workDir: File): File = File(workDir, DOWNLOAD_COMPLETE_MARKER)
+
+    private fun retainCompatibleCompleted(
+        previous: List<AudioChunkSpec>,
+        regenerated: List<AudioChunkSpec>,
+        completed: Map<String, List<TranscriptSegment>>
+    ): Map<String, List<TranscriptSegment>> {
+        if (previous.isEmpty() || completed.isEmpty() || previous.size != regenerated.size) return emptyMap()
+        val compatible = previous.sortedBy { it.index }.zip(regenerated.sortedBy { it.index }).all { (old, fresh) ->
+            old.index == fresh.index &&
+                abs(old.offsetSeconds - fresh.offsetSeconds) <= CHUNK_OFFSET_TOLERANCE_SECONDS &&
+                abs(old.durationSeconds - fresh.durationSeconds) <= CHUNK_OFFSET_TOLERANCE_SECONDS
+        }
+        return if (compatible) completed else emptyMap()
+    }
+
     private fun encodeChunks(chunks: List<AudioChunkSpec>): String = DeepReaderJson.encodeToString(
         chunks.map { it.toStoredChunk() }
     )
@@ -625,6 +678,8 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
 
         private const val PROMPT_CHARACTERS = 200
         private const val MIN_CHAPTERS = 2
+        private const val DOWNLOAD_COMPLETE_MARKER = ".downloaded"
+        private const val CHUNK_OFFSET_TOLERANCE_SECONDS = 0.5
         private const val TEN_MINUTES_SECONDS = 600
         private const val THIRTY_MINUTES_SECONDS = 1_800
         private const val SIXTY_MINUTES_SECONDS = 3_600

@@ -79,7 +79,8 @@ internal class PullRunner(
                         error = local?.error.orEmpty(),
                         urlHash = local?.urlHash.orEmpty(),
                         updatedAt = local?.updatedAt.orEmpty(),
-                        rawResponse = local?.rawResponse.orEmpty()
+                        rawResponse = local?.rawResponse.orEmpty(),
+                        retryStage = if (article.status == ArticleStatus.ENRICHED) "" else local?.retryStage.orEmpty()
                     )
                 }
         )

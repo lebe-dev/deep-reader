@@ -118,10 +118,12 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         ensureInitialized()
         return withContext(Dispatchers.IO) {
             workDir.mkdirs()
-            workDir.listFiles { file -> file.name.startsWith(RAW_PREFIX) }?.forEach { it.delete() }
+            workDir.listFiles { file ->
+                file.name.startsWith(RAW_PREFIX) || file.name.startsWith(DOWNLOADING_PREFIX)
+            }?.forEach { it.delete() }
             val request = YoutubeDLRequest(canonicalUrl).apply {
                 addOption("-f", AUDIO_FORMAT)
-                addOption("-o", File(workDir, "$RAW_PREFIX.%(ext)s").absolutePath)
+                addOption("-o", File(workDir, "$DOWNLOADING_PREFIX.%(ext)s").absolutePath)
                 addOption("--no-playlist")
                 addOption("--no-part")
                 addOption("--retries", PROBE_RETRIES)
@@ -142,10 +144,17 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
                     onProgress(percent)
                 }
             }
-            val raw = workDir.listFiles { file ->
-                file.isFile && file.name.startsWith("$RAW_PREFIX.") && !file.name.endsWith(".part")
-            }?.maxByOrNull { it.length() }
-            raw?.takeIf { it.length() > 0L } ?: throw AudioExtractionException.DownloadFailed
+            val downloaded = workDir.listFiles { file ->
+                file.isFile && file.name.startsWith("$DOWNLOADING_PREFIX.") && !file.name.endsWith(".part")
+            }?.maxByOrNull { it.length() }?.takeIf { it.length() > 0L }
+                ?: throw AudioExtractionException.DownloadFailed
+            val extension = downloaded.extension.ifBlank { "audio" }
+            val raw = File(workDir, "$RAW_PREFIX.$extension")
+            if (!downloaded.renameTo(raw)) {
+                downloaded.copyTo(raw, overwrite = true)
+                downloaded.delete()
+            }
+            raw.takeIf { it.isFile && it.length() > 0L } ?: throw AudioExtractionException.DownloadFailed
         }
     }
 
@@ -412,6 +421,7 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
 
     private companion object {
         const val RAW_PREFIX = "raw"
+        const val DOWNLOADING_PREFIX = "downloading"
         const val AUDIO_FORMAT = "bestaudio[abr<=64]/worstaudio/bestaudio"
         const val PROBE_RETRIES = 3L
         const val SOCKET_TIMEOUT_SECONDS = 30L

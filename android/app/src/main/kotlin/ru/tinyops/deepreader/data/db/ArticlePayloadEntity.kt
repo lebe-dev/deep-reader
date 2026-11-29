@@ -30,5 +30,6 @@ data class ArticlePayloadEntity(
     @ColumnInfo(name = "enrichment_coverage") val enrichmentCoverage: Double,
     @ColumnInfo(name = "llm_model") val llmModel: String,
     @ColumnInfo(name = "progress_stage") val progressStage: String,
-    @ColumnInfo(name = "synced_updated_at") val syncedUpdatedAt: String
+    @ColumnInfo(name = "synced_updated_at") val syncedUpdatedAt: String,
+    @ColumnInfo(name = "completed_spans_json", defaultValue = "''") val completedSpansJson: String = ""
 )

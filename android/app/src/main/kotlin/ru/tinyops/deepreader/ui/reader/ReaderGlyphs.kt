@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package ru.tinyops.deepreader.ui.reader
 
 import androidx.compose.foundation.Canvas

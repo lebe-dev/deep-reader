@@ -89,3 +89,11 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
         )
     }
 }
+
+/** Adds local pipeline resume checkpoints without touching existing rows. */
+val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE articles_meta ADD COLUMN retry_stage TEXT NOT NULL DEFAULT ''")
+        db.execSQL("ALTER TABLE articles_payload ADD COLUMN completed_spans_json TEXT NOT NULL DEFAULT ''")
+    }
+}

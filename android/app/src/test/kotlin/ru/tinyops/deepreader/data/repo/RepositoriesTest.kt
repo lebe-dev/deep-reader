@@ -173,6 +173,28 @@ class RepositoriesTest {
     }
 
     @Test
+    fun retrySkipsFetchStageWhenStoredTextAlreadyExistsAndResumesFailedTopUp() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        database.articleMetaDao().upsert(articleMetaEntity("a", status = ArticleStatus.FETCH_FAILED))
+        database.articlePayloadDao().upsert(articlePayloadEntity("a").copy(status = ArticleStatus.FETCH_FAILED))
+
+        articles.retry("a")
+
+        assertEquals(ArticleStatus.FETCHED, database.articleMetaDao().getById("a")?.status)
+        assertEquals(ArticleStatus.FETCHED, database.articlePayloadDao().getById("a")?.status)
+
+        database.articleMetaDao().upsert(
+            articleMetaEntity("a", status = ArticleStatus.ENRICH_FAILED).copy(retryStage = ArticleStatus.TOPUP_QUEUED)
+        )
+        database.articlePayloadDao().upsert(articlePayloadEntity("a").copy(status = ArticleStatus.ENRICH_FAILED))
+
+        articles.retry("a")
+
+        assertEquals(ArticleStatus.TOPUP_QUEUED, database.articleMetaDao().getById("a")?.status)
+        assertEquals(ArticleStatus.TOPUP_QUEUED, database.articlePayloadDao().getById("a")?.status)
+    }
+
+    @Test
     fun reEnrichTopupKeepsTheBodyAndMarksTheArticleQueued() = runBlocking {
         database.articleMetaDao().upsert(articleMetaEntity("a", status = ArticleStatus.ENRICHED))
         database.articlePayloadDao().upsert(articlePayloadEntity("a"))
