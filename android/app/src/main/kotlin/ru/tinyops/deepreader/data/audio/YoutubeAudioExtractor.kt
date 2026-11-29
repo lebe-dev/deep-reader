@@ -127,7 +127,7 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
                 addOption("--retries", PROBE_RETRIES)
                 addOption("--socket-timeout", SOCKET_TIMEOUT_SECONDS)
             }
-            var lastPercent = -1
+            var lastPercent = 0
             var lastUpdate = 0L
             executeYoutubeDl(
                 processId = processId,
@@ -136,7 +136,7 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
             ) { progress, _, _ ->
                 val percent = progress.roundToInt().coerceIn(0, 100)
                 val now = SystemClock.elapsedRealtime()
-                if (percent != lastPercent && (now - lastUpdate >= PROGRESS_INTERVAL_MS || percent == 100)) {
+                if (shouldReportDownloadProgress(percent, lastPercent, now - lastUpdate)) {
                     lastPercent = percent
                     lastUpdate = now
                     onProgress(percent)
@@ -415,7 +415,6 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         const val AUDIO_FORMAT = "bestaudio[abr<=64]/worstaudio/bestaudio"
         const val PROBE_RETRIES = 3L
         const val SOCKET_TIMEOUT_SECONDS = 30L
-        const val PROGRESS_INTERVAL_MS = 1_000L
         const val SINGLE_CHUNK_MAX_SECONDS = 1_200
         const val MAX_SINGLE_CHUNK_BYTES = 18L * 1024 * 1024
         const val CHUNK_SECONDS = 1_200
@@ -433,3 +432,13 @@ class AndroidYoutubeAudioExtractor @Inject constructor(
         val CHUNK_NAME = Regex("""chunk_\d{3}\.mp3""")
     }
 }
+
+/** Limits database and notification churn while keeping download progress useful. */
+internal fun shouldReportDownloadProgress(percent: Int, lastPercent: Int, elapsedMillis: Long): Boolean =
+    percent != lastPercent && (
+        percent == 100 ||
+            (percent >= lastPercent + DOWNLOAD_PROGRESS_STEP && elapsedMillis >= DOWNLOAD_PROGRESS_INTERVAL_MS)
+        )
+
+private const val DOWNLOAD_PROGRESS_STEP = 5
+private const val DOWNLOAD_PROGRESS_INTERVAL_MS = 1_000L

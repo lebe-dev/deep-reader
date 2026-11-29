@@ -56,7 +56,7 @@ class WorkManagerSyncScheduler @Inject constructor(
             PERIODIC_SYNC_WORK_NAME,
             ExistingPeriodicWorkPolicy.UPDATE,
             PeriodicWorkRequestBuilder<PeriodicSyncWorker>(minutes.toLong(), TimeUnit.MINUTES)
-                .setConstraints(networkConstraints())
+                .setConstraints(periodicConstraints())
                 .build()
         )
     }
@@ -72,6 +72,11 @@ class WorkManagerSyncScheduler @Inject constructor(
 
     private fun networkConstraints(): Constraints =
         Constraints.Builder().setRequiredNetworkType(NetworkType.CONNECTED).build()
+
+    private fun periodicConstraints(): Constraints = Constraints.Builder()
+        .setRequiredNetworkType(NetworkType.CONNECTED)
+        .setRequiresBatteryNotLow(true)
+        .build()
 
     companion object {
         const val OUTBOX_DRAIN_WORK_NAME = "deep_reader_outbox_drain"

@@ -104,7 +104,7 @@ class LocalPipelineWorker @AssistedInject constructor(
             if (isStopped) return
             processArticle(article)
         }
-        if (!isStopped && database.articleMetaDao().getPendingWork().isNotEmpty()) {
+        if (!isStopped && database.articleMetaDao().hasPendingWork()) {
             scheduler.schedulePipeline()
         }
     }

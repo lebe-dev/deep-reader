@@ -1,5 +1,6 @@
 package ru.tinyops.deepreader.data.sync
 
+import android.os.SystemClock
 import androidx.lifecycle.DefaultLifecycleObserver
 import androidx.lifecycle.LifecycleOwner
 import java.util.concurrent.atomic.AtomicBoolean
@@ -47,6 +48,7 @@ class SyncTriggers @Inject constructor(
 ) {
     private val started = AtomicBoolean(false)
     private val requests = Channel<Unit>(Channel.CONFLATED)
+    private var lastForegroundRequestAt = Long.MIN_VALUE
 
     fun start(foregroundOwner: LifecycleOwner) {
         if (!started.compareAndSet(false, true)) return
@@ -72,7 +74,7 @@ class SyncTriggers @Inject constructor(
         foregroundOwner.lifecycle.addObserver(
             object : DefaultLifecycleObserver {
                 override fun onStart(owner: LifecycleOwner) {
-                    requestSync()
+                    requestForegroundSync()
                 }
             }
         )
@@ -81,6 +83,18 @@ class SyncTriggers @Inject constructor(
     /** Asks for a run; concurrent requests collapse into one. */
     fun requestSync() {
         requests.trySend(Unit)
+    }
+
+    private fun requestForegroundSync() {
+        val now = SystemClock.elapsedRealtime()
+        if (
+            lastForegroundRequestAt != Long.MIN_VALUE &&
+            now - lastForegroundRequestAt < FOREGROUND_SYNC_COOLDOWN_MS
+        ) {
+            return
+        }
+        lastForegroundRequestAt = now
+        requestSync()
     }
 
     @Suppress("TooGenericExceptionCaught")
@@ -98,7 +112,7 @@ class SyncTriggers @Inject constructor(
     @Suppress("TooGenericExceptionCaught")
     private suspend fun scheduleLocalWork() {
         try {
-            if (database.articleMetaDao().getPendingWork().isNotEmpty()) {
+            if (database.articleMetaDao().hasPendingWork()) {
                 localPipelineScheduler.schedulePipeline()
             }
             if (database.pendingTranslationDao().count() > 0) {
@@ -137,5 +151,6 @@ class SyncTriggers @Inject constructor(
     private companion object {
         const val AREA_SYNC = "sync"
         const val AREA_LOCAL = "local_pipeline"
+        const val FOREGROUND_SYNC_COOLDOWN_MS = 60_000L
     }
 }

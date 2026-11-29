@@ -41,4 +41,14 @@ class ReducedMotionTest {
         assertTrue(policy.smoothScroll)
         assertTrue(policy.expandAnimations)
     }
+
+    @Test
+    fun powerSaveModeDisablesAnimationsAtANormalAnimatorScale() {
+        assertTrue(shouldReduceMotion(animationDisabled = false, powerSaveMode = true))
+    }
+
+    @Test
+    fun normalPowerModeKeepsAnimationsWhenTheAnimatorScaleAllowsThem() {
+        assertFalse(shouldReduceMotion(animationDisabled = false, powerSaveMode = false))
+    }
 }

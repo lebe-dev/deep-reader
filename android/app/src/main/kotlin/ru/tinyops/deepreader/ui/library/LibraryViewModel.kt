@@ -195,14 +195,14 @@ class LibraryViewModel @Inject constructor(
         authStore.mode,
         localProviders.observeAll(),
         localPipeline.isPipelineRunning,
-        database.articleMetaDao().observePendingWork(),
+        database.articleMetaDao().observePendingWorkCount(),
         devicePrefsStore.prefs
-    ) { mode, providers, running, pending, prefs ->
+    ) { mode, providers, running, pendingCount, prefs ->
         LocalSnapshot(
             mode = mode,
             hasActiveProvider = providers.any { it.isActive },
             pipelineRunning = running,
-            queuedCount = pending.size,
+            queuedCount = pendingCount,
             prefs = prefs
         )
     }

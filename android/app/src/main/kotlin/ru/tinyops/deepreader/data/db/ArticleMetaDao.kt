@@ -49,10 +49,22 @@ abstract class ArticleMetaDao {
     abstract fun observePendingWork(): Flow<List<ArticleMetaEntity>>
 
     @Query(
+        "SELECT COUNT(*) FROM articles_meta WHERE status IN " +
+            "('queued', 'fetching', 'fetched', 'enriching', 'topup_queued')"
+    )
+    abstract fun observePendingWorkCount(): Flow<Int>
+
+    @Query(
         "SELECT * FROM articles_meta WHERE status IN " +
             "('queued', 'fetching', 'fetched', 'enriching', 'topup_queued') ORDER BY created_at ASC"
     )
     abstract suspend fun getPendingWork(): List<ArticleMetaEntity>
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM articles_meta WHERE status IN " +
+            "('queued', 'fetching', 'fetched', 'enriching', 'topup_queued'))"
+    )
+    abstract suspend fun hasPendingWork(): Boolean
 
     @Query("DELETE FROM articles_meta")
     abstract suspend fun clear()

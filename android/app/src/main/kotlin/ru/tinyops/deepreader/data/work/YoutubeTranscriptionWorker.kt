@@ -95,7 +95,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     private suspend fun drainPendingJobs() {
         while (true) {
             currentCoroutineContext().ensureActive()
-            val next = jobsDao.getAll().firstOrNull { it.status in TranscriptionRepository.PENDING_STATUSES } ?: return
+            val next = jobsDao.getFirstByStatus(TranscriptionRepository.PENDING_STATUSES) ?: return
             runJobGuarded(next.id, scheduleRemainingOnCancel = true)
         }
     }
@@ -415,7 +415,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
 
     private suspend fun scheduleRemainingPendingJobs() {
         val remaining = runCatching {
-            jobsDao.getAll().any { it.status in TranscriptionRepository.PENDING_STATUSES }
+            jobsDao.hasAnyWithStatus(TranscriptionRepository.PENDING_STATUSES)
         }.getOrDefault(false)
         if (!remaining) return
         val wifiOnly = runCatching { configStore.snapshot().wifiOnly }.getOrDefault(false)

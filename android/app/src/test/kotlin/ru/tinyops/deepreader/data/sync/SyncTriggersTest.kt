@@ -111,6 +111,22 @@ class SyncTriggersTest {
     }
 
     @Test
+    fun quickForegroundResumeDoesNotScheduleDuplicateLocalWork() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        harness.database.articleMetaDao().upsert(articleMetaEntity("a", status = ArticleStatus.QUEUED))
+        val owner = TriggerOwner()
+        triggers().start(owner)
+
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        await { localScheduler.pipelineRequests == 1 }
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_STOP)
+        owner.registry.handleLifecycleEvent(Lifecycle.Event.ON_START)
+        delay(100)
+
+        assertEquals(1, localScheduler.pipelineRequests)
+    }
+
+    @Test
     fun aModeSwitchToServerStartsASync() = runBlocking {
         harness.authStore.setMode(AppMode.LOCAL)
         harness.enqueue(configJson())

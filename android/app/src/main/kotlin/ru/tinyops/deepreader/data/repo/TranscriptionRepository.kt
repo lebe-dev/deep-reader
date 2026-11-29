@@ -228,7 +228,7 @@ class TranscriptionRepository @Inject constructor(
     fun workDir(jobId: String): File = File(cacheRoot(), jobId)
 
     private suspend fun scheduleIfPending() {
-        if (jobsDao.getAll().any { it.status in PENDING_STATUSES }) {
+        if (jobsDao.hasAnyWithStatus(PENDING_STATUSES)) {
             val config = audioConfigStore.snapshot()
             runCatching { scheduleQueue(wifiOnly = config.wifiOnly) }
         }
