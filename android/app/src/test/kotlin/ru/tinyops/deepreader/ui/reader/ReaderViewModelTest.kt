@@ -562,6 +562,21 @@ class ReaderViewModelTest {
         assertEquals(2, readerItemIndexForPosition(items, 99))
     }
 
+    @Test
+    fun theReadingPositionAnchorsAtTheFirstVisibleTextRow() {
+        val items = listOf(
+            ArticleHeaderItem("header", testHeader(), firstTokenIndex = 0, lastTokenIndex = 0),
+            ParagraphItem("p1", emptyList(), QuoteMeta.NONE, firstTokenIndex = 1, lastTokenIndex = 4),
+            ParagraphItem("p2", emptyList(), QuoteMeta.NONE, firstTokenIndex = 5, lastTokenIndex = 9)
+        )
+
+        assertEquals(1, readerProgressPosition(items, listOf(0, 1, 2), atEnd = false))
+        assertEquals(5, readerProgressPosition(items, listOf(2), atEnd = false))
+        assertEquals(9, readerProgressPosition(items, listOf(1, 2), atEnd = true))
+        assertEquals(0, readerProgressPosition(items, emptyList(), atEnd = false))
+        assertEquals(0, readerProgressPosition(emptyList(), listOf(0), atEnd = false))
+    }
+
     private fun TestScope.start(): ReaderViewModel {
         viewModel = ReaderViewModel(
             savedStateHandle = SavedStateHandle(mapOf(ReaderViewModel.ARTICLE_ID_ARG to ARTICLE_ID)),

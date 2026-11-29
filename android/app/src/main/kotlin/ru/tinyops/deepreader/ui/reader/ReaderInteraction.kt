@@ -179,3 +179,19 @@ fun readerItemIndexForPosition(items: List<ReaderListItem>, position: Int): Int 
     val preceding = items.indexOfLast { it.firstTokenIndex in 1..position }
     return if (preceding >= 0) preceding else 0
 }
+
+/**
+ * The token that anchors the reading position.
+ *
+ * The first visible row that carries text anchors it, so restoring the position
+ * puts the same block back on top instead of skipping the rows above the fold.
+ * At the end of the list the last token wins, so a finished body reports full
+ * progress even though its final block cannot reach the top of the viewport.
+ */
+fun readerProgressPosition(items: List<ReaderListItem>, visibleIndices: List<Int>, atEnd: Boolean): Int {
+    if (atEnd) return items.lastOrNull { it.lastTokenIndex > 0 }?.lastTokenIndex ?: 0
+    if (items.isEmpty()) return 0
+    return visibleIndices.firstNotNullOfOrNull { index ->
+        items.getOrNull(index)?.takeIf { it.lastTokenIndex > 0 }?.firstTokenIndex
+    } ?: 0
+}

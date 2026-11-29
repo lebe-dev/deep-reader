@@ -211,7 +211,7 @@ articles/<id>.json     article metadata, payload, progress, folded branches
 
 ## Library
 
-The library list mixes articles, pending adds, and transcription jobs: article cards carry their source, reading progress, and status, a discussion thread shows a comment icon, and an audio transcript shows a headphones icon. A `TranscriptionJobCard` reports a queued, running, failed, or cancelled job with its stage, a progress bar, and Cancel, Retry, and Dismiss actions.
+The library list mixes articles, pending adds, and transcription jobs: article cards carry their source, reading progress, and status, a discussion thread shows a comment icon, and an audio transcript shows a headphones icon. A pinned card keeps the pin control before the title, fills its container slightly darker than an ordinary card, and keeps the actions menu as the rightmost element of the header. A partially read card shows the progress bar together with its percentage. A `TranscriptionJobCard` reports a queued, running, failed, or cancelled job with its stage, a progress bar, and Cancel, Retry, and Dismiss actions.
 
 The filter group appears once the library holds a comment thread or an audio transcript and offers All, Articles, Discussions, and Audio; an active filter whose last record disappeared falls back to All.
 
@@ -224,6 +224,8 @@ The filter group appears once the library holds a comment thread or an audio tra
 `TokenText` renders one block as an annotated string and reports taps through `TextLayoutResult` hit testing. It draws dotted and solid word marks with `drawBehind`, highlights the active token, opens links, and exposes accessible custom actions for the marked words and sentence menu. Word popovers, the sentence sheet, the image lightbox, the glossary, and the publish dialog are overlays on top of the list.
 
 An article opens whenever a cached body exists, even before enrichment finishes: the reader renders the raw tokenized text with saved vocabulary overlays and a compact banner that shows the live stage, the queued-while-offline state, or the failure with an inline retry. A missing body with a queued or processing article shows its queue state instead of a generic offline screen, and a missing body in local mode reports the stored status. Publish is hidden in local mode and disabled while offline in server mode, re-enrich and top-up are blocked without an active provider in local mode, and the word popover points to the model settings when no provider is configured. Reading progress is debounced and queued; re-enrich polling ignores an `enriched` status while a queued re-enrich request for that article is still pending.
+
+Every source type remembers its reading position the same way. The saved value is the first visible text row, so reopening the article restores that row to the top instead of skipping the rows above the fold, and reaching the end of the body stores the last token. A pending write is flushed when the app leaves the foreground.
 
 ## Theme and Typography
 

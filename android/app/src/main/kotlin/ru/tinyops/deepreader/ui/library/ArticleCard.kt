@@ -33,6 +33,9 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.lerp
+import androidx.compose.ui.graphics.luminance
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
@@ -53,9 +56,10 @@ import ru.tinyops.deepreader.ui.theme.motionPolicy
  * One library entry.
  *
  * A processing card animates a gradient border unless the system asks for
- * reduced motion; a failed card explains the failure and offers a retry. The
- * body opens the reader once the article is enriched or a raw cached body
- * exists, and an enriched card without a cached body shows a download hint.
+ * reduced motion, a pinned card sits on a slightly darker fill, and a failed
+ * card explains the failure and offers a retry. The body opens the reader once
+ * the article is enriched or a raw cached body exists, and an enriched card
+ * without a cached body shows a download hint.
  */
 @Composable
 fun ArticleCard(
@@ -82,7 +86,7 @@ fun ArticleCard(
     Column(
         modifier = modifier
             .clip(shape)
-            .background(colors.surfaceContainerLow)
+            .background(cardBackground(colors.surfaceContainerLow, pinned = article.pinned))
             .then(borderModifier)
             .clickable(enabled = canOpen) { actions.onOpen(article.id) }
             .padding(horizontal = 16.dp, vertical = 12.dp)
@@ -108,18 +112,30 @@ fun ArticleCard(
             isCachedOffline = item.isCachedOffline
         )
         if (!isRead && progressPercent in 1..99) {
-            val label = stringResource(R.string.article_reading_progress)
-            LinearProgressIndicator(
-                progress = { progressPercent / 100f },
+            Row(
                 modifier = Modifier
                     .fillMaxWidth()
-                    .padding(top = 8.dp)
-                    .height(4.dp)
-                    .clip(RoundedCornerShape(2.dp))
-                    .semantics { contentDescription = label },
-                color = colors.primary.copy(alpha = 0.6f),
-                trackColor = colors.surfaceVariant
-            )
+                    .padding(top = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                val label = stringResource(R.string.article_reading_progress)
+                LinearProgressIndicator(
+                    progress = { progressPercent / 100f },
+                    modifier = Modifier
+                        .weight(1f)
+                        .height(4.dp)
+                        .clip(RoundedCornerShape(2.dp))
+                        .semantics { contentDescription = label },
+                    color = colors.primary.copy(alpha = 0.6f),
+                    trackColor = colors.surfaceVariant
+                )
+                Spacer(Modifier.width(8.dp))
+                Text(
+                    text = stringResource(R.string.article_reading_progress_value, progressPercent),
+                    style = MaterialTheme.typography.labelSmall,
+                    color = colors.onSurfaceVariant
+                )
+            }
         }
     }
     ArticleDialogs(
@@ -141,6 +157,15 @@ private fun ArticleHeader(
     var menuOpen by remember { mutableStateOf(false) }
     val colors = MaterialTheme.colorScheme
     Row(verticalAlignment = Alignment.Top) {
+        if (article.pinned) {
+            val unpinDescription = stringResource(R.string.article_unpin_short)
+            IconButton(
+                onClick = { actions.onTogglePin(article.id, false) },
+                modifier = Modifier.semantics { contentDescription = unpinDescription }
+            ) {
+                PinGlyph(modifier = Modifier.size(16.dp), color = colors.primary, filled = true)
+            }
+        }
         Column(modifier = Modifier.weight(1f)) {
             Text(
                 text = article.title.ifBlank { stringResource(R.string.article_untitled) },
@@ -193,15 +218,6 @@ private fun ArticleHeader(
                     }
                 )
             )
-        }
-        if (article.pinned) {
-            val unpinDescription = stringResource(R.string.article_unpin_short)
-            IconButton(
-                onClick = { actions.onTogglePin(article.id, false) },
-                modifier = Modifier.semantics { contentDescription = unpinDescription }
-            ) {
-                PinGlyph(modifier = Modifier.size(16.dp), color = colors.primary, filled = true)
-            }
         }
     }
 }
@@ -291,6 +307,16 @@ private fun ArticleDialogs(
     }
 }
 
+/**
+ * The card fill: pinned entries are darkened by a fixed amount so they read as
+ * a separate group without leaving the palette.
+ */
+internal fun cardBackground(base: Color, pinned: Boolean): Color {
+    if (!pinned) return base
+    val amount = if (base.luminance() > 0.5f) PINNED_DARKEN_LIGHT else PINNED_DARKEN_DARK
+    return lerp(base, Color.Black, amount)
+}
+
 @Composable
 internal fun Modifier.processingBorder(shape: RoundedCornerShape): Modifier {
     val colors = LocalDeepReaderColors.current
@@ -333,5 +359,11 @@ internal val FailedStatuses = setOf(
     ArticleStatus.ENRICH_FAILED,
     ArticleStatus.BLOCKED
 )
+
+/** How much of the light palettes' fill a pinned card keeps after darkening. */
+private const val PINNED_DARKEN_LIGHT = 0.06f
+
+/** Dark palettes need a larger step to stay visible. */
+private const val PINNED_DARKEN_DARK = 0.18f
 
 private const val SWEEP_WIDTH = 1200f

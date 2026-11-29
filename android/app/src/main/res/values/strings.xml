@@ -139,6 +139,7 @@
     <string name="article_open_source">Open the source page</string>
     <string name="article_comment_thread">Comment thread</string>
     <string name="article_reading_progress">Reading progress</string>
+    <string name="article_reading_progress_value">%1$d%%</string>
     <string name="article_status_queued">Queued</string>
     <string name="article_status_fetching">Fetching</string>
     <string name="article_status_fetched">Content fetched</string>
