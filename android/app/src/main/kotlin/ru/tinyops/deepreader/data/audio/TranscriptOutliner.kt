@@ -3,15 +3,20 @@ package ru.tinyops.deepreader.data.audio
 import javax.inject.Inject
 import javax.inject.Singleton
 import kotlin.coroutines.cancellation.CancellationException
+import kotlin.math.roundToInt
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import kotlinx.serialization.json.Json
+import kotlinx.serialization.json.JsonArray
+import kotlinx.serialization.json.JsonElement
 import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.JsonPrimitive
 import kotlinx.serialization.json.buildJsonArray
 import kotlinx.serialization.json.buildJsonObject
+import kotlinx.serialization.json.contentOrNull
+import kotlinx.serialization.json.doubleOrNull
 import kotlinx.serialization.json.put
 import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.MediaType.Companion.toMediaType
@@ -55,7 +60,8 @@ class TranscriptOutliner @Inject constructor(
         return try {
             withContext(Dispatchers.IO) {
                 val endpoint = resolveChatEndpoint(config.baseUrl)
-                val duration = durationSeconds.takeIf { it > 0 } ?: segments.last().endSec.toInt()
+                val duration = durationSeconds.takeIf { it > 0 }
+                    ?: maxOf(segments.last().endSec.roundToInt(), segments.last().startSec.roundToInt() + 1)
                 val sections = transcriptWindows(segments).flatMap { window ->
                     requestSections(config, model, title, endpoint, window, duration)
                 }
@@ -69,7 +75,7 @@ class TranscriptOutliner @Inject constructor(
         }
     }
 
-    private suspend fun requestSections(
+    private fun requestSections(
         config: AudioTranscriptionConfig,
         model: String,
         title: String,
@@ -77,17 +83,23 @@ class TranscriptOutliner @Inject constructor(
         segments: List<TranscriptSegment>,
         durationSeconds: Int
     ): List<OutlineSectionDto> {
-        val first = postOutline(config, model, endpoint, title, segments, durationSeconds, jsonSchema = true)
-        val body = if (first.isSuccessful) {
-            first.body.orEmpty()
-        } else {
-            val retryable = first.status == HTTP_BAD_REQUEST || first.status == HTTP_UNPROCESSABLE_ENTITY
+        val attempts = listOf(
+            OutlineResponseFormat(
+                type = FORMAT_JSON_SCHEMA,
+                jsonSchema = OutlineJsonSchema(SECTIONS_SCHEMA_NAME, sectionsSchema(), strict = true)
+            ),
+            OutlineResponseFormat(type = FORMAT_JSON_OBJECT),
+            null
+        )
+        for (format in attempts) {
+            val result = postOutline(config, model, endpoint, title, segments, durationSeconds, format)
+            if (result.isSuccessful) {
+                return decodeSections(result.body.orEmpty())
+            }
+            val retryable = result.status == HTTP_BAD_REQUEST || result.status == HTTP_UNPROCESSABLE_ENTITY
             if (!retryable) return emptyList()
-            val retry = postOutline(config, model, endpoint, title, segments, durationSeconds, jsonSchema = false)
-            if (!retry.isSuccessful) return emptyList()
-            retry.body.orEmpty()
         }
-        return decodeSections(body)
+        return emptyList()
     }
 
     private fun postOutline(
@@ -97,7 +109,7 @@ class TranscriptOutliner @Inject constructor(
         title: String,
         segments: List<TranscriptSegment>,
         durationSeconds: Int,
-        jsonSchema: Boolean
+        responseFormat: OutlineResponseFormat?
     ): OutlineHttpResult {
         val payload = OutlineRequest(
             model = model,
@@ -105,10 +117,7 @@ class TranscriptOutliner @Inject constructor(
                 OutlineMessage(role = ROLE_SYSTEM, content = SYSTEM_PROMPT),
                 OutlineMessage(role = ROLE_USER, content = userPrompt(title, segments, durationSeconds))
             ),
-            responseFormat = OutlineResponseFormat(
-                type = if (jsonSchema) FORMAT_JSON_SCHEMA else FORMAT_JSON_OBJECT,
-                jsonSchema = if (jsonSchema) OutlineJsonSchema(SECTIONS_SCHEMA_NAME, sectionsSchema()) else null
-            )
+            responseFormat = responseFormat
         )
         val request = Request.Builder()
             .url(endpoint)
@@ -126,10 +135,7 @@ class TranscriptOutliner @Inject constructor(
         val answer = runCatching {
             json.decodeFromString(OutlineResponse.serializer(), body)
         }.getOrNull()?.choices?.firstOrNull()?.message?.content ?: return emptyList()
-        val raw = FENCE_REGEX.replace(answer.trim(), "").trim()
-        return runCatching {
-            json.decodeFromString(OutlineSections.serializer(), raw).sections
-        }.getOrDefault(emptyList())
+        return parseSectionsAnswer(json, answer)
     }
 
     private fun userPrompt(title: String, segments: List<TranscriptSegment>, durationSeconds: Int): String {
@@ -142,7 +148,9 @@ class TranscriptOutliner @Inject constructor(
             "Split the transcript into topical chapters. Return between 3 and 10 chapters.\n" +
             "Start every chapter at a timestamp that appears in the transcript.\n" +
             "Title each chapter with 2 to 6 words in the language of the transcript, " +
-            "naming the topic rather than the words that happen to be spoken first.\n\n" +
+            "naming the topic rather than the words that happen to be spoken first.\n" +
+            "Return JSON only with a \"sections\" array of " +
+            "{\"start\": <seconds>, \"title\": \"<title>\"} objects.\n\n" +
             "Transcript:\n$lines"
     }
 
@@ -295,11 +303,11 @@ internal data class OutlineSectionDto(
 private data class OutlineRequest(
     val model: String,
     val messages: List<OutlineMessage>,
-    @SerialName("response_format") val responseFormat: OutlineResponseFormat
+    @SerialName("response_format") val responseFormat: OutlineResponseFormat? = null
 )
 
 @Serializable
-private data class OutlineMessage(val role: String, val content: String)
+private data class OutlineMessage(val role: String = "", val content: String = "")
 
 @Serializable
 private data class OutlineResponseFormat(
@@ -311,7 +319,7 @@ private data class OutlineResponseFormat(
 private data class OutlineJsonSchema(
     val name: String,
     val schema: JsonObject,
-    val strict: Boolean = true
+    val strict: Boolean
 )
 
 @Serializable
@@ -320,12 +328,62 @@ private data class OutlineResponse(val choices: List<OutlineChoice> = emptyList(
 @Serializable
 private data class OutlineChoice(val message: OutlineMessage? = null)
 
-@Serializable
-internal data class OutlineSections(val sections: List<OutlineSectionDto> = emptyList())
-
 /** Status and body of one outline request. */
 private data class OutlineHttpResult(val status: Int, val body: String?) {
     val isSuccessful: Boolean get() = status in 200..299
+}
+
+internal fun parseSectionsAnswer(json: Json, answer: String): List<OutlineSectionDto> {
+    val element = parseJsonPayload(json, answer) ?: return emptyList()
+    val items = when (element) {
+        is JsonArray -> element
+        is JsonObject -> SECTION_LIST_KEYS.firstNotNullOfOrNull { key -> element[key] as? JsonArray }
+        else -> null
+    } ?: return emptyList()
+    return items.mapNotNull { item ->
+        val obj = item as? JsonObject ?: return@mapNotNull null
+        val start = START_KEYS.firstNotNullOfOrNull { key -> parseStartSeconds(obj[key]) } ?: return@mapNotNull null
+        val title = TITLE_KEYS.firstNotNullOfOrNull { key ->
+            (obj[key] as? JsonPrimitive)?.contentOrNull?.trim()?.ifEmpty { null }
+        } ?: return@mapNotNull null
+        OutlineSectionDto(start = start, title = title)
+    }
+}
+
+private fun parseJsonPayload(json: Json, answer: String): JsonElement? {
+    val trimmed = answer.trim()
+    val fenced = FENCED_BLOCK_REGEX.find(trimmed)?.groupValues?.getOrNull(1)?.trim()
+    val candidates = buildList {
+        if (fenced != null) add(fenced)
+        add(trimmed)
+        extractDelimitedJson(trimmed, '{', '}')?.let(::add)
+        extractDelimitedJson(trimmed, '[', ']')?.let(::add)
+    }
+    return candidates.firstNotNullOfOrNull { candidate ->
+        runCatching { json.parseToJsonElement(candidate) }.getOrNull()
+    }
+}
+
+private fun extractDelimitedJson(text: String, open: Char, close: Char): String? {
+    val start = text.indexOf(open)
+    val end = text.lastIndexOf(close)
+    if (start < 0 || end <= start) return null
+    return text.substring(start, end + 1)
+}
+
+private fun parseStartSeconds(element: JsonElement?): Int? {
+    val primitive = element as? JsonPrimitive ?: return null
+    primitive.doubleOrNull?.let { return it.roundToInt() }
+    val text = primitive.contentOrNull?.trim()?.removeSuffix("s")?.trim() ?: return null
+    text.toDoubleOrNull()?.let { return it.roundToInt() }
+    val parts = text.split(':')
+    if (parts.size !in 2..3) return null
+    val numbers = parts.map { it.toIntOrNull() ?: return null }
+    return if (numbers.size == 2) {
+        numbers[0] * SECONDS_PER_MINUTE + numbers[1]
+    } else {
+        numbers[0] * SECONDS_PER_HOUR + numbers[1] * SECONDS_PER_MINUTE + numbers[2]
+    }
 }
 
 private const val ROLE_SYSTEM = "system"
@@ -342,12 +400,17 @@ private const val HTTP_UNPROCESSABLE_ENTITY = 422
 private const val WINDOW_CHARS = 20_000
 private const val MIN_SECTIONS = 2
 private const val MAX_SECTIONS = 30
-private const val MIN_SECTION_GAP_SECONDS = 45
+private const val MIN_SECTION_GAP_SECONDS = 20
 private const val MAX_TITLE_CHARS = 80
+private const val SECONDS_PER_MINUTE = 60
+private const val SECONDS_PER_HOUR = 3_600
 
+private val SECTION_LIST_KEYS = listOf("sections", "chapters", "outline", "topics", "items")
+private val START_KEYS = listOf("start", "start_sec", "startSec", "start_seconds", "timestamp", "time")
+private val TITLE_KEYS = listOf("title", "topic", "name", "heading")
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
 private val WHITESPACE = Regex("\\s+")
-private val FENCE_REGEX = Regex("^```[a-zA-Z]*\\s*|\\s*```$")
+private val FENCED_BLOCK_REGEX = Regex("```(?:[a-zA-Z0-9_-]+)?\\s*([\\s\\S]*?)```")
 
 private const val SYSTEM_PROMPT =
     "You outline spoken video transcripts into topical chapters. " +

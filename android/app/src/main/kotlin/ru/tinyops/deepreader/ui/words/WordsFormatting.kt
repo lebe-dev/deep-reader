@@ -7,10 +7,8 @@ import androidx.compose.ui.text.buildAnnotatedString
 import androidx.compose.ui.text.intl.Locale
 import androidx.compose.ui.text.intl.LocaleList
 import androidx.compose.ui.text.withStyle
-import java.time.Instant
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
 import ru.tinyops.deepreader.core.words.highlightSegments
+import ru.tinyops.deepreader.ui.formatUiDayMonth
 
 /** Splits [text] into runs and marks the ones that match the search query. */
 internal fun highlighted(text: String, query: String, highlight: Color): AnnotatedString = buildAnnotatedString {
@@ -30,15 +28,7 @@ internal fun translated(text: String, query: String, language: String, highlight
     }
 
 /** The stored timestamp as a short day and month, in the device time zone. */
-internal fun formatCapturedAt(iso: String): String = if (iso.isBlank()) {
-    ""
-} else {
-    runCatching {
-        capturedAtFormatter.format(Instant.parse(iso).atZone(ZoneId.systemDefault()))
-    }.getOrDefault("")
-}
-
-private val capturedAtFormatter = DateTimeFormatter.ofPattern("d MMMM", java.util.Locale.UK)
+internal fun formatCapturedAt(iso: String): String = formatUiDayMonth(iso)
 
 private fun AnnotatedString.Builder.appendHighlighted(text: String, query: String, highlight: Color) {
     highlightSegments(text, query).forEach { segment ->

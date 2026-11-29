@@ -17,10 +17,10 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
-import java.util.Locale
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.data.backup.BackupExporter
 import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.ui.APP_UI_LOCALE
 
 /**
  * Cache metrics and the maintenance actions for the current mode.
@@ -258,8 +258,8 @@ private fun MetricRow(label: String, value: String) {
 internal fun formatBytes(bytes: Long): String = when {
     bytes <= 0L -> "0 KB"
     bytes < KIB -> "$bytes B"
-    bytes < MIB -> String.format(Locale.getDefault(), "%.1f KB", bytes / KIB.toDouble())
-    else -> String.format(Locale.getDefault(), "%.1f MB", bytes / MIB.toDouble())
+    bytes < MIB -> String.format(APP_UI_LOCALE, "%.1f KB", bytes / KIB.toDouble())
+    else -> String.format(APP_UI_LOCALE, "%.1f MB", bytes / MIB.toDouble())
 }
 
 private const val KIB = 1024L

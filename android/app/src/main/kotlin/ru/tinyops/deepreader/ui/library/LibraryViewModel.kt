@@ -5,9 +5,12 @@ import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableSharedFlow
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.asSharedFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -88,6 +91,8 @@ data class LibraryUiState(
     val hasDiscussions: Boolean = false,
     /** The library holds at least one transcribed audio source. */
     val hasAudio: Boolean = false,
+    /** At least one article is still queued, fetching, or enriching. */
+    val hasProcessingArticles: Boolean = false,
     /** Transcription jobs in flight or finished with a failure, newest first. */
     val transcriptionJobs: List<TranscriptionJobEntity> = emptyList(),
     /** A Whisper provider is configured, so a YouTube link can be transcribed. */
@@ -136,6 +141,11 @@ sealed interface RawResponseResult {
 /** A dismissed budget banner, sticky for the rest of the UTC day. */
 data class BannerDismissal(val day: String, val atRemaining: Int)
 
+/** One-shot UI events from the library view model. */
+sealed interface LibraryEvent {
+    data object ScrollToTop : LibraryEvent
+}
+
 /**
  * The article library.
  *
@@ -162,6 +172,10 @@ class LibraryViewModel @Inject constructor(
     private val filter = MutableStateFlow(LibraryFilter.ALL)
     private val dismissal = MutableStateFlow<BannerDismissal?>(null)
     private val refreshing = MutableStateFlow(false)
+    private val _events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 16)
+
+    /** One-shot UI events for the screen, never replayed. */
+    val events: Flow<LibraryEvent> = _events.asSharedFlow()
 
     private val chrome = combine(filter, dismissal, refreshing) { selected, dismissed, busy ->
         LibraryChrome(selected, dismissed, busy)
@@ -340,6 +354,12 @@ class LibraryViewModel @Inject constructor(
         }
     }
 
+    /** Silently pulls server updates while articles are still processing. */
+    suspend fun syncProcessing() {
+        if (authStore.isLocalMode() || refreshing.value) return
+        syncEngine.sync()
+    }
+
     internal suspend fun dismissBudgetBannerNow() {
         val status = currentBudgetStatus()
         dismissal.value = BannerDismissal(day = todayUtcDay(), atRemaining = status.remaining)
@@ -347,18 +367,24 @@ class LibraryViewModel @Inject constructor(
 
     internal suspend fun addUrlNow(url: String) {
         val trimmed = url.trim()
-        if (trimmed.isNotEmpty()) articles.addByUrl(trimmed)
+        if (trimmed.isEmpty()) return
+        articles.addByUrl(trimmed)
+        _events.tryEmit(LibraryEvent.ScrollToTop)
     }
 
     internal suspend fun addTextNow(text: String, title: String, url: String) {
         val body = text.trim()
         if (body.isEmpty()) return
         articles.addText(text = body, title = title.trim(), url = url.trim())
+        _events.tryEmit(LibraryEvent.ScrollToTop)
     }
 
     internal suspend fun addYouTubeNow(url: String) {
         val trimmed = url.trim()
-        if (trimmed.isNotEmpty()) transcriptionRepository.enqueue(trimmed)
+        if (trimmed.isEmpty()) return
+        if (transcriptionRepository.enqueue(trimmed).isSuccess) {
+            _events.tryEmit(LibraryEvent.ScrollToTop)
+        }
     }
 
     internal suspend fun cancelPendingAddNow(outboxId: Long) = articles.cancelPendingAdd(outboxId)
@@ -449,6 +475,7 @@ internal fun buildLibraryState(
     val sorted = sortLibrary(snapshot.articles, readIds)
     val hasDiscussions = snapshot.articles.any(::isDiscussion)
     val hasAudio = snapshot.articles.any(::isAudio)
+    val hasProcessingArticles = snapshot.articles.any { it.status in ProcessingStatuses }
     val effectiveFilter = effectiveLibraryFilter(snapshot.chrome.filter, hasDiscussions, hasAudio)
     val items = filterLibrary(sorted, effectiveFilter).map { article ->
         val progressPercent = positionById[article.id]?.let { position ->
@@ -482,6 +509,7 @@ internal fun buildLibraryState(
         filter = effectiveFilter,
         hasDiscussions = hasDiscussions,
         hasAudio = hasAudio,
+        hasProcessingArticles = hasProcessingArticles,
         transcriptionJobs = visibleTranscriptionJobs,
         isAudioConfigured = isAudioConfigured,
         initialLoading = false,

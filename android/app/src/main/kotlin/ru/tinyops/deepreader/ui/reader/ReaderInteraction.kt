@@ -40,6 +40,12 @@ data class ReaderPopover(
     } else {
         TokenHighlight.Phrase(startIndex, endIndex)
     }
+
+    /** Returns a copy with [seenCount] pinned to the value captured at tap time. */
+    fun withSeenCount(seenCount: Int?): ReaderPopover = when (content) {
+        is PopoverContent.Word -> copy(content = content.copy(seenCount = seenCount))
+        is PopoverContent.Phrase -> copy(content = content.copy(seenCount = seenCount))
+    }
 }
 
 /** What a long-press offers for one token. */
@@ -66,6 +72,12 @@ data class ReaderSentenceSheet(val original: String, val translation: String)
 fun PopoverContent.tokenRange(): IntRange = when (this) {
     is PopoverContent.Word -> tokenIndex..tokenIndex
     is PopoverContent.Phrase -> startIndex..endIndex
+}
+
+/** The pre-tap seen count of a resolved popover content, if any. */
+fun PopoverContent.seenCountOrNull(): Int? = when (this) {
+    is PopoverContent.Word -> seenCount
+    is PopoverContent.Phrase -> seenCount
 }
 
 /** Exposes the vocabulary index through the reader resolution contract. */

@@ -12,12 +12,9 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.ServerInfo
-import ru.tinyops.deepreader.core.serialization.TimestampUtils
+import ru.tinyops.deepreader.ui.formatUiDateTime
 
 /** Read-only deployment configuration from the last sync. */
 @Composable
@@ -146,9 +143,4 @@ private fun String.display(): String = ifBlank { "-" }
 private fun List<String>.display(): String = if (isEmpty()) "-" else joinToString(", ")
 
 /** Local date and time of a stored sync timestamp, or null when unparseable. */
-internal fun formatSyncInstant(value: String?): String? {
-    val instant = TimestampUtils.parseOrNull(value) ?: return null
-    return DateTimeFormatter.ofLocalizedDateTime(FormatStyle.MEDIUM)
-        .withZone(ZoneId.systemDefault())
-        .format(instant)
-}
+internal fun formatSyncInstant(value: String?): String? = formatUiDateTime(value)

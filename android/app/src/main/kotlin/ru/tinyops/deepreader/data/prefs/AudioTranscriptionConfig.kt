@@ -47,7 +47,7 @@ data class AudioTranscriptionConfig(
 
     companion object {
         const val DEFAULT_BASE_URL: String = "https://openrouter.ai/api/v1"
-        const val DEFAULT_MODEL: String = "openai/whisper-large-v3"
+        const val DEFAULT_MODEL: String = "openai/gpt-transcribe"
         const val DEFAULT_LANGUAGE: String = "en"
 
         /** Requests leave the language unset, letting the provider detect it. */
@@ -55,8 +55,7 @@ data class AudioTranscriptionConfig(
 
         private val KEY_REQUIRED_HOSTS: Set<String> = setOf(
             "openrouter.ai",
-            "api.openai.com",
-            "api.groq.com"
+            "api.openai.com"
         )
 
         /** Whether [baseUrl] targets a hosted preset that always requires an API key. */
@@ -76,9 +75,8 @@ fun sameAudioOrigin(firstBaseUrl: String, secondBaseUrl: String): Boolean {
 
 /** Ready-made audio provider presets offered by the settings screen. */
 enum class AudioProviderPreset(val baseUrl: String, val model: String, val outlineModel: String) {
-    OPENROUTER("https://openrouter.ai/api/v1", "openai/whisper-large-v3", "openai/gpt-4o-mini"),
-    OPENAI("https://api.openai.com/v1", "whisper-1", "gpt-4o-mini"),
-    GROQ("https://api.groq.com/openai/v1", "whisper-large-v3", "llama-3.3-70b-versatile")
+    OPENROUTER("https://openrouter.ai/api/v1", "openai/gpt-transcribe", "openai/gpt-6-luna"),
+    OPENAI("https://api.openai.com/v1", "whisper-1", "gpt-6-luna")
 }
 
 /**

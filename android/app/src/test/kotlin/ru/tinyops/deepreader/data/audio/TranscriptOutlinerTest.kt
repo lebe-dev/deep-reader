@@ -143,6 +143,50 @@ class TranscriptOutlinerTest {
         assertEquals(segments.size, windows.sumOf { it.size })
     }
 
+    @Test
+    fun aRejectedJsonObjectFallsBackToPlainCompletion() = runTest {
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"json_schema unsupported"}"""))
+        server.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"json_object unsupported"}"""))
+        server.enqueue(sectionsAnswer(0 to "One", 90 to "Two"))
+
+        val chapters = outliner.outline(config(), "", segments(), durationSeconds = 300)
+
+        assertEquals(listOf("One", "Two"), chapters.map { it.title })
+        assertEquals(3, server.requestCount)
+        val first = server.takeRequest()
+        val second = server.takeRequest()
+        val third = server.takeRequest()
+        assertTrue(first.body.readUtf8().contains("\"strict\":true"))
+        assertTrue(second.body.readUtf8().contains("\"json_object\""))
+        assertTrue(!third.body.readUtf8().contains("response_format"))
+    }
+
+    @Test
+    fun parsesFencedProseFloatAndClockTimestampsAndAlternativeKeys() = runTest {
+        val content = """
+            Here is the outline:
+            ```json
+            {
+              "chapters": [
+                {"start": 0.0, "title": "Opening"},
+                {"timestamp": "02:00", "topic": "Memory Layout"},
+                {"start_sec": "300s", "name": "Fragmentation"}
+              ]
+            }
+            ```
+        """.trimIndent()
+        server.enqueue(
+            jsonResponse(
+                """{"choices":[{"message":{"role":"assistant","content":${DeepReaderJson.encodeToString(content)}}}]}"""
+            )
+        )
+
+        val chapters = outliner.outline(config(), "Memory allocators", segments(), durationSeconds = 600)
+
+        assertEquals(listOf("Opening", "Memory Layout", "Fragmentation"), chapters.map { it.title })
+        assertEquals(listOf(0.0, 120.0, 300.0), chapters.map { it.startSec })
+    }
+
     private fun config(): AudioTranscriptionConfig = AudioTranscriptionConfig(
         baseUrl = server.url("/v1").toString().trimEnd('/'),
         model = "whisper-test",

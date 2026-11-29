@@ -4,12 +4,10 @@ package ru.tinyops.deepreader.ui.reader
 
 import androidx.compose.foundation.focusable
 import androidx.compose.foundation.layout.Arrangement
-import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
-import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
@@ -18,17 +16,14 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
-import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.focus.FocusRequester
 import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
-import androidx.compose.ui.layout.onSizeChanged
+import androidx.compose.ui.layout.Layout
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
@@ -40,8 +35,6 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.font.FontStyle
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.Dp
-import androidx.compose.ui.unit.IntOffset
-import androidx.compose.ui.unit.IntSize
 import androidx.compose.ui.unit.dp
 import kotlin.math.roundToInt
 import ru.tinyops.deepreader.R
@@ -216,7 +209,6 @@ internal fun ReaderAnchoredCard(
     requestFocus: Boolean = false,
     content: @Composable () -> Unit
 ) {
-    var cardSize by remember { mutableStateOf(IntSize.Zero) }
     val density = LocalDensity.current
     val focusRequester = remember { FocusRequester() }
     LaunchedEffect(requestFocus, anchor) {
@@ -235,33 +227,44 @@ internal fun ReaderAnchoredCard(
     } else {
         Modifier
     }
-    BoxWithConstraints(modifier = Modifier.fillMaxSize()) {
-        val margin = with(density) { CARD_MARGIN.roundToPx() }
+    val margin = with(density) { CARD_MARGIN.roundToPx() }
+    val maxCardWidth = with(density) { maxWidth.roundToPx() }
+    Layout(
+        modifier = Modifier.fillMaxSize(),
+        content = {
+            Surface(
+                modifier = modifier
+                    .then(focusModifier)
+                    .then(semanticsModifier)
+                    .width(maxWidth),
+                shape = RoundedCornerShape(16.dp),
+                color = MaterialTheme.colorScheme.surfaceContainerHigh,
+                tonalElevation = 3.dp,
+                shadowElevation = 8.dp,
+                content = content
+            )
+        }
+    ) { measurables, constraints ->
         val viewportWidth = constraints.maxWidth
         val viewportHeight = constraints.maxHeight
-        val maxCardWidth = with(density) { maxWidth.roundToPx() }
-        val cardWidth = cardSize.width.takeIf { it > 0 }?.coerceAtMost(maxCardWidth) ?: maxCardWidth
+        val childConstraints = constraints.copy(
+            minWidth = 0,
+            minHeight = 0,
+            maxWidth = maxCardWidth.coerceAtMost(viewportWidth)
+        )
+        val placeable = measurables.first().measure(childConstraints)
+        val cardWidth = placeable.width
+        val cardHeight = placeable.height
         val rawX = anchor.left.roundToInt() - origin.x.roundToInt()
         val x = rawX.coerceIn(margin, (viewportWidth - cardWidth - margin).coerceAtLeast(margin))
         val below = anchor.bottom.roundToInt() - origin.y.roundToInt() + margin
-        val above = anchor.top.roundToInt() - origin.y.roundToInt() - margin - cardSize.height
-        val maxY = (viewportHeight - cardSize.height - margin).coerceAtLeast(margin)
-        val fitsBelow = below + cardSize.height <= viewportHeight - margin
+        val above = anchor.top.roundToInt() - origin.y.roundToInt() - margin - cardHeight
+        val maxY = (viewportHeight - cardHeight - margin).coerceAtLeast(margin)
+        val fitsBelow = below + cardHeight <= viewportHeight - margin
         val y = (if (fitsBelow || above < margin) below else above).coerceIn(margin, maxY)
-
-        Surface(
-            modifier = modifier
-                .then(focusModifier)
-                .then(semanticsModifier)
-                .offset { IntOffset(x, y) }
-                .width(maxWidth)
-                .onSizeChanged { cardSize = it },
-            shape = RoundedCornerShape(16.dp),
-            color = MaterialTheme.colorScheme.surfaceContainerHigh,
-            tonalElevation = 3.dp,
-            shadowElevation = 8.dp,
-            content = content
-        )
+        layout(viewportWidth, viewportHeight) {
+            placeable.place(x, y)
+        }
     }
 }
 

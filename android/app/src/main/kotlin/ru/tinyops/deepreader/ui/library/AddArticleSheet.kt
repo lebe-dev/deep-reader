@@ -26,12 +26,16 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.rememberModalBottomSheetState
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.focus.FocusRequester
+import androidx.compose.ui.focus.focusRequester
 import androidx.compose.ui.res.pluralStringResource
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.text.input.ImeAction
@@ -181,7 +185,14 @@ private fun AddSheetFields(
 ) {
     when (mode) {
         AddArticleMode.URL -> {
-            UrlFields(url = url, error = error, onUrlChange = onUrlChange, onDone = onDone)
+            LinkField(
+                url = url,
+                error = error,
+                labelRes = R.string.add_article_url_label,
+                placeholderRes = R.string.add_article_url_placeholder,
+                onUrlChange = onUrlChange,
+                onDone = onDone
+            )
             if (detectsYouTubeLink(url)) {
                 YouTubeHintChip(onUseYouTube = onUseYouTube)
             }
@@ -196,7 +207,14 @@ private fun AddSheetFields(
             onTextChange = onTextChange
         )
         AddArticleMode.YOUTUBE -> {
-            YouTubeFields(url = url, error = error, onUrlChange = onUrlChange, onDone = onDone)
+            LinkField(
+                url = url,
+                error = error,
+                labelRes = R.string.add_youtube_url_label,
+                placeholderRes = R.string.add_youtube_url_placeholder,
+                onUrlChange = onUrlChange,
+                onDone = onDone
+            )
             if (!isAudioConfigured) {
                 AudioConfigNotice(onOpenAudioSettings = onOpenAudioSettings)
             }
@@ -248,32 +266,30 @@ private fun AddSheetHeader(mode: AddArticleMode) {
 }
 
 @Composable
-private fun UrlFields(url: String, error: AddArticleError?, onUrlChange: (String) -> Unit, onDone: () -> Unit) {
+private fun LinkField(
+    url: String,
+    error: AddArticleError?,
+    labelRes: Int,
+    placeholderRes: Int,
+    onUrlChange: (String) -> Unit,
+    onDone: () -> Unit
+) {
+    val focusRequester = remember { FocusRequester() }
+    LaunchedEffect(Unit) {
+        runCatching { focusRequester.requestFocus() }
+    }
     OutlinedTextField(
         value = url,
         onValueChange = onUrlChange,
-        label = { Text(stringResource(R.string.add_article_url_label)) },
-        placeholder = { Text(stringResource(R.string.add_article_url_placeholder)) },
+        label = { Text(stringResource(labelRes)) },
+        placeholder = { Text(stringResource(placeholderRes)) },
         singleLine = true,
         isError = error != null,
         keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
         keyboardActions = KeyboardActions(onDone = { onDone() }),
-        modifier = Modifier.fillMaxWidth()
-    )
-}
-
-@Composable
-private fun YouTubeFields(url: String, error: AddArticleError?, onUrlChange: (String) -> Unit, onDone: () -> Unit) {
-    OutlinedTextField(
-        value = url,
-        onValueChange = onUrlChange,
-        label = { Text(stringResource(R.string.add_youtube_url_label)) },
-        placeholder = { Text(stringResource(R.string.add_youtube_url_placeholder)) },
-        singleLine = true,
-        isError = error != null,
-        keyboardOptions = KeyboardOptions(keyboardType = KeyboardType.Uri, imeAction = ImeAction.Done),
-        keyboardActions = KeyboardActions(onDone = { onDone() }),
-        modifier = Modifier.fillMaxWidth()
+        modifier = Modifier
+            .fillMaxWidth()
+            .focusRequester(focusRequester)
     )
 }
 

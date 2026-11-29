@@ -84,19 +84,19 @@ class AudioSettingsViewModelTest {
         seedConfig(apiKey = "sk-stored", baseUrl = "https://custom.example/v1", model = "custom-model")
         viewModel.onEvent(AudioSettingsEvent.SetApiKey(""))
 
-        viewModel.onEvent(AudioSettingsEvent.ApplyPreset(AudioProviderPreset.GROQ))
+        viewModel.onEvent(AudioSettingsEvent.ApplyPreset(AudioProviderPreset.OPENAI))
 
-        assertEquals(AudioProviderPreset.GROQ.baseUrl, viewModel.state.value.form.baseUrl)
-        assertEquals(AudioProviderPreset.GROQ.model, viewModel.state.value.form.model)
-        assertEquals(AudioProviderPreset.GROQ.outlineModel, viewModel.state.value.form.outlineModel)
+        assertEquals(AudioProviderPreset.OPENAI.baseUrl, viewModel.state.value.form.baseUrl)
+        assertEquals(AudioProviderPreset.OPENAI.model, viewModel.state.value.form.model)
+        assertEquals(AudioProviderPreset.OPENAI.outlineModel, viewModel.state.value.form.outlineModel)
         assertEquals("", viewModel.state.value.form.apiKey)
 
         viewModel.saveProvider()
 
         val stored = configStore.snapshot()
-        assertEquals(AudioProviderPreset.GROQ.baseUrl, stored.baseUrl)
-        assertEquals(AudioProviderPreset.GROQ.model, stored.model)
-        assertEquals(AudioProviderPreset.GROQ.outlineModel, stored.outlineModel)
+        assertEquals(AudioProviderPreset.OPENAI.baseUrl, stored.baseUrl)
+        assertEquals(AudioProviderPreset.OPENAI.model, stored.model)
+        assertEquals(AudioProviderPreset.OPENAI.outlineModel, stored.outlineModel)
         assertEquals("", stored.apiKey)
         assertEquals(AudioNotice.SettingsSaved, viewModel.state.value.notice)
     }

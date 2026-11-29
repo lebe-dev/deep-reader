@@ -172,11 +172,11 @@ class EncryptedAudioConfigStoreTest {
     @Test
     fun presetsCarryProviderDefaults() {
         assertEquals("https://openrouter.ai/api/v1", AudioProviderPreset.OPENROUTER.baseUrl)
-        assertEquals("openai/whisper-large-v3", AudioProviderPreset.OPENROUTER.model)
+        assertEquals("openai/gpt-transcribe", AudioProviderPreset.OPENROUTER.model)
+        assertEquals("openai/gpt-6-luna", AudioProviderPreset.OPENROUTER.outlineModel)
         assertEquals("https://api.openai.com/v1", AudioProviderPreset.OPENAI.baseUrl)
         assertEquals("whisper-1", AudioProviderPreset.OPENAI.model)
-        assertEquals("https://api.groq.com/openai/v1", AudioProviderPreset.GROQ.baseUrl)
-        assertEquals("whisper-large-v3", AudioProviderPreset.GROQ.model)
+        assertEquals("gpt-6-luna", AudioProviderPreset.OPENAI.outlineModel)
     }
 
     @Test

@@ -322,7 +322,7 @@ class AudioTranscriptionClient internal constructor(
             }
         }
         val resolvedSegments = if (segments.isEmpty() && text.isNotEmpty()) {
-            listOf(AudioTranscriptSegment(startSec = 0.0, endSec = chunkDurationSec.coerceAtLeast(0.0), text = text))
+            splitUntimedText(text, chunkDurationSec)
         } else {
             segments
         }
@@ -499,6 +499,9 @@ private const val MAX_RETRIES = 3
 private const val MILLIS_PER_SECOND = 1_000L
 private const val MAX_RETRY_AFTER_MILLIS = 60_000L
 private const val MAX_INPUT_AUDIO_BYTES = 10 * 1024 * 1024
+private const val MAX_UNTIMED_SEGMENT_CHARS = 240
+private const val TARGET_UNTIMED_SEGMENT_CHARS = 200
+private const val MIN_SPLIT_DURATION_SECONDS = 10.0
 
 private const val EMPTY_RESPONSE_MESSAGE = "The provider returned an empty response"
 private const val MALFORMED_RESPONSE_MESSAGE = "The provider response could not be read"
@@ -506,6 +509,53 @@ private const val REJECTED_MESSAGE = "The provider rejected the transcription re
 private const val INVALID_API_KEY_MESSAGE = "The API key contains unsupported characters"
 
 private val retryDelaysMillis = longArrayOf(2_000L, 6_000L, 18_000L)
+private val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?…][\"'”’»)\\]]*)\\s+")
+private val WHITESPACE_REGEX = Regex("\\s+")
 private val MP3_MEDIA_TYPE = "audio/mpeg".toMediaType()
 private val WAV_MEDIA_TYPE = "audio/wav".toMediaType()
 private val JSON_MEDIA_TYPE = "application/json".toMediaType()
+
+/**
+ * Splits a plain-text transcript returned without segment timestamps into
+ * sentence pieces with proportional offsets so outlining and chapter grouping
+ * still work when the transcription endpoint omits `segments`.
+ */
+internal fun splitUntimedText(text: String, chunkDurationSec: Double): List<AudioTranscriptSegment> {
+    val normalized = text.trim().replace(WHITESPACE_REGEX, " ")
+    if (normalized.isEmpty()) return emptyList()
+    val duration = chunkDurationSec.coerceAtLeast(0.0)
+    val pieces = splitSentencesOrChunks(normalized, duration)
+    if (pieces.size <= 1) {
+        return listOf(AudioTranscriptSegment(startSec = 0.0, endSec = duration, text = normalized))
+    }
+    val totalChars = pieces.sumOf { it.length }.coerceAtLeast(1).toDouble()
+    var consumedChars = 0
+    return pieces.map { piece ->
+        val start = duration * (consumedChars / totalChars)
+        consumedChars += piece.length
+        val end = duration * (consumedChars / totalChars)
+        AudioTranscriptSegment(startSec = start, endSec = end, text = piece)
+    }
+}
+
+private fun splitSentencesOrChunks(text: String, durationSec: Double): List<String> {
+    val sentences = text.split(SENTENCE_SPLIT_REGEX)
+        .map { it.trim() }
+        .filter { it.isNotEmpty() }
+    if (sentences.size > 1) return sentences
+    if (text.length <= MAX_UNTIMED_SEGMENT_CHARS || durationSec < MIN_SPLIT_DURATION_SECONDS) {
+        return listOf(text)
+    }
+    val chunks = mutableListOf<String>()
+    val current = StringBuilder()
+    for (word in text.split(' ')) {
+        if (current.isNotEmpty() && current.length + 1 + word.length > TARGET_UNTIMED_SEGMENT_CHARS) {
+            chunks += current.toString()
+            current.clear()
+        }
+        if (current.isNotEmpty()) current.append(' ')
+        current.append(word)
+    }
+    if (current.isNotEmpty()) chunks += current.toString()
+    return chunks
+}

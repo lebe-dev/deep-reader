@@ -32,13 +32,10 @@ import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import java.time.ZoneId
-import java.time.format.DateTimeFormatter
-import java.time.format.FormatStyle
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.PasskeyInfo
-import ru.tinyops.deepreader.core.serialization.TimestampUtils
 import ru.tinyops.deepreader.ui.components.findActivity
+import ru.tinyops.deepreader.ui.formatUiDate
 
 /** Registered passkeys: list, register through Credential Manager, rename and revoke. */
 @Composable
@@ -348,15 +345,7 @@ private fun securityNoticeText(notice: SecurityNotice): String = stringResource(
 )
 
 /** Formats an RFC3339 timestamp as a short local date, or null when absent. */
-private fun passkeyDate(value: String?): String? {
-    val instant = TimestampUtils.parseOrNull(value) ?: return null
-    return runCatching {
-        instant.atZone(ZoneId.systemDefault()).format(passkeyDateFormatter)
-    }.getOrNull()
-}
-
-private val passkeyDateFormatter: DateTimeFormatter =
-    DateTimeFormatter.ofLocalizedDate(FormatStyle.MEDIUM)
+private fun passkeyDate(value: String?): String? = formatUiDate(value)
 
 /** Matches the server-side label bound. */
 private const val MAX_PASSKEY_NAME_LENGTH = 64

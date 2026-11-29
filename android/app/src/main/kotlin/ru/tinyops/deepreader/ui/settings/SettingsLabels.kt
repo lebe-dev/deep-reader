@@ -53,7 +53,6 @@ internal val AudioProviderPreset.labelRes: Int
     get() = when (this) {
         AudioProviderPreset.OPENROUTER -> R.string.settings_audio_preset_openrouter
         AudioProviderPreset.OPENAI -> R.string.settings_audio_preset_openai
-        AudioProviderPreset.GROQ -> R.string.settings_audio_preset_groq
     }
 
 @get:StringRes

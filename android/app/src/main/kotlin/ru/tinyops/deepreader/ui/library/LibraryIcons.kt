@@ -165,31 +165,33 @@ internal fun PinGlyph(
 @Composable
 internal fun RefreshGlyph(modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
     Canvas(modifier) {
-        val stroke = size.minDimension * 0.11f
-        val inset = size.minDimension * 0.16f
+        val stroke = size.minDimension * 0.1f
+        val inset = size.minDimension * 0.18f
+        val diameter = size.minDimension - inset * 2f
+        val radius = diameter * 0.5f
         drawArc(
             color = color,
-            startAngle = 40f,
-            sweepAngle = 280f,
+            startAngle = 45f,
+            sweepAngle = 270f,
             useCenter = false,
             topLeft = Offset(inset, inset),
-            size = Size(size.width - inset * 2f, size.height - inset * 2f),
+            size = Size(diameter, diameter),
             style = Stroke(stroke, cap = StrokeCap.Round)
         )
-        val tip = Offset(size.width * 0.84f, size.height * 0.24f)
-        drawLine(
+        // Tip sits at 315 degrees (-45 degrees), matching the clockwise end of the arc.
+        val diag = radius * 0.7071f
+        val tipX = size.width * 0.5f + diag
+        val tipY = size.height * 0.5f - diag
+        val wing = size.minDimension * 0.2f
+        val arrow = Path().apply {
+            moveTo(tipX - wing, tipY)
+            lineTo(tipX, tipY)
+            lineTo(tipX, tipY - wing)
+        }
+        drawPath(
+            path = arrow,
             color = color,
-            start = tip,
-            end = Offset(tip.x - size.width * 0.22f, tip.y),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = color,
-            start = tip,
-            end = Offset(tip.x, tip.y + size.height * 0.22f),
-            strokeWidth = stroke,
-            cap = StrokeCap.Round
+            style = Stroke(stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
         )
     }
 }

@@ -15,16 +15,11 @@ import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
-import java.time.OffsetDateTime
-import java.time.format.DateTimeFormatter
-import java.util.Locale
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.ui.formatUiDate
 
 /** Formats the wire creation timestamp for the metadata row. */
-internal fun formatArticleDate(iso: String): String = runCatching {
-    val parsed = OffsetDateTime.parse(iso)
-    DateTimeFormatter.ofPattern("MMM d, yyyy", Locale.getDefault()).format(parsed)
-}.getOrDefault("")
+internal fun formatArticleDate(iso: String): String = formatUiDate(iso).orEmpty()
 
 /** Whether the URL can be handed to another app safely. */
 internal fun isWebUrl(url: String): Boolean =

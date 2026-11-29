@@ -1,3 +1,5 @@
+@file:Suppress("TooManyFunctions")
+
 package ru.tinyops.deepreader.ui.library
 
 import android.Manifest
@@ -24,7 +26,9 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.lazy.LazyColumn
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -35,11 +39,15 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.material3.pulltorefresh.PullToRefreshBox
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.rememberUpdatedState
 import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
+import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -51,7 +59,15 @@ import androidx.compose.ui.text.style.TextAlign
 import androidx.compose.ui.unit.dp
 import androidx.core.content.ContextCompat
 import androidx.hilt.navigation.compose.hiltViewModel
+import androidx.lifecycle.Lifecycle
+import androidx.lifecycle.compose.LocalLifecycleOwner
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.lifecycle.repeatOnLifecycle
+import kotlinx.coroutines.delay
+import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.isActive
+import kotlinx.coroutines.withTimeoutOrNull
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.library.LibraryFilter
 import ru.tinyops.deepreader.data.prefs.AppMode
@@ -59,6 +75,7 @@ import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.ui.components.ExpressiveButtonGroup
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetBanner
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
+import ru.tinyops.deepreader.ui.theme.motionPolicy
 
 /**
  * The article library: the signed-in home screen.
@@ -78,25 +95,17 @@ fun LibraryScreen(
     viewModel: LibraryViewModel = hiltViewModel()
 ) {
     val state by viewModel.state.collectAsStateWithLifecycle()
+    val listState = rememberLazyListState()
     var addSheetOpen by rememberSaveable { mutableStateOf(false) }
     val requestNotificationPermission = rememberNotificationPermissionRequest()
-    val actions = remember(onOpenArticle, viewModel) {
-        ArticleCardActions(
-            onOpen = onOpenArticle,
-            onTogglePin = viewModel::setPinned,
-            onSetRead = viewModel::setRead,
-            onResetProgress = viewModel::resetProgress,
-            onRetry = viewModel::retry,
-            onDelete = viewModel::deleteArticle
-        )
-    }
-    val transcriptionActions = remember(viewModel) {
-        TranscriptionJobActions(
-            onCancel = viewModel::cancelTranscription,
-            onRetry = viewModel::retryTranscription,
-            onDismiss = viewModel::dismissTranscription
-        )
-    }
+    ProcessingSyncEffect(state = state, onPoll = viewModel::syncProcessing)
+    LibraryScrollToTopEffect(
+        events = viewModel.events,
+        topItemKey = firstLibraryItemKey(state),
+        listState = listState
+    )
+    val actions = rememberArticleCardActions(onOpenArticle = onOpenArticle, viewModel = viewModel)
+    val transcriptionActions = rememberTranscriptionJobActions(viewModel = viewModel)
 
     Column(modifier = modifier.fillMaxSize()) {
         LibraryHeader(
@@ -130,6 +139,7 @@ fun LibraryScreen(
         ) {
             LibraryList(
                 state = state,
+                listState = listState,
                 actions = actions,
                 transcriptionActions = transcriptionActions,
                 onAdd = { addSheetOpen = true },
@@ -152,6 +162,31 @@ fun LibraryScreen(
         )
     }
 }
+
+@Composable
+private fun rememberArticleCardActions(
+    onOpenArticle: (String) -> Unit,
+    viewModel: LibraryViewModel
+): ArticleCardActions = remember(onOpenArticle, viewModel) {
+    ArticleCardActions(
+        onOpen = onOpenArticle,
+        onTogglePin = viewModel::setPinned,
+        onSetRead = viewModel::setRead,
+        onResetProgress = viewModel::resetProgress,
+        onRetry = viewModel::retry,
+        onDelete = viewModel::deleteArticle
+    )
+}
+
+@Composable
+private fun rememberTranscriptionJobActions(viewModel: LibraryViewModel): TranscriptionJobActions =
+    remember(viewModel) {
+        TranscriptionJobActions(
+            onCancel = viewModel::cancelTranscription,
+            onRetry = viewModel::retryTranscription,
+            onDismiss = viewModel::dismissTranscription
+        )
+    }
 
 /** Hosts the add sheet and asks for notifications before the first transcription. */
 @Composable
@@ -201,6 +236,7 @@ private fun rememberNotificationPermissionRequest(): () -> Unit {
 @Composable
 private fun LibraryList(
     state: LibraryUiState,
+    listState: LazyListState,
     actions: ArticleCardActions,
     transcriptionActions: TranscriptionJobActions,
     onAdd: () -> Unit,
@@ -208,6 +244,7 @@ private fun LibraryList(
     loadRawResponse: suspend (String) -> RawResponseResult
 ) {
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 24.dp),
         verticalArrangement = Arrangement.spacedBy(8.dp)
@@ -404,4 +441,65 @@ private fun syncNowLabel(local: Boolean): String = stringResource(
     if (local) R.string.library_process_now else R.string.library_sync_now
 )
 
+@Composable
+private fun ProcessingSyncEffect(state: LibraryUiState, onPoll: suspend () -> Unit) {
+    val shouldPoll = state.mode == AppMode.SERVER &&
+        state.hasProcessingArticles &&
+        state.syncStatus != SyncStatus.Offline
+    val lifecycleOwner = LocalLifecycleOwner.current
+    LaunchedEffect(shouldPoll, lifecycleOwner) {
+        if (!shouldPoll) return@LaunchedEffect
+        lifecycleOwner.lifecycle.repeatOnLifecycle(Lifecycle.State.STARTED) {
+            while (isActive) {
+                delay(PROCESSING_POLL_INTERVAL_MS)
+                onPoll()
+            }
+        }
+    }
+}
+
+@Composable
+private fun LibraryScrollToTopEffect(events: Flow<LibraryEvent>, topItemKey: String?, listState: LazyListState) {
+    val smooth = motionPolicy(LocalReducedMotion.current).smoothScroll
+    val latestTopKey by rememberUpdatedState(topItemKey)
+    var scrollTrigger by remember { mutableIntStateOf(0) }
+
+    LaunchedEffect(events) {
+        events.collect { event ->
+            when (event) {
+                LibraryEvent.ScrollToTop -> scrollTrigger++
+            }
+        }
+    }
+
+    LaunchedEffect(scrollTrigger) {
+        if (scrollTrigger == 0) return@LaunchedEffect
+        val beforeKey = latestTopKey
+        scrollListToTop(listState, smooth)
+        // Room emits the new row slightly after the write finishes; if it lands
+        // at index 0 after the initial scroll, Compose anchors on the old first
+        // item and shifts the new row above the viewport.
+        if (latestTopKey == beforeKey) {
+            withTimeoutOrNull(SCROLL_SETTLE_TIMEOUT_MS) {
+                snapshotFlow { latestTopKey }.first { it != beforeKey }
+            }?.let {
+                scrollListToTop(listState, smooth)
+            }
+        }
+    }
+}
+
+private suspend fun scrollListToTop(listState: LazyListState, smooth: Boolean) {
+    if (smooth) listState.animateScrollToItem(0) else listState.scrollToItem(0)
+}
+
+internal fun firstLibraryItemKey(state: LibraryUiState): String? = when {
+    state.transcriptionJobs.isNotEmpty() -> "job-${state.transcriptionJobs.first().id}"
+    state.pendingItems.isNotEmpty() -> "pending-${state.pendingItems.first().outboxId}"
+    state.items.isNotEmpty() -> state.items.first().article.id
+    else -> null
+}
+
 private const val SKELETON_COUNT = 4
+private const val PROCESSING_POLL_INTERVAL_MS = 4_000L
+private const val SCROLL_SETTLE_TIMEOUT_MS = 500L

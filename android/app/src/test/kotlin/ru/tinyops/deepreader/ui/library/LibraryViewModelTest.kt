@@ -63,6 +63,7 @@ import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
 import ru.tinyops.deepreader.data.sync.articlePayloadEntity
+import ru.tinyops.deepreader.data.sync.configJson
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 
 @RunWith(RobolectricTestRunner::class)
@@ -627,6 +628,46 @@ class LibraryViewModelTest {
                 lastSyncedAt = "2026-08-01T00:00:00Z"
             )
         )
+    }
+
+    @Test
+    fun syncProcessingUpdatesProcessingArticlesInServerMode() = runBlocking {
+        insert("a1", createdAt = "2026-01-01T00:00:00Z", status = ArticleStatus.ENRICHING)
+
+        val before = awaitState { it.items.size == 1 && !it.initialLoading }
+        assertTrue(before.hasProcessingArticles)
+
+        harness.enqueue(
+            configJson(
+                articles = """
+                    [
+                      {
+                        "id": "a1",
+                        "source_url": "https://example.com/a1",
+                        "title": "Title a1",
+                        "author": "",
+                        "source_domain": "example.com",
+                        "source_type": "article",
+                        "status": "enriched",
+                        "pinned": false,
+                        "created_at": "2026-01-01T00:00:00Z",
+                        "enrichment_version": 3,
+                        "token_count": 420,
+                        "enrichment_coverage": 0.98,
+                        "progress_stage": ""
+                      }
+                    ]
+                """.trimIndent()
+            )
+        )
+        // Prefetch for the newly enriched article expects a response; 404 stops it immediately.
+        harness.enqueue("{}", code = 404)
+
+        viewModel.syncProcessing()
+
+        val after = awaitState { it.items.firstOrNull()?.article?.status == ArticleStatus.ENRICHED }
+        assertFalse(after.hasProcessingArticles)
+        assertFalse(after.refreshing)
     }
 
     private fun settings(threshold: Int): Settings = Settings(

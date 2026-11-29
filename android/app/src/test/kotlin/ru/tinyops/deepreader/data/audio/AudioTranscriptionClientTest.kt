@@ -488,6 +488,21 @@ class AudioTranscriptionClientTest {
         language = language
     )
 
+    @Test
+    fun untimedMultiSentenceResponseSplitsIntoTimedSegments() = runTest {
+        server.enqueue(MockResponse().setResponseCode(400))
+        val text = "First sentence here. Second sentence follows. Third sentence ends."
+        server.enqueue(jsonResponse("""{"text":"$text"}"""))
+
+        val transcript = transcribe(audioConfig(), durationSec = 90.0)
+
+        assertEquals(3, transcript.segments.size)
+        assertEquals(0.0, transcript.segments.first().startSec)
+        assertEquals(90.0, transcript.segments.last().endSec)
+        assertTrue(transcript.segments[1].startSec > 0.0)
+        assertTrue(transcript.segments[2].startSec > transcript.segments[1].startSec)
+    }
+
     private suspend fun transcribe(
         config: AudioTranscriptionConfig = audioConfig(),
         audio: ByteArray = audioBytes,
