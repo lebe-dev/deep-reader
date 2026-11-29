@@ -111,9 +111,7 @@ private fun TranscriptionJobTitle(job: TranscriptionJobEntity, modifier: Modifie
     Column(modifier = modifier) {
         Text(
             text = job.title.ifBlank { job.sourceUrl },
-            style = MaterialTheme.typography.titleMedium,
-            maxLines = 2,
-            overflow = TextOverflow.Ellipsis
+            style = MaterialTheme.typography.titleMedium
         )
         if (job.author.isNotBlank()) {
             Text(

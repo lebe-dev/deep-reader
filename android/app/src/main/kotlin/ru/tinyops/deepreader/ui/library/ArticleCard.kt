@@ -165,9 +165,7 @@ private fun ArticleHeader(
             Text(
                 text = article.title.ifBlank { stringResource(R.string.article_untitled) },
                 style = MaterialTheme.typography.titleMedium,
-                color = if (isRead) colors.onSurfaceVariant else colors.onSurface,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis
+                color = if (isRead) colors.onSurfaceVariant else colors.onSurface
             )
             if (article.author.isNotBlank()) {
                 Text(

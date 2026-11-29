@@ -46,8 +46,6 @@ internal fun PendingArticleCard(item: PendingItem, onCancel: () -> Unit, modifie
             Text(
                 text = title,
                 style = MaterialTheme.typography.titleMedium,
-                maxLines = 2,
-                overflow = TextOverflow.Ellipsis,
                 modifier = Modifier.weight(1f)
             )
             Spacer(Modifier.width(8.dp))
