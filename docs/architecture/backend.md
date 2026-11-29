@@ -30,7 +30,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 
 ## HTTP API and Middleware
 
-`internal/api` configures Fiber v3 with panic recovery, structured request logging, optional dev CORS, rate limiters (ingestion, translation, passkey login), and bearer token authentication.
+`internal/api` configures Fiber v3 with panic recovery, structured request logging, CORS (open in dev mode, scoped to `capacitor://localhost` in production so iOS WebView streaming works while web origins stay closed), rate limiters (ingestion, translation, article Q&A, passkey login), and bearer token authentication.
 
 - **Unauthenticated routes**:
   - `GET /healthz` - Liveness probe.
@@ -43,7 +43,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
   - `GET /*` - Embedded SvelteKit SPA with fallback to `index.html`.
 - **Authenticated routes** (`/api/*` with `Authorization: Bearer <token>`):
   - Session & passkeys: `POST /api/logout`, `GET /api/passkeys`, `POST /api/passkeys/register/begin`, `POST /api/passkeys/register/finish`, `PATCH /api/passkeys/:id`, `DELETE /api/passkeys/:id`.
-  - Articles: `GET /api/articles/:id`, `GET /api/articles/:id/raw`, `POST /api/articles`, `POST /api/articles/import`, `DELETE /api/articles/:id`, `POST /api/articles/:id/retry`, `POST /api/articles/:id/reenrich`, `PUT /api/articles/:id/progress`, `PUT /api/articles/:id/collapse`, `PUT /api/articles/:id/pin`.
+  - Articles: `GET /api/articles/:id`, `GET /api/articles/:id/raw`, `POST /api/articles`, `POST /api/articles/import`, `DELETE /api/articles/:id`, `POST /api/articles/:id/retry`, `POST /api/articles/:id/reenrich`, `PUT /api/articles/:id/progress`, `PUT /api/articles/:id/collapse`, `GET /api/articles/:id/chat`, `POST /api/articles/:id/chat`, `PUT /api/articles/:id/chat`, `PUT /api/articles/:id/pin`.
   - Publishing: `GET /api/articles/:id/publish`, `POST /api/articles/:id/publish`, `DELETE /api/articles/:id/publish`.
   - Vocabulary & translation: `POST /api/lookups`, `POST /api/vocab/delete`, `POST /api/translate`.
   - Settings & providers: `PATCH /api/settings`, `GET /api/llm-providers`, `POST /api/llm-providers`, `PATCH /api/llm-providers/:id`, `DELETE /api/llm-providers/:id`, `POST /api/llm-providers/:id/activate`.
@@ -78,7 +78,7 @@ Main tables:
 - `settings` - User preferences (CEFR level, target language, prompts, chunk token size, reader appearance, bot-wall signatures, markdown warn threshold).
 - `llm_providers` - Connection profiles (base URL, encrypted/stored API key, model, `force_json_object` flag, active indicator).
 - `articles`, `enrichments` - Article metadata, pipeline status, progress stage, raw error/response diagnostics, tokenized content, and enrichment payloads.
-- `progress`, `thread_collapse` - Per-article reading progress and folded comment branch state (LWW by client timestamp).
+- `progress`, `thread_collapse`, `article_chats` - Per-article reading progress, folded comment branch state, and Q&A conversation threads (LWW by timestamp).
 - `lookup_events`, `vocab_entries` - Append-only lookup history and materialized vocabulary entries with soft-delete tombstones.
 - `publications` - Publicly shared article links with token, metadata, and expiration timestamp.
 - `markdown_usage` - Daily conversion counter for `markdown.new` budget enforcement.
@@ -86,4 +86,4 @@ Main tables:
 ## Extraction and Model Client
 
 - **Extractor chain**: `comments.NewRouter` intercepts supported discussion URLs (Hacker News) and renders nested comment trees as Markdown. All other URLs pass to `markdown.NewChain` (when enabled, uses `markdown.new` within the daily limit and falls back to `extract.Extractor`) or directly to `extract.Extractor` (`go-readability` with SSRF protection).
-- **Model client (`internal/llm`)**: Resolves connection credentials per call from the active `llm_providers` profile via `ports.LLMProviderResolver` (falling back to environment config only when no resolver is configured). Uses `json_schema` structured output with a one-shot fallback to `json_object`, and tracks `(base_url, model)` pairs that reject custom `temperature` values so subsequent requests omit it.
+- **Model client (`internal/llm`)**: Resolves connection credentials per call from the active `llm_providers` profile via `ports.LLMProviderResolver` (falling back to environment config only when no resolver is configured). Supports both structured JSON completions (`json_schema` with a one-shot fallback to `json_object`) and Server-Sent Events streaming completions (`StartChatStream`) for reader Q&A, tracking `(base_url, model)` pairs that reject custom `temperature` values so subsequent requests omit it.

@@ -22,6 +22,7 @@ import retrofit2.http.Query
 import ru.tinyops.deepreader.core.model.AddArticleRequest
 import ru.tinyops.deepreader.core.model.AddArticleResponse
 import ru.tinyops.deepreader.core.model.AddTextRequest
+import ru.tinyops.deepreader.core.model.ArticleChat
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.AuthInfo
@@ -41,6 +42,7 @@ import ru.tinyops.deepreader.core.model.PasskeyRenameRequest
 import ru.tinyops.deepreader.core.model.PinRequest
 import ru.tinyops.deepreader.core.model.PublishRequest
 import ru.tinyops.deepreader.core.model.PublishStatus
+import ru.tinyops.deepreader.core.model.PutChatRequest
 import ru.tinyops.deepreader.core.model.RawResponse
 import ru.tinyops.deepreader.core.model.ReEnrichRequest
 import ru.tinyops.deepreader.core.model.Settings
@@ -177,6 +179,12 @@ interface DeepReaderApi {
 
     @PUT("api/articles/{id}/collapse")
     suspend fun putCollapse(@Path("id") id: String, @Body request: ThreadCollapseUpdate): AppliedResponse
+
+    @GET("api/articles/{id}/chat")
+    suspend fun getChat(@Path("id") id: String): ArticleChat
+
+    @PUT("api/articles/{id}/chat")
+    suspend fun putChat(@Path("id") id: String, @Body request: PutChatRequest): AppliedResponse
 
     @PUT("api/articles/{id}/pin")
     suspend fun setPinned(@Path("id") id: String, @Body request: PinRequest)

@@ -16,6 +16,7 @@ import androidx.room.TypeConverters
         ArticlePayloadEntity::class,
         ProgressEntity::class,
         ThreadCollapseEntity::class,
+        ArticleChatEntity::class,
         VocabEntryEntity::class,
         OutboxEntity::class,
         SyncStateEntity::class,
@@ -25,7 +26,7 @@ import androidx.room.TypeConverters
         LocalLookupDedupeEntity::class,
         TranscriptionJobEntity::class
     ],
-    version = 3,
+    version = 4,
     exportSchema = true
 )
 @TypeConverters(StorageTypeConverters::class)
@@ -38,6 +39,8 @@ abstract class DeepReaderDatabase : RoomDatabase() {
     abstract fun progressDao(): ProgressDao
 
     abstract fun threadCollapseDao(): ThreadCollapseDao
+
+    abstract fun articleChatDao(): ArticleChatDao
 
     abstract fun vocabDao(): VocabDao
 

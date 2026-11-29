@@ -9,6 +9,7 @@ import dagger.hilt.android.qualifiers.ApplicationContext
 import dagger.hilt.components.SingletonComponent
 import javax.inject.Singleton
 import ru.tinyops.deepreader.data.backup.BackupLimits
+import ru.tinyops.deepreader.data.db.ArticleChatDao
 import ru.tinyops.deepreader.data.db.ArticleMetaDao
 import ru.tinyops.deepreader.data.db.ArticlePayloadDao
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
@@ -17,6 +18,7 @@ import ru.tinyops.deepreader.data.db.LocalProviderDao
 import ru.tinyops.deepreader.data.db.LocalStoreDao
 import ru.tinyops.deepreader.data.db.MIGRATION_1_2
 import ru.tinyops.deepreader.data.db.MIGRATION_2_3
+import ru.tinyops.deepreader.data.db.MIGRATION_3_4
 import ru.tinyops.deepreader.data.db.MarkdownUsageDao
 import ru.tinyops.deepreader.data.db.OutboxDao
 import ru.tinyops.deepreader.data.db.PendingTranslationDao
@@ -35,7 +37,7 @@ object StorageModule {
     @Singleton
     fun provideDatabase(@ApplicationContext context: Context): DeepReaderDatabase =
         Room.databaseBuilder(context, DeepReaderDatabase::class.java, DeepReaderDatabase.NAME)
-            .addMigrations(MIGRATION_1_2, MIGRATION_2_3)
+            .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
             .build()
 
     @Provides
@@ -49,6 +51,9 @@ object StorageModule {
 
     @Provides
     fun provideThreadCollapseDao(database: DeepReaderDatabase): ThreadCollapseDao = database.threadCollapseDao()
+
+    @Provides
+    fun provideArticleChatDao(database: DeepReaderDatabase): ArticleChatDao = database.articleChatDao()
 
     @Provides
     fun provideVocabDao(database: DeepReaderDatabase): VocabDao = database.vocabDao()

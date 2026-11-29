@@ -145,6 +145,7 @@ internal class SyncHarness(tempDir: File) {
     val authStore = EncryptedAuthStore(
         createEncryptedAuthDataStore(File(tempDir, "credentials.bin"), PassThroughCipher, authScope)
     )
+    val apiClient: OkHttpClient
     val api: DeepReaderApi
     val scheduler = FakeSyncWorkScheduler()
     val imagePrefetcher = ArticleImagePrefetcher(
@@ -156,13 +157,13 @@ internal class SyncHarness(tempDir: File) {
 
     init {
         val sessionProvider = AuthStoreSessionProvider(authStore)
-        val client = NetworkModule.provideApiOkHttpClient(
+        apiClient = NetworkModule.provideApiOkHttpClient(
             NetworkModule.providePlainOkHttpClient().newBuilder().retryOnConnectionFailure(false).build(),
             BaseUrlInterceptor(sessionProvider),
             AuthInterceptor(sessionProvider),
             SentryOkHttpInterceptor(SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink))
         )
-        api = NetworkModule.provideDeepReaderApi(client, DeepReaderJson)
+        api = NetworkModule.provideDeepReaderApi(apiClient, DeepReaderJson)
         engine = SyncEngine(api, database, authStore, imagePrefetcher, reporter, scheduler)
         runBlocking {
             authStore.setServerUrl(server.url("/").toString().trimEnd('/'))

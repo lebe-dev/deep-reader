@@ -20,6 +20,7 @@
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import LanguagesIcon from '@lucide/svelte/icons/languages';
 	import HighlighterIcon from '@lucide/svelte/icons/highlighter';
+	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
 	import type { SentenceMenuContent } from './reader-utils';
 
 	interface Props {
@@ -31,13 +32,16 @@
 		onsaveword: (content: SentenceMenuContent) => void;
 		/** Start picking a phrase that begins at the pressed word. */
 		onsavephrase: (content: SentenceMenuContent) => void;
+		/** Open the Q&A sheet quoting this sentence. */
+		onask?: (content: SentenceMenuContent) => void;
 		onclose: () => void;
 	}
 
-	let { content, anchorEl, oncopy, ontranslate, onsaveword, onsavephrase, onclose }: Props =
+	let { content, anchorEl, oncopy, ontranslate, onsaveword, onsavephrase, onask, onclose }: Props =
 		$props();
 
 	const hasSentence = $derived((content?.original.trim().length ?? 0) > 0);
+	const hasQuote = $derived(((content?.quote ?? content?.original)?.trim().length ?? 0) > 0);
 	const hasTranslation = $derived((content?.translation.trim().length ?? 0) > 0);
 	/** Already collected words offer nothing to save, so the item is hidden. */
 	const canSaveWord = $derived(content !== null && !content.alreadySaved);
@@ -157,6 +161,10 @@
 	function handleSavePhrase() {
 		if (content) onsavephrase(content);
 	}
+
+	function handleAsk() {
+		if (content && onask) onask(content);
+	}
 </script>
 
 {#if content && anchorEl}
@@ -213,6 +221,18 @@
 			>
 				<LanguagesIcon class="size-4 shrink-0" />
 				<span>Translate sentence</span>
+			</button>
+		{/if}
+
+		{#if hasQuote && onask}
+			<button
+				type="button"
+				role="menuitem"
+				class="hover:bg-accent focus-visible:bg-accent focus-visible:ring-ring flex w-full items-center gap-2 rounded-sm px-3 py-2 text-left text-sm transition-colors focus-visible:ring-2 focus-visible:outline-none"
+				onclick={handleAsk}
+			>
+				<MessageSquareIcon class="size-4 shrink-0" />
+				<span>Ask about sentence…</span>
 			</button>
 		{/if}
 	</div>

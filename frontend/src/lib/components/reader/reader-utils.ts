@@ -272,6 +272,60 @@ export function findCoveringSentenceForRange(
 	return best;
 }
 
+const MAX_FALLBACK_QUOTE_TOKENS = 50;
+
+/**
+ * Extracts a sentence quote covering `tokenIndex`. Prefers an exact sentence
+ * span from `sentences`, falling back to surrounding tokens bounded by line
+ * breaks or sentence-ending punctuation when the sentence was not annotated.
+ */
+export function extractSentenceQuote(
+	tokenIndex: number,
+	tokens: Token[],
+	originalText: string,
+	sentences: Sentence[]
+): string {
+	const covering = findCoveringSentence(tokenIndex, sentences);
+	if (covering) {
+		return sliceText(tokens, covering.start_index, covering.end_index, originalText).trim();
+	}
+	const target = tokens[tokenIndex];
+	if (!target) return '';
+
+	const bytes = new TextEncoder().encode(originalText);
+	const decoder = new TextDecoder();
+
+	let startIdx = tokenIndex;
+	while (startIdx > 0 && tokenIndex - startIdx < MAX_FALLBACK_QUOTE_TOKENS) {
+		const prev = tokens[startIdx - 1];
+		const cur = tokens[startIdx];
+		const gap = decoder.decode(bytes.subarray(prev.end, cur.start));
+		if (gap.includes('\n') || /[.!?]/.test(gap)) break;
+		startIdx--;
+	}
+
+	let endIdx = tokenIndex;
+	while (endIdx < tokens.length - 1 && endIdx - tokenIndex < MAX_FALLBACK_QUOTE_TOKENS) {
+		const cur = tokens[endIdx];
+		const next = tokens[endIdx + 1];
+		const gap = decoder.decode(bytes.subarray(cur.end, next.start));
+		if (gap.includes('\n') || /[.!?]/.test(gap)) break;
+		endIdx++;
+	}
+
+	let endByte = tokens[endIdx].end;
+	const tail = decoder.decode(bytes.subarray(endByte, Math.min(bytes.length, endByte + 6)));
+	const punctMatch = tail.match(/^[.!?"')\]”’]+/);
+	if (punctMatch) {
+		endByte += new TextEncoder().encode(punctMatch[0]).length;
+	}
+
+	return decoder
+		.decode(bytes.subarray(tokens[startIdx].start, endByte))
+		.replace(/\s+/g, ' ')
+		.trim();
+}
+
 // ---------------------------------------------------------------------------
 // Glossary lookup
 // ---------------------------------------------------------------------------
@@ -363,6 +417,8 @@ export interface SentenceMenuContent {
 	original: string;
 	/** Empty string when the enrichment has no translation for this sentence. */
 	translation: string;
+	/** Sentence passage for Q&A quoting, populated even on unannotated sentences. */
+	quote?: string;
 	/**
 	 * True when the menu was opened from the keyboard (Shift+F10 / the Menu key).
 	 * The menu then takes focus and gives it back on close; doing that after a

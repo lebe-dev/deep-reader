@@ -71,6 +71,7 @@ internal fun Settings.mergedWith(patch: SettingsPatch): Settings = copy(
     summaryPrompt = patch.summaryPrompt ?: summaryPrompt,
     normalizePrompt = patch.normalizePrompt ?: normalizePrompt,
     translatePrompt = patch.translatePrompt ?: translatePrompt,
+    chatPrompt = patch.chatPrompt ?: chatPrompt,
     botWallSignatures = patch.botWallSignatures ?: botWallSignatures,
     chunkTokens = patch.chunkTokens ?: chunkTokens,
     fontSize = patch.fontSize ?: fontSize,

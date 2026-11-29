@@ -15,6 +15,7 @@ import {
 	ApiError,
 	patchSettings,
 	pinArticle as apiPinArticle,
+	putArticleChat,
 	putProgress,
 	putThreadCollapse,
 	reEnrichArticle as apiReEnrichArticle,
@@ -27,6 +28,7 @@ import { addSyncBreadcrumb, captureError } from '$lib/sentry';
 import { applyTranslationLocally } from '$lib/vocab/capture';
 import { notifyVocabChanged } from '$lib/vocab/changes';
 import type {
+	ArticleChat,
 	ArticlePayload,
 	ConfigResponse,
 	Progress,
@@ -145,6 +147,7 @@ export async function pull(): Promise<void> {
 	const serverArticles = response.articles ?? [];
 	const serverProgress = response.progress ?? [];
 	const serverCollapsed = response.collapsed ?? [];
+	const serverChats = response.chats ?? [];
 	const serverVocab = response.vocab ?? [];
 
 	// Set inside the transaction, announced after it commits: the in-memory
@@ -158,6 +161,7 @@ export async function pull(): Promise<void> {
 			db.articles_payload,
 			db.progress,
 			db.thread_collapse,
+			db.article_chats,
 			db.sync_state,
 			db.outbox,
 			db.vocab_entries
@@ -194,6 +198,7 @@ export async function pull(): Promise<void> {
 					// forever, since nothing else is keyed by a dead article id.
 					await db.progress.bulkDelete(toDelete);
 					await db.thread_collapse.bulkDelete(toDelete);
+					await db.article_chats.bulkDelete(toDelete);
 				}
 			}
 
@@ -210,6 +215,18 @@ export async function pull(): Promise<void> {
 				const local = await db.thread_collapse.get(serverFold.article_id);
 				if (!local || isNewer(serverFold.updated_at, local.updated_at)) {
 					await db.thread_collapse.put(serverFold);
+				}
+			}
+
+			// --- article Q&A threads (LWW, empty messages slice clears thread) ---
+			for (const serverChat of serverChats) {
+				if (pendingDeleteIds.has(serverChat.article_id)) continue;
+				const local = await db.article_chats.get(serverChat.article_id);
+				if (!local || isNewer(serverChat.updated_at, local.updated_at)) {
+					await db.article_chats.put({
+						...serverChat,
+						messages: serverChat.messages ?? []
+					});
 				}
 			}
 
@@ -482,6 +499,13 @@ async function dispatchEntry(entry: OutboxEntry): Promise<void> {
 			await putThreadCollapse(tc);
 			return;
 		}
+		case 'chat': {
+			const chat = entry.payload as ArticleChat;
+			const local = await db.article_chats.get(chat.article_id);
+			if (local && isNewer(local.updated_at, chat.updated_at)) return; // superseded
+			await putArticleChat(chat);
+			return;
+		}
 		case 'settings': {
 			const patch = entry.payload as SettingsPatch;
 			const updated = await patchSettings(patch);
@@ -702,8 +726,26 @@ export async function enqueueDelete(id: string): Promise<void> {
 	await db.articles_payload.delete(id);
 	await db.progress.delete(id);
 	await db.thread_collapse.delete(id);
+	await db.article_chats.delete(id);
 
 	await enqueueOutbox('delete_article', { id });
+
+	if (isOnline()) sync().catch(console.warn);
+}
+
+/** Clear an article's Q&A conversation locally and queue LWW sync to the server. */
+export async function enqueueClearChat(articleId: string): Promise<void> {
+	const local = await db.article_chats.get(articleId);
+	const localMs = local?.updated_at ? Date.parse(local.updated_at) : NaN;
+	const stampMs = Number.isNaN(localMs) ? Date.now() : Math.max(Date.now(), localMs + 1000);
+	const record: ArticleChat = {
+		article_id: articleId,
+		messages: [],
+		updated_at: new Date(stampMs).toISOString()
+	};
+
+	await db.article_chats.put(record);
+	await enqueueOutbox('chat', record);
 
 	if (isOnline()) sync().catch(console.warn);
 }

@@ -13,9 +13,11 @@ import { httpRequest, type HttpResponse } from './platform/http';
 import { isNative } from './platform';
 import type {
 	AddArticleResponse,
+	ArticleChat,
 	ArticlePayload,
 	ArticleRaw,
 	AuthResponse,
+	ChatAskRequest,
 	ConfigResponse,
 	Progress,
 	ProgressUpdate,
@@ -565,4 +567,143 @@ export function activateLLMProvider(id: string, signal?: AbortSignal): Promise<v
 		method: 'POST',
 		signal
 	});
+}
+
+// ---------------------------------------------------------------------------
+// Article Q&A endpoints
+// ---------------------------------------------------------------------------
+
+export function getArticleChat(id: string, signal?: AbortSignal): Promise<ArticleChat> {
+	return request<ArticleChat>(`/api/articles/${encodeURIComponent(id)}/chat`, { signal });
+}
+
+export function putArticleChat(
+	chat: ArticleChat,
+	signal?: AbortSignal
+): Promise<{ applied: boolean }> {
+	return request<{ applied: boolean }>(
+		`/api/articles/${encodeURIComponent(chat.article_id)}/chat`,
+		{
+			method: 'PUT',
+			body: { messages: chat.messages, updated_at: chat.updated_at },
+			signal
+		}
+	);
+}
+
+export interface ChatStreamHandlers {
+	onDelta: (delta: string) => void;
+	onDone: (chat: ArticleChat) => void;
+}
+
+/**
+ * Streams an article Q&A response over Server-Sent Events using standard
+ * `fetch` so both web browsers and iOS WKWebView receive incremental chunks
+ * and honour `AbortSignal` cancellation.
+ */
+export async function streamArticleChat(
+	articleId: string,
+	req: ChatAskRequest,
+	handlers: ChatStreamHandlers,
+	signal?: AbortSignal
+): Promise<void> {
+	const base = await resolveBaseUrl();
+	if (isNative() && base === '') throw new OfflineError('No server configured');
+
+	const state = await getSyncState();
+	const path = `/api/articles/${encodeURIComponent(articleId)}/chat`;
+	const target = base === '' ? path : `${base}${path}`;
+
+	const headers: Record<string, string> = {
+		Accept: 'text/event-stream',
+		'Content-Type': 'application/json'
+	};
+	if (state.authToken) headers.Authorization = `Bearer ${state.authToken}`;
+
+	let res: Response;
+	try {
+		res = await fetch(target, {
+			method: 'POST',
+			headers,
+			body: JSON.stringify(req),
+			signal
+		});
+	} catch (err) {
+		if (isAbortError(err)) throw err;
+		if (typeof navigator !== 'undefined' && navigator.onLine) {
+			captureError(err, { area: 'api', extra: { path } });
+		}
+		throw new OfflineError(undefined, { cause: err });
+	}
+
+	if (!res.ok) {
+		const text = await res.text().catch(() => '');
+		throw new ApiError(res.status, text);
+	}
+
+	if (!res.body) {
+		throw new ApiError(502, 'Streaming response body unavailable');
+	}
+
+	const reader = res.body.getReader();
+	const decoder = new TextDecoder();
+	let buffer = '';
+	let eventName = 'message';
+	let dataLines: string[] = [];
+
+	function dispatchFrame() {
+		if (dataLines.length === 0) {
+			eventName = 'message';
+			return;
+		}
+		const rawData = dataLines.join('\n');
+		const currentEvent = eventName;
+		eventName = 'message';
+		dataLines = [];
+
+		const parsed = JSON.parse(rawData) as {
+			delta?: string;
+			chat?: ArticleChat;
+			error?: string;
+		};
+		if (currentEvent === 'delta' && typeof parsed.delta === 'string') {
+			handlers.onDelta(parsed.delta);
+		} else if (currentEvent === 'done' && parsed.chat) {
+			handlers.onDone(parsed.chat);
+		} else if (currentEvent === 'error') {
+			throw new Error(parsed.error || 'The model stream was interrupted; try again.');
+		}
+	}
+
+	try {
+		while (true) {
+			const { value, done } = await reader.read();
+			if (done) break;
+			buffer += decoder.decode(value, { stream: true });
+			let nl = buffer.indexOf('\n');
+			while (nl !== -1) {
+				const line = buffer.slice(0, nl).replace(/\r$/, '');
+				buffer = buffer.slice(nl + 1);
+				if (line === '') {
+					dispatchFrame();
+				} else if (line.startsWith('event:')) {
+					eventName = line.slice(6).trim();
+				} else if (line.startsWith('data:')) {
+					dataLines.push(line.slice(5).trimStart());
+				}
+				nl = buffer.indexOf('\n');
+			}
+		}
+		buffer += decoder.decode();
+		if (buffer.trim() !== '') {
+			for (const rawLine of buffer.split('\n')) {
+				const line = rawLine.replace(/\r$/, '');
+				if (line.startsWith('event:')) eventName = line.slice(6).trim();
+				else if (line.startsWith('data:')) dataLines.push(line.slice(5).trimStart());
+			}
+		}
+		dispatchFrame();
+	} finally {
+		reader.releaseLock();
+	}
 }

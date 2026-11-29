@@ -410,6 +410,10 @@ type Settings struct {
 	// /api/translate). Empty means use the built-in default
 	// (llm.DefaultTranslatePromptTemplate).
 	TranslatePrompt string `json:"translate_prompt"`
+	// ChatPrompt is the user's custom system-prompt template for answering
+	// questions about an article in the reader. Empty means use the built-in
+	// default.
+	ChatPrompt string `json:"chat_prompt"`
 	// BotWallSignatures is the user's custom newline-separated list of bot-wall /
 	// captcha substrings the fetch stage matches against to detect a challenge
 	// page before any LLM call. Empty means use the built-in
@@ -461,6 +465,7 @@ type SettingsPatch struct {
 	SummaryPrompt            *string `json:"summary_prompt,omitempty"`
 	NormalizePrompt          *string `json:"normalize_prompt,omitempty"`
 	TranslatePrompt          *string `json:"translate_prompt,omitempty"`
+	ChatPrompt               *string `json:"chat_prompt,omitempty"`
 	BotWallSignatures        *string `json:"bot_wall_signatures,omitempty"`
 	ChunkTokens              *int    `json:"chunk_tokens,omitempty"`
 	FontSize                 *string `json:"font_size,omitempty"`
@@ -596,6 +601,61 @@ type ThreadCollapse struct {
 // not a reading state but a client bug or an abusive payload.
 const MaxCollapsedBranches = 5000
 
+// Chat message roles stored in ArticleChat.Messages.
+const (
+	ChatRoleUser      = "user"
+	ChatRoleAssistant = "assistant"
+)
+
+// Validation and window bounds for per-article Q&A chat.
+const (
+	// MaxChatQuestionLen caps a single user question in bytes.
+	MaxChatQuestionLen = 2000
+	// MaxChatQuoteLen caps an optional quoted passage attached to a question.
+	MaxChatQuoteLen = 2000
+	// MaxChatMessageContentLen caps a stored chat message body in bytes.
+	MaxChatMessageContentLen = 32000
+	// MaxStoredChatMessages caps the messages retained per article.
+	MaxStoredChatMessages = 100
+	// MaxChatHistoryMessages caps prior turns included in a single provider call.
+	MaxChatHistoryMessages = 20
+	// MaxChatArticleContextBytes caps how much of OriginalText is included in the
+	// prompt context so long threads or transcripts stay within model limits.
+	MaxChatArticleContextBytes = 120000
+)
+
+// ChatMessage is one turn in an article's Q&A thread.
+type ChatMessage struct {
+	ID        string    `json:"id"`
+	Role      string    `json:"role"`
+	Content   string    `json:"content"`
+	Quote     string    `json:"quote,omitempty"`
+	Model     string    `json:"model,omitempty"`
+	CreatedAt time.Time `json:"created_at"`
+}
+
+// ArticleChat holds the synced Q&A conversation for a single article, merged
+// across clients by last-write-wins on UpdatedAt. An empty Messages slice with
+// a newer UpdatedAt represents a cleared conversation.
+type ArticleChat struct {
+	ArticleID string        `json:"article_id"`
+	Messages  []ChatMessage `json:"messages"`
+	UpdatedAt time.Time     `json:"updated_at"`
+}
+
+// ChatAskRequest is the POST /api/articles/:id/chat request body.
+type ChatAskRequest struct {
+	Question string `json:"question"`
+	Quote    string `json:"quote,omitempty"`
+}
+
+// ChatPutRequest is the PUT /api/articles/:id/chat request body used to sync
+// or clear an article's conversation state with LWW semantics.
+type ChatPutRequest struct {
+	Messages  []ChatMessage `json:"messages"`
+	UpdatedAt time.Time     `json:"updated_at"`
+}
+
 // ArticleMeta is the library-listing projection of an Article returned by
 // GET /api/config. It deliberately omits the heavy original_text / tokens /
 // enrichment payload.
@@ -727,6 +787,9 @@ type ServerInfo struct {
 	// template the client pre-fills the editor with and resets to. It is
 	// non-secret.
 	TranslatePromptDefault string `json:"translate_prompt_default"`
+	// ChatPromptDefault is the built-in article Q&A system-prompt template the
+	// client pre-fills the editor with and resets to.
+	ChatPromptDefault string `json:"chat_prompt_default"`
 	// BotWallSignaturesDefault is the built-in newline-separated bot-wall /
 	// captcha signature list the client pre-fills the editor with and resets to.
 	BotWallSignaturesDefault string `json:"bot_wall_signatures_default"`
@@ -797,8 +860,11 @@ type ConfigResponse struct {
 	Vocab []VocabEntry `json:"vocab"`
 	// Collapsed carries the folded comment branches per article, changed at or
 	// after the sync cursor. Like Progress it merges by LWW on UpdatedAt.
-	Collapsed  []ThreadCollapse `json:"collapsed"`
-	ServerInfo ServerInfo       `json:"server_info"`
+	Collapsed []ThreadCollapse `json:"collapsed"`
+	// Chats carries per-article Q&A threads changed at or after the sync cursor,
+	// merged by LWW on UpdatedAt (including cleared empty threads on delta sync).
+	Chats      []ArticleChat `json:"chats"`
+	ServerInfo ServerInfo    `json:"server_info"`
 	// Sentry carries the non-secret browser Sentry configuration. It is present
 	// even for unauthenticated callers so error reporting works on the /login and
 	// /setup pages; DSN is empty when frontend reporting is disabled.

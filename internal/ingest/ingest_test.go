@@ -185,6 +185,18 @@ func (f *fakeStore) UpsertThreadCollapse(_ context.Context, _ model.ThreadCollap
 func (f *fakeStore) ListThreadCollapse(_ context.Context, _ time.Time) ([]model.ThreadCollapse, error) {
 	return nil, nil
 }
+func (f *fakeStore) GetArticleChat(_ context.Context, id string) (model.ArticleChat, error) {
+	return model.ArticleChat{ArticleID: id, Messages: []model.ChatMessage{}}, nil
+}
+func (f *fakeStore) AppendArticleChat(_ context.Context, id string, msgs ...model.ChatMessage) (model.ArticleChat, error) {
+	return model.ArticleChat{ArticleID: id, Messages: msgs}, nil
+}
+func (f *fakeStore) UpsertArticleChat(_ context.Context, _ model.ArticleChat) (bool, error) {
+	return false, nil
+}
+func (f *fakeStore) ListArticleChats(_ context.Context, _ time.Time) ([]model.ArticleChat, error) {
+	return nil, nil
+}
 func (f *fakeStore) MarkdownUnitsUsedToday(_ context.Context) (int, error) { return 0, nil }
 func (f *fakeStore) TryConsumeMarkdownUnits(_ context.Context, _, _ int) (bool, int, error) {
 	return true, 0, nil

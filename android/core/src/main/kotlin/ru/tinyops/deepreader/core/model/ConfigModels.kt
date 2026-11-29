@@ -2,6 +2,7 @@ package ru.tinyops.deepreader.core.model
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import ru.tinyops.deepreader.core.serialization.ArticleChatListSerializer
 import ru.tinyops.deepreader.core.serialization.ArticleMetaListSerializer
 import ru.tinyops.deepreader.core.serialization.ProgressListSerializer
 import ru.tinyops.deepreader.core.serialization.ThreadCollapseListSerializer
@@ -50,6 +51,8 @@ data class ConfigResponse(
     val vocab: List<VocabEntry>,
     @Serializable(with = ThreadCollapseListSerializer::class)
     val collapsed: List<ThreadCollapse>,
+    @Serializable(with = ArticleChatListSerializer::class)
+    val chats: List<ArticleChat> = emptyList(),
     @SerialName("server_info")
     val serverInfo: ServerInfo,
     val sentry: SentryConfig,

@@ -35,6 +35,7 @@
 	import WordPopover from '$lib/components/reader/WordPopover.svelte';
 	import SentenceSheet from '$lib/components/reader/SentenceSheet.svelte';
 	import SentenceMenu from '$lib/components/reader/SentenceMenu.svelte';
+	import ArticleChatSheet from '$lib/components/reader/ArticleChatSheet.svelte';
 	import {
 		normalizeEnrichment,
 		type PopoverContent,
@@ -85,6 +86,7 @@
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
+	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
 	import PublishDialog from '$lib/components/library/PublishDialog.svelte';
 
 	// ---------------------------------------------------------------------------
@@ -181,6 +183,9 @@
 	let sentenceContent: SentenceSheetContent | null = $state(null);
 	let sentenceMenu: SentenceMenuContent | null = $state(null);
 	let sentenceMenuAnchor: HTMLElement | null = $state(null);
+	let chatOpen = $state(false);
+	let chatQuote: string | null = $state(null);
+	let chatMessageCount = $state(0);
 
 	// First token of a phrase being picked, or null when not picking one. Held
 	// here rather than in TokenRenderer because this page owns both the menu that
@@ -613,6 +618,21 @@
 		});
 	}
 
+	function openArticleChat(quote?: string) {
+		closeWordPopover();
+		closeSentenceSheet();
+		closeSentenceMenu();
+		if (quote !== undefined) {
+			chatQuote = quote.trim() || null;
+		}
+		chatOpen = true;
+	}
+
+	function handleSentenceAsk(content: SentenceMenuContent) {
+		const quote = (content.quote ?? content.original).trim();
+		openArticleChat(quote);
+	}
+
 	function closeWordPopover() {
 		wordContent = null;
 		wordAnchor = null;
@@ -643,6 +663,8 @@
 		currentId = id;
 		stopPolling();
 		reEnrichMode = undefined;
+		chatOpen = false;
+		chatQuote = null;
 		// Per-page capture dedup: the same position in a NEW article is a new
 		// occurrence, so the set must not leak across articles.
 		resetCaptureSession();
@@ -666,6 +688,23 @@
 			error(err) {
 				console.error('[reader] sync_state liveQuery error', err);
 				captureError(err, { area: 'reader', extra: { query: 'sync_state' } });
+			}
+		});
+		return () => sub.unsubscribe();
+	});
+
+	$effect(() => {
+		if (!browser || !articleId) {
+			chatMessageCount = 0;
+			return;
+		}
+		const id = articleId;
+		const sub = liveQuery(() => db.article_chats.get(id)).subscribe({
+			next(chat) {
+				chatMessageCount = chat?.messages.length ?? 0;
+			},
+			error(err) {
+				console.error('[reader] article_chats liveQuery error', err);
 			}
 		});
 		return () => sub.unsubscribe();
@@ -702,7 +741,17 @@
 	ontranslate={handleSentenceTranslate}
 	onsaveword={handleSaveWord}
 	onsavephrase={handleSavePhrase}
+	onask={handleSentenceAsk}
 	onclose={closeSentenceMenu}
+/>
+
+<ArticleChatSheet
+	bind:open={chatOpen}
+	articleId={articleId ?? ''}
+	articleTitle={meta?.title ?? ''}
+	pendingQuote={chatQuote}
+	lang={targetLang}
+	onDismissQuote={() => (chatQuote = null)}
 />
 
 {#if loadState === 'loading'}
@@ -787,20 +836,38 @@
 				>
 					{meta?.title ?? 'Article'}
 				</h1>
-				<Button
-					variant="ghost"
-					size="icon"
-					class="shrink-0"
-					onclick={toggleFullscreen}
-					aria-label={readerFullscreen.active ? 'Exit fullscreen reading' : 'Fullscreen reading'}
-					title={readerFullscreen.active ? 'Exit fullscreen reading' : 'Fullscreen reading'}
-				>
-					{#if readerFullscreen.active}
-						<Minimize2Icon class="text-muted-foreground size-5" />
-					{:else}
-						<Maximize2Icon class="text-muted-foreground size-5" />
-					{/if}
-				</Button>
+				<div class="flex shrink-0 items-center gap-0.5">
+					<Button
+						variant="ghost"
+						size="icon"
+						class="relative shrink-0"
+						onclick={() => openArticleChat()}
+						aria-label="Ask about article"
+						title="Ask about article"
+					>
+						<MessageSquareIcon class="text-muted-foreground size-5" />
+						{#if chatMessageCount > 0}
+							<span
+								class="bg-primary absolute top-1.5 right-1.5 size-2 rounded-full"
+								aria-hidden="true"
+							></span>
+						{/if}
+					</Button>
+					<Button
+						variant="ghost"
+						size="icon"
+						class="shrink-0"
+						onclick={toggleFullscreen}
+						aria-label={readerFullscreen.active ? 'Exit fullscreen reading' : 'Fullscreen reading'}
+						title={readerFullscreen.active ? 'Exit fullscreen reading' : 'Fullscreen reading'}
+					>
+						{#if readerFullscreen.active}
+							<Minimize2Icon class="text-muted-foreground size-5" />
+						{:else}
+							<Maximize2Icon class="text-muted-foreground size-5" />
+						{/if}
+					</Button>
+				</div>
 			</div>
 
 			<div class="text-muted-foreground flex flex-wrap items-center gap-2 text-sm">
@@ -865,6 +932,10 @@
 						</DropdownMenu.Item>
 						<DropdownMenu.Separator />
 						<DropdownMenu.Label>Reading</DropdownMenu.Label>
+						<DropdownMenu.Item onSelect={() => openArticleChat()}>
+							<MessageSquareIcon class="size-4" />
+							Ask about article…
+						</DropdownMenu.Item>
 						<DropdownMenu.Item onSelect={handleToggleRead}>
 							{#if progress?.is_read}
 								<CircleIcon class="size-4" />

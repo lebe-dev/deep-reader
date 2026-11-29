@@ -8,6 +8,7 @@ import Dexie, { type Table } from 'dexie';
 import { captureError, captureWarning } from './sentry';
 import { mirrorSyncState } from './platform/kv';
 import type {
+	ArticleChat,
 	ArticleMeta,
 	ArticlePayload,
 	MarkdownBudget,
@@ -31,6 +32,7 @@ import type {
 export type OutboxKind =
 	| 'progress'
 	| 'collapse'
+	| 'chat'
 	| 'settings'
 	| 'add_article'
 	| 'add_text'
@@ -50,6 +52,7 @@ export interface OutboxPayloadMap {
 	 * duplicate delivery is a no-op and the newest write wins by timestamp.
 	 */
 	collapse: { article_id: string } & ThreadCollapseUpdate;
+	chat: ArticleChat;
 	settings: SettingsPatch;
 	add_article: { url: string };
 	add_text: { text: string; title: string; url?: string };
@@ -111,7 +114,17 @@ export interface SyncState {
 // ---------------------------------------------------------------------------
 
 /** Current schema version. Bump this whenever {@link STORES} changes. */
-export const SCHEMA_VERSION = 3;
+export const SCHEMA_VERSION = 4;
+
+const STORES_V3 = Object.freeze({
+	articles_meta: 'id, status, created_at, updated_at',
+	articles_payload: 'id',
+	progress: 'article_id, updated_at',
+	thread_collapse: 'article_id, updated_at',
+	outbox: '++id, kind, created_at',
+	sync_state: 'id',
+	vocab_entries: 'entry_key, kind, last_seen, count'
+} as const);
 
 /**
  * Store/index definitions for {@link SCHEMA_VERSION}. Frozen and exported so a
@@ -121,21 +134,9 @@ export const SCHEMA_VERSION = 3;
  * for returning users. The test guards that any edit here is deliberate.
  */
 export const STORES = Object.freeze({
-	// Primary key `id`; secondary indexes for library views.
-	articles_meta: 'id, status, created_at, updated_at',
-	// Heavy immutable payloads, keyed by article id.
-	articles_payload: 'id',
-	// Reading progress, keyed by article id.
-	progress: 'article_id, updated_at',
-	// Folded comment branches of a thread, keyed by article id.
-	thread_collapse: 'article_id, updated_at',
-	// Auto-increment id preserves FIFO insertion order; index by kind.
-	outbox: '++id, kind, created_at',
-	// Singleton config / cursor row.
-	sync_state: 'id',
-	// Vocabulary aggregate mirrored from the server, plus optimistic local rows
-	// for taps that have not been flushed yet (WORD-CACHE-ARCH.md §6).
-	vocab_entries: 'entry_key, kind, last_seen, count'
+	...STORES_V3,
+	// Per-article Q&A threads, keyed by article id and indexed by updated_at.
+	article_chats: 'article_id, updated_at'
 } as const);
 
 export class DeepReaderDB extends Dexie {
@@ -143,12 +144,14 @@ export class DeepReaderDB extends Dexie {
 	articles_payload!: Table<ArticlePayload, string>;
 	progress!: Table<Progress, string>;
 	thread_collapse!: Table<ThreadCollapse, string>;
+	article_chats!: Table<ArticleChat, string>;
 	outbox!: Table<OutboxEntry, number>;
 	sync_state!: Table<SyncState, string>;
 	vocab_entries!: Table<VocabEntry, string>;
 
 	constructor() {
 		super('deep-reader');
+		this.version(3).stores({ ...STORES_V3 });
 		this.version(SCHEMA_VERSION).stores({ ...STORES });
 	}
 }

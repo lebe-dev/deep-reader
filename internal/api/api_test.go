@@ -62,6 +62,11 @@ type fakeStore struct {
 	lastCollapse    model.ThreadCollapse
 	collapseApplied bool
 	collapseErr     error
+	chats           []model.ArticleChat
+	chatByArticle   map[string]model.ArticleChat
+	lastChat        model.ArticleChat
+	chatApplied     bool
+	chatErr         error
 	progress        []model.Progress
 	payload         *model.ArticlePayload
 	getPayloadErr   error
@@ -254,6 +259,69 @@ func (f *fakeStore) UpsertThreadCollapse(_ context.Context, tc model.ThreadColla
 
 func (f *fakeStore) ListThreadCollapse(context.Context, time.Time) ([]model.ThreadCollapse, error) {
 	return f.collapsed, nil
+}
+
+func (f *fakeStore) GetArticleChat(_ context.Context, id string) (model.ArticleChat, error) {
+	if f.chatErr != nil {
+		return model.ArticleChat{}, f.chatErr
+	}
+	if chat, ok := f.chatByArticle[id]; ok {
+		return chat, nil
+	}
+	if f.payload != nil && f.payload.ID == id {
+		return model.ArticleChat{ArticleID: id, Messages: []model.ChatMessage{}}, nil
+	}
+	if f.article != nil && f.article.ID == id {
+		return model.ArticleChat{ArticleID: id, Messages: []model.ChatMessage{}}, nil
+	}
+	return model.ArticleChat{}, ports.ErrNotFound
+}
+
+func (f *fakeStore) AppendArticleChat(_ context.Context, id string, msgs ...model.ChatMessage) (model.ArticleChat, error) {
+	if f.chatErr != nil {
+		return model.ArticleChat{}, f.chatErr
+	}
+	existing := f.chatByArticle[id]
+	combined := append([]model.ChatMessage{}, existing.Messages...)
+	for i, m := range msgs {
+		if m.ID == "" {
+			m.ID = fmt.Sprintf("msg-%d", len(combined)+i+1)
+		}
+		if m.CreatedAt.IsZero() {
+			m.CreatedAt = time.Now().UTC().Truncate(time.Second)
+		}
+		combined = append(combined, m)
+	}
+	out := model.ArticleChat{
+		ArticleID: id,
+		Messages:  combined,
+		UpdatedAt: time.Now().UTC().Truncate(time.Second),
+	}
+	if f.chatByArticle == nil {
+		f.chatByArticle = map[string]model.ArticleChat{}
+	}
+	f.chatByArticle[id] = out
+	f.lastChat = out
+	return out, nil
+}
+
+func (f *fakeStore) UpsertArticleChat(_ context.Context, chat model.ArticleChat) (bool, error) {
+	f.lastChat = chat
+	if f.chatErr != nil {
+		return false, f.chatErr
+	}
+	if f.chatByArticle == nil {
+		f.chatByArticle = map[string]model.ArticleChat{}
+	}
+	f.chatByArticle[chat.ArticleID] = chat
+	return f.chatApplied, nil
+}
+
+func (f *fakeStore) ListArticleChats(context.Context, time.Time) ([]model.ArticleChat, error) {
+	if f.chats != nil {
+		return f.chats, nil
+	}
+	return []model.ArticleChat{}, nil
 }
 func (f *fakeStore) RetryArticle(context.Context, string) error { return f.retryErr }
 

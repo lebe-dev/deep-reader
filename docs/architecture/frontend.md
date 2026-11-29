@@ -6,10 +6,10 @@ The frontend is a SvelteKit application (`frontend/`) compiled with `adapter-sta
 
 - `frontend/src/routes/` - App pages: library (`/`), reader (`/article/[id]`), vocabulary (`/words`), settings (`/settings`), authentication (`/login`, `/setup`), and mobile server connection (`/connect`).
 - `frontend/src/lib/api.ts` - Typed HTTP client for all backend endpoints, handling bearer auth and `OfflineError` / `ApiError` distinction.
-- `frontend/src/lib/db.ts` - Client-side IndexedDB cache via `Dexie` (articles, full payloads, progress, thread collapse state, settings, vocabulary entries, sync state, and offline outbox).
+- `frontend/src/lib/db.ts` - Client-side IndexedDB cache via `Dexie` (articles, full payloads, progress, thread collapse state, per-article Q&A threads, settings, vocabulary entries, sync state, and offline outbox).
 - `frontend/src/lib/sync/` - Delta sync engine (`engine.ts`), reactive sync state (`store.svelte.ts`), and persistence helpers (`persist.ts`).
 - `frontend/src/lib/vocab/` - Vocabulary key normalization (`key.ts`), immediate local capture (`capture.ts`), reader token overlay (`overlay.ts`), pending translation queue (`pending.ts`), and reactive store (`store.svelte.ts`).
-- `frontend/src/lib/components/reader/` - Reader UI: `TokenRenderer.svelte`, `WordPopover.svelte`, `SentenceMenu.svelte`, `SentenceSheet.svelte`, `ImageLightbox.svelte`, and `markdown-blocks.ts` / `reader-utils.ts`.
+- `frontend/src/lib/components/reader/` - Reader UI: `TokenRenderer.svelte`, `WordPopover.svelte`, `SentenceMenu.svelte`, `SentenceSheet.svelte`, `ArticleChatSheet.svelte`, `ImageLightbox.svelte`, and `markdown-blocks.ts` / `chat-markdown.ts` / `reader-utils.ts`.
 - `frontend/src/lib/components/library/` - Library cards, article addition, deletion, publishing, and raw-response inspection dialogs.
 - `frontend/src/lib/components/settings/` - Settings panels for appearance, reading typography, model providers, prompts, passkeys, public pages, storage, and server connection.
 - `frontend/src/lib/auth/` - Auth session store and WebAuthn/passkey client helpers.
@@ -31,10 +31,10 @@ IndexedDB is a local cache; the server SQLite database is the source of truth.
 
 - **Delta sync (`GET /api/config?since=<server_time>`)**:
   - The sync engine stores the server's `server_time` as the sync cursor.
-  - Incremental pulls merge updated articles, progress, thread collapse states, settings, and vocabulary changes.
+  - Incremental pulls merge updated articles, progress, thread collapse states, per-article Q&A conversations, settings, and vocabulary changes.
   - Full pulls (no `since` cursor) also reconcile deletions by removing local articles no longer present on the server.
 - **Outbox**:
-  - Mutations performed while offline or before server confirmation are appended to the `outbox` table in IndexedDB (`progress`, `collapse`, `settings`, `add_article`, `add_text`, `delete_article`, `retry`, `reenrich`, `pin`, `lookup`, `manual_lookup`, `vocab_delete`).
+  - Mutations performed while offline or before server confirmation are appended to the `outbox` table in IndexedDB (`progress`, `collapse`, `chat`, `settings`, `add_article`, `add_text`, `delete_article`, `retry`, `reenrich`, `pin`, `lookup`, `manual_lookup`, `vocab_delete`).
   - On drain, `lookup` events are flushed in batches (up to 200 per request) ahead of the FIFO queue for the remaining outbox kinds.
 
 ## Service Worker

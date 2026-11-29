@@ -293,6 +293,18 @@ func (f *fakeStore) UpsertThreadCollapse(_ context.Context, _ model.ThreadCollap
 func (f *fakeStore) ListThreadCollapse(_ context.Context, _ time.Time) ([]model.ThreadCollapse, error) {
 	return nil, nil
 }
+func (f *fakeStore) GetArticleChat(_ context.Context, id string) (model.ArticleChat, error) {
+	return model.ArticleChat{ArticleID: id, Messages: []model.ChatMessage{}}, nil
+}
+func (f *fakeStore) AppendArticleChat(_ context.Context, id string, msgs ...model.ChatMessage) (model.ArticleChat, error) {
+	return model.ArticleChat{ArticleID: id, Messages: msgs}, nil
+}
+func (f *fakeStore) UpsertArticleChat(_ context.Context, _ model.ArticleChat) (bool, error) {
+	return false, nil
+}
+func (f *fakeStore) ListArticleChats(_ context.Context, _ time.Time) ([]model.ArticleChat, error) {
+	return nil, nil
+}
 
 func (f *fakeStore) RequeueForVersion(_ context.Context, id string, enrichmentVersion int) (string, error) {
 	f.mu.Lock()
@@ -661,6 +673,10 @@ func (f *fakeLLM) Summarize(_ context.Context, _ *model.Article, _ model.Setting
 // fake answers with a fixed stub rather than growing another knob.
 func (f *fakeLLM) Translate(_ context.Context, req model.TranslateRequest, _ model.Settings) (model.TranslateResponse, ports.Usage, error) {
 	return model.TranslateResponse{Translation: "перевод " + req.Text}, ports.Usage{}, nil
+}
+
+func (f *fakeLLM) StartChatStream(_ context.Context, _ ports.ChatInput, _ model.Settings) (ports.ChatStream, error) {
+	return nil, errors.New("not used")
 }
 
 // Normalize is a configurable fake for the fetch-stage normalization step. By

@@ -2,6 +2,7 @@ package ru.tinyops.deepreader.data.backup
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import ru.tinyops.deepreader.core.model.ArticleChat
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.Progress
@@ -92,7 +93,8 @@ data class BackupArticleBundle(
     @SerialName("updated_at") val updatedAt: String = "",
     val payload: ArticlePayload? = null,
     val progress: Progress? = null,
-    val collapse: ThreadCollapse? = null
+    val collapse: ThreadCollapse? = null,
+    val chat: ArticleChat? = null
 )
 
 /** One counted lookup, so restored vocabulary counts stay stable. */

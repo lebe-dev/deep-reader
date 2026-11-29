@@ -1,5 +1,8 @@
+@file:Suppress("TooManyFunctions")
+
 package ru.tinyops.deepreader.data.db
 
+import ru.tinyops.deepreader.core.model.ArticleChat
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.Progress
@@ -129,6 +132,18 @@ fun ThreadCollapseEntity.toModel(): ThreadCollapse = ThreadCollapse(
 fun ThreadCollapse.toEntity(): ThreadCollapseEntity = ThreadCollapseEntity(
     articleId = articleId,
     collapsed = collapsed,
+    updatedAt = updatedAt
+)
+
+fun ArticleChatEntity.toModel(): ArticleChat = ArticleChat(
+    articleId = articleId,
+    messages = messages,
+    updatedAt = updatedAt
+)
+
+fun ArticleChat.toEntity(): ArticleChatEntity = ArticleChatEntity(
+    articleId = articleId,
+    messages = messages,
     updatedAt = updatedAt
 )
 

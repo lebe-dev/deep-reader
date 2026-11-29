@@ -89,3 +89,20 @@ val MIGRATION_2_3: Migration = object : Migration(2, 3) {
         )
     }
 }
+
+/** Adds per-article Q&A conversations without modifying existing rows. */
+val MIGRATION_3_4: Migration = object : Migration(3, 4) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL(
+            "CREATE TABLE IF NOT EXISTS `article_chats` (" +
+                "`article_id` TEXT NOT NULL, " +
+                "`messages_json` TEXT NOT NULL, " +
+                "`updated_at` TEXT NOT NULL, " +
+                "PRIMARY KEY(`article_id`))"
+        )
+        db.execSQL(
+            "CREATE INDEX IF NOT EXISTS `index_article_chats_updated_at` " +
+                "ON `article_chats` (`updated_at`)"
+        )
+    }
+}

@@ -2,10 +2,13 @@ package ru.tinyops.deepreader.data.db
 
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
+import ru.tinyops.deepreader.core.model.ArticleChat
+import ru.tinyops.deepreader.core.model.ChatMessage
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.Progress
 import ru.tinyops.deepreader.core.model.SettingsPatch
 import ru.tinyops.deepreader.core.model.ThreadCollapse
+import ru.tinyops.deepreader.core.serialization.ChatMessageListSerializer
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 
 /**
@@ -101,6 +104,29 @@ sealed interface OutboxPayload {
             fun from(value: ThreadCollapse): CollapseState = CollapseState(
                 articleId = value.articleId,
                 collapsed = value.collapsed,
+                updatedAt = value.updatedAt
+            )
+        }
+    }
+
+    @Serializable
+    @SerialName("chat")
+    data class ChatState(
+        @SerialName("article_id") val articleId: String,
+        @Serializable(with = ChatMessageListSerializer::class)
+        val messages: List<ChatMessage> = emptyList(),
+        @SerialName("updated_at") val updatedAt: String
+    ) : OutboxPayload {
+        fun toModel(): ArticleChat = ArticleChat(
+            articleId = articleId,
+            messages = messages,
+            updatedAt = updatedAt
+        )
+
+        companion object {
+            fun from(value: ArticleChat): ChatState = ChatState(
+                articleId = value.articleId,
+                messages = value.messages,
                 updatedAt = value.updatedAt
             )
         }

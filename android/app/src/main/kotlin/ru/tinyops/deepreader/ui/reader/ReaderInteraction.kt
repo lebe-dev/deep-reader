@@ -8,6 +8,7 @@ import ru.tinyops.deepreader.core.reader.PopoverContent
 import ru.tinyops.deepreader.core.reader.Utf8OffsetMapper
 import ru.tinyops.deepreader.core.reader.VocabLookup
 import ru.tinyops.deepreader.core.reader.VocabPhraseMatch
+import ru.tinyops.deepreader.core.reader.extractSentenceQuote
 import ru.tinyops.deepreader.core.reader.findCoveringSentence
 import ru.tinyops.deepreader.core.reader.resolveClickContent
 import ru.tinyops.deepreader.core.vocab.VocabIndex
@@ -48,11 +49,14 @@ data class ReaderSentenceMenu(
     val alreadySaved: Boolean,
     /** The covering sentence, empty when none covers the token. */
     val original: String,
-    val translation: String
+    val translation: String,
+    val quote: String = original
 ) {
     val hasSentence: Boolean get() = original.isNotBlank()
 
     val hasTranslation: Boolean get() = translation.isNotBlank()
+
+    val hasQuote: Boolean get() = quote.isNotBlank()
 }
 
 /** One sentence pair shown in the bottom sheet. */
@@ -157,12 +161,22 @@ fun buildReaderSentenceMenu(
             byteToCharIndex
         ).trim()
     }
+    val quote = original.ifBlank {
+        extractSentenceQuote(
+            tokenIndex = tokenIndex,
+            tokens = payload.tokens,
+            originalText = payload.originalText,
+            sentences = enrichment.sentences,
+            byteToCharIndex = byteToCharIndex
+        )
+    }
     return ReaderSentenceMenu(
         tokenIndex = tokenIndex,
         word = token.text,
         alreadySaved = matchWord(index, token) != null,
         original = original,
-        translation = sentence?.translation.orEmpty()
+        translation = sentence?.translation.orEmpty(),
+        quote = quote
     )
 }
 

@@ -15,6 +15,7 @@ enum class OutboxKind(val wireName: String) {
     LOOKUP("lookup"),
     PROGRESS("progress"),
     COLLAPSE("collapse"),
+    CHAT("chat"),
     SETTINGS("settings"),
     ADD_ARTICLE("add_article"),
     ADD_TEXT("add_text"),

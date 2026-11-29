@@ -88,6 +88,9 @@ internal class PullRunner(
         }
         config.progress.forEach { database.progressDao().upsertIfNewer(it.toEntity()) }
         config.collapsed.forEach { database.threadCollapseDao().upsertIfNewer(it.toEntity()) }
+        config.chats
+            .filterNot { it.articleId in pendingDeleteIds }
+            .forEach { database.articleChatDao().upsertIfNewer(it.toEntity()) }
         applyVocab(config.vocab)
         saveSyncState(config)
     }

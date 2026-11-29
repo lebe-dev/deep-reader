@@ -29,6 +29,7 @@ abstract class LocalStoreDao {
             deletePayloads(chunk)
             deleteProgress(chunk)
             deleteCollapse(chunk)
+            deleteChats(chunk)
             deleteArticles(chunk)
         }
     }
@@ -62,12 +63,16 @@ abstract class LocalStoreDao {
      */
     @Transaction
     open suspend fun clearLibrary() {
+        deleteAllChats()
         deleteAllCollapse()
         deleteAllProgress()
         deleteAllPayloads()
         deleteAllArticles()
         deleteAllVocab()
     }
+
+    @Query("DELETE FROM article_chats")
+    abstract suspend fun deleteAllChats()
 
     @Query("DELETE FROM thread_collapse")
     abstract suspend fun deleteAllCollapse()
@@ -103,6 +108,9 @@ abstract class LocalStoreDao {
 
     @Query("DELETE FROM thread_collapse WHERE article_id IN (:ids)")
     abstract suspend fun deleteCollapse(ids: List<String>)
+
+    @Query("DELETE FROM article_chats WHERE article_id IN (:ids)")
+    abstract suspend fun deleteChats(ids: List<String>)
 
     @Query("DELETE FROM articles_meta WHERE id IN (:ids)")
     abstract suspend fun deleteArticles(ids: List<String>)

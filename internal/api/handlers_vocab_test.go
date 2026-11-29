@@ -314,6 +314,10 @@ func (f *fakeLLMClient) Translate(_ context.Context, req model.TranslateRequest,
 	return f.resp, ports.Usage{TotalTokens: 12, Model: "test-model"}, nil
 }
 
+func (f *fakeLLMClient) StartChatStream(context.Context, ports.ChatInput, model.Settings) (ports.ChatStream, error) {
+	return nil, errors.New("not used")
+}
+
 // newTranslateServer builds a server wired to a fake LLM client.
 func newTranslateServer(t *testing.T, st *fakeStore, llm ports.LLMClient) *Server {
 	t.Helper()

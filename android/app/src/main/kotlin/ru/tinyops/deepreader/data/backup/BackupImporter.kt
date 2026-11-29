@@ -302,11 +302,20 @@ class BackupImporter @Inject constructor(
         val targetId = local?.id ?: stored.id
         val syncedAt = (if (adopt || local == null) stored else local).enrichedAt.orEmpty()
         mergePayload(targetId, bundle.payload, syncedAt)
-        bundle.progress?.let { database.progressDao().upsertIfNewer(it.toEntity().copy(articleId = targetId)) }
+        mergeAuxiliaryArticleState(targetId, bundle)
+        MergeOutcome(importedId = imported.id, storedId = targetId, inserted = local == null)
+    }
+
+    private suspend fun mergeAuxiliaryArticleState(targetId: String, bundle: BackupArticleBundle) {
+        bundle.progress?.let {
+            database.progressDao().upsertIfNewer(it.toEntity().copy(articleId = targetId))
+        }
         bundle.collapse?.let {
             database.threadCollapseDao().upsertIfNewer(it.toEntity().copy(articleId = targetId))
         }
-        MergeOutcome(importedId = imported.id, storedId = targetId, inserted = local == null)
+        bundle.chat?.let {
+            database.articleChatDao().upsertIfNewer(it.toEntity().copy(articleId = targetId))
+        }
     }
 
     /** Keeps a locally enriched body and only fills a gap or a weaker import. */
@@ -375,6 +384,7 @@ class BackupImporter @Inject constructor(
         }
         bundle.progress?.let { database.progressDao().upsert(it.toEntity().copy(articleId = meta.id)) }
         bundle.collapse?.let { database.threadCollapseDao().upsert(it.toEntity().copy(articleId = meta.id)) }
+        bundle.chat?.let { database.articleChatDao().upsert(it.toEntity().copy(articleId = meta.id)) }
     }
 
     private suspend fun restoreLookups(spans: List<BackupLookupSpan>, articleIds: Map<String, String>) {

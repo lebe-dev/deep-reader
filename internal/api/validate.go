@@ -152,6 +152,9 @@ func validateSettingsPatch(patch model.SettingsPatch) (msg string, ok bool) {
 	if patch.TranslatePrompt != nil && len(*patch.TranslatePrompt) > model.MaxEnrichmentPromptLen {
 		return "translate_prompt is too long", false
 	}
+	if patch.ChatPrompt != nil && len(*patch.ChatPrompt) > model.MaxEnrichmentPromptLen {
+		return "chat_prompt is too long", false
+	}
 	// bot_wall_signatures may be empty (= use the built-in defaults); only the
 	// upper length bound is enforced.
 	if patch.BotWallSignatures != nil && len(*patch.BotWallSignatures) > model.MaxBotWallSignaturesLen {

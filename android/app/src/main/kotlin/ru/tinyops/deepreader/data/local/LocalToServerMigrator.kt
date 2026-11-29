@@ -19,6 +19,7 @@ import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.LookupKind
 import ru.tinyops.deepreader.core.model.LookupSource
 import ru.tinyops.deepreader.core.model.PinRequest
+import ru.tinyops.deepreader.core.model.PutChatRequest
 import ru.tinyops.deepreader.core.model.RequestLimits
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsPatch
@@ -30,6 +31,7 @@ import ru.tinyops.deepreader.data.api.ProgressUpdate
 import ru.tinyops.deepreader.data.api.ThreadCollapseUpdate
 import ru.tinyops.deepreader.data.api.safeApiCall
 import ru.tinyops.deepreader.data.api.toApiError
+import ru.tinyops.deepreader.data.db.ArticleChatEntity
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
@@ -206,13 +208,22 @@ class LocalToServerMigrator @Inject constructor(
         val articles = database.articleMetaDao().getAll()
         val progress = database.progressDao().getAll().associateBy { it.articleId }
         val collapses = database.threadCollapseDao().getAll().associateBy { it.articleId }
+        val chats = database.articleChatDao().getAll().associateBy { it.articleId }
         var uploaded = 0
         var failed = 0
         for ((index, meta) in articles.withIndex()) {
             onProgress("Uploading articles (${index + 1}/${articles.size})...")
             coroutineContext.ensureActive()
             val serverId = uploadOne(api, meta)
-            if (serverId == null || !replayArticleState(api, serverId, meta, progress[meta.id], collapses[meta.id])) {
+            val replayed = serverId != null && replayArticleState(
+                api = api,
+                serverId = serverId,
+                meta = meta,
+                progress = progress[meta.id],
+                collapse = collapses[meta.id],
+                chat = chats[meta.id]
+            )
+            if (!replayed) {
                 failed++
             } else {
                 uploaded++
@@ -279,21 +290,31 @@ class LocalToServerMigrator @Inject constructor(
         serverId: String,
         meta: ArticleMetaEntity,
         progress: ProgressEntity?,
-        collapse: ThreadCollapseEntity?
+        collapse: ThreadCollapseEntity?,
+        chat: ArticleChatEntity?
     ): Boolean = try {
-        if (meta.pinned) api.setPinned(serverId, PinRequest(pinned = true))
+        if (meta.pinned) safeApiCall { api.setPinned(serverId, PinRequest(pinned = true)) }
         if (progress != null) {
-            api.putProgress(
-                serverId,
-                ProgressUpdate(position = progress.position, isRead = progress.isRead, updatedAt = progress.updatedAt)
-            )
+            safeApiCall {
+                api.putProgress(
+                    serverId,
+                    ProgressUpdate(
+                        position = progress.position,
+                        isRead = progress.isRead,
+                        updatedAt = progress.updatedAt
+                    )
+                )
+            }
         }
         if (collapse != null && collapse.collapsed.isNotEmpty()) {
-            api.putCollapse(
-                serverId,
-                ThreadCollapseUpdate(collapsed = collapse.collapsed, updatedAt = collapse.updatedAt)
-            )
+            safeApiCall {
+                api.putCollapse(
+                    serverId,
+                    ThreadCollapseUpdate(collapsed = collapse.collapsed, updatedAt = collapse.updatedAt)
+                )
+            }
         }
+        replayChatState(api, serverId, chat)
         true
     } catch (error: CancellationException) {
         throw error
@@ -301,6 +322,17 @@ class LocalToServerMigrator @Inject constructor(
         false
     } catch (_: IOException) {
         false
+    }
+
+    private suspend fun replayChatState(api: DeepReaderApi, serverId: String, chat: ArticleChatEntity?) {
+        if (chat == null || chat.messages.isEmpty()) return
+        try {
+            safeApiCall {
+                api.putChat(serverId, PutChatRequest(messages = chat.messages, updatedAt = chat.updatedAt))
+            }
+        } catch (error: ApiError.ClientError) {
+            if (error.status != 404 && error.status != 405) throw error
+        }
     }
 
     private suspend fun uploadVocabulary(api: DeepReaderApi, onProgress: (String) -> Unit): VocabUpload {
@@ -431,6 +463,7 @@ internal fun Settings.toMigrationPatch(): SettingsPatch = SettingsPatch(
     summaryPrompt = summaryPrompt,
     normalizePrompt = normalizePrompt,
     translatePrompt = translatePrompt,
+    chatPrompt = chatPrompt,
     botWallSignatures = botWallSignatures,
     chunkTokens = chunkTokens,
     fontSize = fontSize,
