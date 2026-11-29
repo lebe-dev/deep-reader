@@ -121,24 +121,26 @@ flowchart TD
     C --> D["yt-dlp: probe and download audio"]
     D --> E["FFmpeg: 16 kHz mono MP3, 20-minute chunks"]
     E --> F["AudioTranscriptionClient: Whisper per chunk"]
-    F --> G["TranscriptFormatter: chapters and timestamp links"]
-    G --> H["Atomic handoff"]
-    H --> I["SERVER: add_text outbox row"]
-    H --> J["LOCAL: Room article"]
-    I --> K["Server enrichment"]
-    J --> L["LocalPipelineScheduler enrichment"]
-    K --> M["GET /api/config delta sync"]
-    L --> N["Reader with vocabulary overlays"]
-    M --> N
+    F --> G["TranscriptOutliner: sections when the creator published none"]
+    G --> H["TranscriptFormatter: chapters and timestamp links"]
+    H --> I["Atomic handoff"]
+    I --> J["SERVER: add_text outbox row"]
+    I --> K["LOCAL: Room article"]
+    J --> L["Server enrichment"]
+    K --> M["LocalPipelineScheduler enrichment"]
+    L --> N["GET /api/config delta sync"]
+    M --> O["Reader with vocabulary overlays"]
+    N --> O
 ```
 
 1. **Entry**: the add sheet or the share sheet validates the link through `YouTubeUrl`, and `TranscriptionRepository` writes a `queued` job before enqueuing it. The queue is serial, so a second video waits instead of competing for memory and downloads.
 2. **Extract**: yt-dlp reads the metadata, rejects livestreams and videos over four hours, and checks free space. The smallest sufficient audio stream is downloaded with progress reporting, then FFmpeg transcodes it to 16 kHz mono 32 kbps MP3 and splits it into 20-minute chunks.
 3. **Transcribe**: each chunk goes to the configured Whisper endpoint (OpenAI-compatible or OpenRouter) with the tail of the previous chunk as a continuity prompt, and the returned segment timestamps are shifted by the chunk offset. Every finished chunk is checkpointed in `transcription_jobs`, so a retry resumes at the first unfinished chunk.
-4. **Format**: `TranscriptFormatter` drops overlapping chunk boundaries, groups segments by chapter, breaks paragraphs on pauses and length, and prefixes each paragraph with a clickable `[MM:SS]` link. The result is Markdown.
-5. **Handoff**: server mode writes an `add_text` outbox row with the author and `source_type = audio` in the transaction that deletes the job, then drains; standalone mode stores the article in Room and schedules the local pipeline. The temporary audio directory is removed either way.
-6. **Enrichment and sync**: the transcript runs through the regular pipeline (summary, chunked translations, known-vocabulary filtering). Server mode pulls the enriched body through the delta sync; standalone mode enriches on the device. The transcript then appears under the Audio filter and opens in the reader, where its chapters and timestamps behave like ordinary Markdown.
-7. **Failures**: a failed run keeps the completed chunks, marks the job `failed` with a display-safe reason, and offers a retry that skips the download, the transcoding, and every finished transcription request. Cancellation stops the yt-dlp or FFmpeg process and removes the job audio.
+4. **Outline**: creator chapters with more than one section are used as-is. Otherwise, when the audio config names an outline model, `TranscriptOutliner` sends the transcript to the same provider in windows and receives section starts with short titles, which are merged and clamped to the video timeline. Any provider failure keeps the creator chapters and never fails the job.
+5. **Format**: `TranscriptFormatter` drops overlapping chunk boundaries, groups segments by chapter, breaks paragraphs on pauses and length, and prefixes each chapter heading and paragraph with a clickable `[MM:SS]` link. The result is Markdown.
+6. **Handoff**: server mode writes an `add_text` outbox row with the author and `source_type = audio` in the transaction that deletes the job, then drains; standalone mode stores the article in Room and schedules the local pipeline. The temporary audio directory is removed either way.
+7. **Enrichment and sync**: the transcript runs through the regular pipeline (summary, chunked translations, known-vocabulary filtering). Server mode pulls the enriched body through the delta sync; standalone mode enriches on the device. The transcript then appears under the Audio filter and opens in the reader, where its chapters and timestamps behave like ordinary Markdown, and its chapter headings form a table of contents before the body.
+8. **Failures**: a failed run keeps the completed chunks, marks the job `failed` with a display-safe reason, and offers a retry that skips the download, the transcoding, and every finished transcription request. Cancellation stops the yt-dlp or FFmpeg process and removes the job audio.
 
 ## 8. Public Page Publishing
 

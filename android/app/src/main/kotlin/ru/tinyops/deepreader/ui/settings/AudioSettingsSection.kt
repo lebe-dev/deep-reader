@@ -88,6 +88,15 @@ private fun ProviderCard(state: AudioSettingsUiState, onEvent: (AudioSettingsEve
             isError = modelError,
             keyboardOptions = KeyboardOptions(autoCorrectEnabled = false)
         )
+        OutlinedTextField(
+            value = form.outlineModel,
+            onValueChange = { onEvent(AudioSettingsEvent.SetOutlineModel(it)) },
+            modifier = Modifier.fillMaxWidth(),
+            label = { Text(text = stringResource(R.string.settings_audio_field_outline_model)) },
+            supportingText = { Text(text = stringResource(R.string.settings_audio_field_outline_model_hint)) },
+            singleLine = true,
+            keyboardOptions = KeyboardOptions(autoCorrectEnabled = false)
+        )
         ApiKeyField(form = form, config = state.config, testing = state.testing, onEvent = onEvent)
         form.error?.let { error -> ProviderFormError(error) }
         Row(

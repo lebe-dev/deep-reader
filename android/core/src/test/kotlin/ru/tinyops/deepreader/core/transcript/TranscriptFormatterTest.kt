@@ -41,7 +41,7 @@ class TranscriptFormatterTest {
     }
 
     @Test
-    fun emitsAChapterHeadingAndKeepsTheIntroHeadingless() {
+    fun emitsAChapterHeadingWithItsTimelineLinkAndKeepsTheIntroHeadingless() {
         val segments = listOf(
             segment(0.0, 5.0, "Intro words."),
             segment(60.0, 65.0, "Chapter words.")
@@ -52,10 +52,33 @@ class TranscriptFormatterTest {
 
         assertEquals(
             "[00:00](https://youtu.be/$VIDEO_ID?t=0) Intro words.\n\n" +
-                "## Middle\n\n" +
+                "## [01:00](https://youtu.be/$VIDEO_ID?t=60) Middle\n\n" +
                 "[01:00](https://youtu.be/$VIDEO_ID?t=60) Chapter words.",
             markdown
         )
+    }
+
+    @Test
+    fun aChapterHeadingLinksTheFirstTranscribedSecond() {
+        val segments = listOf(
+            segment(0.0, 2.0, "Opening words."),
+            segment(64.0, 66.0, "Chapter words.")
+        )
+        val chapters = listOf(VideoChapter(60.0, 120.0, "Middle"))
+
+        val markdown = format(segments, chapters, includeTimestamps = true)
+
+        assertTrue(markdown.contains("## [01:04](https://youtu.be/$VIDEO_ID?t=64) Middle"))
+    }
+
+    @Test
+    fun omitsTheChapterTimelineLinkWhenTimestampsAreDisabled() {
+        val segments = listOf(segment(60.0, 65.0, "Chapter words."))
+        val chapters = listOf(VideoChapter(60.0, 120.0, "Middle"))
+
+        val markdown = format(segments, chapters, includeTimestamps = false)
+
+        assertEquals("## Middle\n\nChapter words.", markdown)
     }
 
     @Test
@@ -265,6 +288,9 @@ class TranscriptFormatterTest {
 
         val heading = assertIs<HeadingBlock>(blocks[1])
         assertEquals(2, heading.level)
+        val headingLink = heading.inline.filterIsInstance<InlineSegment.Link>().single()
+        assertEquals("01:00", headingLink.text)
+        assertEquals("https://youtu.be/$VIDEO_ID?t=60", headingLink.url)
         val title = heading.inline.filterIsInstance<InlineSegment.Word>().joinToString(" ") { it.text }
         assertEquals("Introduction", title)
     }

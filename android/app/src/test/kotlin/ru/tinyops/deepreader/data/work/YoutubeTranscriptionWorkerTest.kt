@@ -48,6 +48,7 @@ import ru.tinyops.deepreader.core.transcript.VideoChapter
 import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.audio.AudioChunkSpec
 import ru.tinyops.deepreader.data.audio.AudioTranscriptionClient
+import ru.tinyops.deepreader.data.audio.TranscriptOutliner
 import ru.tinyops.deepreader.data.audio.VideoProbeMetadata
 import ru.tinyops.deepreader.data.audio.YoutubeAudioExtractor
 import ru.tinyops.deepreader.data.audio.YtDlpUpdateResult
@@ -94,6 +95,7 @@ class YoutubeTranscriptionWorkerTest {
     private lateinit var syncScheduler: FakeSyncWorkScheduler
     private lateinit var localScheduler: FakeLocalPipelineScheduler
     private lateinit var transcriptionClient: AudioTranscriptionClient
+    private lateinit var outliner: TranscriptOutliner
     private lateinit var extractor: FakeYoutubeAudioExtractor
     private lateinit var network: FakeNetworkMonitor
     private lateinit var telemetry: RecordingTelemetrySink
@@ -138,6 +140,7 @@ class YoutubeTranscriptionWorkerTest {
             syncScheduler
         )
         transcriptionClient = AudioTranscriptionClient(OkHttpClient(), DeepReaderJson) { }
+        outliner = TranscriptOutliner(OkHttpClient(), DeepReaderJson)
         extractor = FakeYoutubeAudioExtractor()
         telemetry = RecordingTelemetrySink()
         runBlocking {
@@ -161,6 +164,50 @@ class YoutubeTranscriptionWorkerTest {
     }
 
     @Test
+    fun anOutlineModelSplitsAVideoWithoutCreatorChapters() = runBlocking {
+        extractor.metadata = METADATA.copy(chapters = emptyList(), durationSeconds = 600)
+        extractor.chunkDurations = listOf(200.0, 200.0, 200.0)
+        configStore.update { it.copy(outlineModel = "outline-test") }
+        whisperServer.enqueue(whisperAnswer("Part one."))
+        whisperServer.enqueue(whisperAnswer("Part two."))
+        whisperServer.enqueue(whisperAnswer("Part three."))
+        whisperServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "application/json")
+                .setBody(outlineAnswer(0 to "Opening", 180 to "Allocators", 360 to "Fragmentation"))
+        )
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val payload = OutboxPayloads.decode(database.outboxDao().getAll().single().payloadJson) as OutboxPayload.AddText
+        assertTrue(payload.text.contains("## [00:00](https://youtu.be/$VIDEO_ID?t=0) Opening"))
+        assertTrue(payload.text.contains("## [03:20](https://youtu.be/$VIDEO_ID?t=200) Allocators"))
+        assertTrue(payload.text.contains("## [06:40](https://youtu.be/$VIDEO_ID?t=400) Fragmentation"))
+        val requests = drainRequests()
+        assertEquals(4, requests.size)
+        assertEquals("/v1/chat/completions", requests[3].path)
+        assertTrue(requests[3].body.readUtf8().contains("outline-test"))
+    }
+
+    @Test
+    fun aFailedOutlineKeepsTheTranscriptWithoutChapters() = runBlocking {
+        extractor.metadata = METADATA.copy(chapters = emptyList(), durationSeconds = 600)
+        configStore.update { it.copy(outlineModel = "outline-test") }
+        whisperServer.enqueue(whisperAnswer("Welcome to the show."))
+        whisperServer.enqueue(MockResponse().setResponseCode(500))
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val payload = OutboxPayloads.decode(database.outboxDao().getAll().single().payloadJson) as OutboxPayload.AddText
+        assertTrue(payload.text.contains("Welcome to the show."))
+        assertFalse(payload.text.contains("## "))
+        assertEquals(2, drainRequests().size)
+    }
+
+    @Test
     fun aShortVideoIsTranscribedAndHandedOffInServerMode() = runBlocking {
         whisperServer.enqueue(whisperAnswer("Welcome to the show."))
         insertJob()
@@ -174,7 +221,7 @@ class YoutubeTranscriptionWorkerTest {
         assertEquals(METADATA.author, payload.author)
         assertEquals(METADATA.title, payload.title)
         assertEquals(CANONICAL_URL, payload.url)
-        assertTrue(payload.text.contains("## Introduction"))
+        assertTrue(payload.text.contains("## [00:00](https://youtu.be/$VIDEO_ID?t=0) Introduction"))
         assertTrue(payload.text.contains("[00:00](https://youtu.be/$VIDEO_ID?t=0)"))
 
         assertNull(database.transcriptionJobDao().getById(JOB_ID))
@@ -203,7 +250,7 @@ class YoutubeTranscriptionWorkerTest {
         requireNotNull(payload)
         assertEquals(ContentFormat.MARKDOWN, payload.contentFormat)
         assertEquals(SourceType.AUDIO, payload.sourceType)
-        assertTrue(payload.originalText.contains("## Introduction"))
+        assertTrue(payload.originalText.contains("## [00:00](https://youtu.be/$VIDEO_ID?t=0) Introduction"))
         assertTrue(database.outboxDao().getAll().isEmpty())
         assertEquals(1, localScheduler.pipelineRequests)
         assertEquals(0, syncScheduler.drainRequests)
@@ -421,6 +468,7 @@ class YoutubeTranscriptionWorkerTest {
                             database,
                             extractor,
                             transcriptionClient,
+                            outliner,
                             configStore,
                             articleRepository,
                             syncEngine,
@@ -494,6 +542,18 @@ class YoutubeTranscriptionWorkerTest {
         .setBody(
             """{"text":"$text","segments":[{"start":0.0,"end":4.0,"text":"$text"}]}"""
         )
+
+    private fun outlineAnswer(vararg sections: Pair<Int, String>): String {
+        val items = sections.joinToString(",") { (start, title) ->
+            """{"start":$start,"title":"$title"}"""
+        }
+        val content = """{"sections":[$items]}"""
+        return """{"choices":[{"message":{"role":"assistant","content":${quote(content)}}}]}"""
+    }
+
+    private fun quote(raw: String): String = "\"" + raw
+        .replace("\\", "\\\\")
+        .replace("\"", "\\\"") + "\""
 
     private class FakeYoutubeAudioExtractor : YoutubeAudioExtractor {
         var metadata: VideoProbeMetadata = METADATA

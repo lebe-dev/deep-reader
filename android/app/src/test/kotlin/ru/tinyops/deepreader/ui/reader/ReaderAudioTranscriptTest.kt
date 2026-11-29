@@ -18,29 +18,17 @@ import ru.tinyops.deepreader.core.transcript.VideoChapter
 class ReaderAudioTranscriptTest {
     private val tokens = Tokenizer.tokenize(TRANSCRIPT)
 
-    private val items: List<ReaderListItem> = flattenReader(
-        ReaderFlattenInput(
-            header = testHeader(),
-            content = ReaderContent(
-                tokens = tokens,
-                originalText = TRANSCRIPT,
-                contentFormat = ContentFormat.MARKDOWN,
-                sourceType = SourceType.AUDIO
-            ),
-            summary = "",
-            glossary = emptyList(),
-            collapsed = emptySet(),
-            showLegend = false,
-            showEndActions = true
-        )
-    )
+    private val items: List<ReaderListItem> = flatten(sourceType = SourceType.AUDIO, text = TRANSCRIPT)
 
     @Test
     fun parsesChapterHeadingsAsSecondLevelBlocks() {
         val blocks = buildMarkdownBlocks(tokens, TRANSCRIPT).filterIsInstance<HeadingBlock>()
 
         assertEquals(listOf(2, 2), blocks.map { it.level })
-        assertEquals(listOf("Introduction", "Slab Allocation"), blocks.map { inlineText(it.inline) })
+        assertEquals(
+            listOf("Introduction", "Slab Allocation"),
+            blocks.map { block -> inlineText(block.inline.filter { it !is InlineSegment.Link }).trim() }
+        )
     }
 
     @Test
@@ -48,7 +36,52 @@ class ReaderAudioTranscriptTest {
         val headings = items.filterIsInstance<HeadingItem>()
 
         assertEquals(listOf(2, 2), headings.map { it.level })
-        assertEquals(listOf("Introduction", "Slab Allocation"), headings.map { inlineText(it.inline) })
+        assertEquals(listOf("00:00 Introduction", "01:00 Slab Allocation"), headings.map { inlineText(it.inline) })
+    }
+
+    @Test
+    fun keepsTheTimelineLinkOnEveryChapterHeading() {
+        val links = items.filterIsInstance<HeadingItem>()
+            .flatMap { heading -> heading.inline.filterIsInstance<InlineSegment.Link>() }
+
+        assertEquals(listOf("00:00", "01:00"), links.map { it.text })
+        assertEquals(
+            listOf("https://youtu.be/$VIDEO_ID?t=0", "https://youtu.be/$VIDEO_ID?t=60"),
+            links.map { it.url }
+        )
+    }
+
+    @Test
+    fun buildsATableOfContentsBeforeTheTranscript() {
+        val outline = items.filterIsInstance<ReaderOutlineItem>().single()
+
+        assertEquals(listOf("Introduction", "Slab Allocation"), outline.entries.map { it.title })
+        assertEquals(listOf("00:00", "01:00"), outline.entries.map { it.timestamp })
+
+        val headings = items.filterIsInstance<HeadingItem>()
+        assertEquals(headings.map { it.key }, outline.entries.map { it.targetKey })
+        assertTrue(items.indexOf(outline) < items.indexOf(headings.first()))
+    }
+
+    @Test
+    fun aTranscriptWithASingleChapterHasNoTableOfContents() {
+        val single = TranscriptFormatter.format(
+            videoId = VIDEO_ID,
+            segments = listOf(TranscriptSegment(0.0, 5.0, "Only one section.")),
+            chapters = listOf(VideoChapter(0.0, 60.0, "Introduction")),
+            includeTimestamps = true
+        )
+
+        val flattened = flatten(sourceType = SourceType.AUDIO, text = single)
+
+        assertTrue(flattened.none { it is ReaderOutlineItem })
+    }
+
+    @Test
+    fun anArticleWithHeadingsHasNoTranscriptOutline() {
+        val flattened = flatten(sourceType = SourceType.ARTICLE, text = TRANSCRIPT)
+
+        assertTrue(flattened.none { it is ReaderOutlineItem })
     }
 
     @Test
@@ -96,9 +129,25 @@ class ReaderAudioTranscriptTest {
         assertEquals(0, items.count { it is HeadingItem && it.level != 2 })
     }
 
+    private fun flatten(sourceType: String, text: String): List<ReaderListItem> = flattenReader(
+        ReaderFlattenInput(
+            header = testHeader(),
+            content = ReaderContent(
+                tokens = Tokenizer.tokenize(text),
+                originalText = text,
+                contentFormat = ContentFormat.MARKDOWN,
+                sourceType = sourceType
+            ),
+            summary = "",
+            glossary = emptyList(),
+            collapsed = emptySet(),
+            showLegend = false,
+            showEndActions = true
+        )
+    )
+
     private companion object {
         const val VIDEO_ID = "dQw4w9WgXcQ"
-
         val TRANSCRIPT: String = TranscriptFormatter.format(
             videoId = VIDEO_ID,
             segments = listOf(

@@ -25,12 +25,14 @@ import ru.tinyops.deepreader.data.prefs.sameAudioOrigin
 data class AudioProviderForm(
     val baseUrl: String = AudioTranscriptionConfig.DEFAULT_BASE_URL,
     val model: String = AudioTranscriptionConfig.DEFAULT_MODEL,
+    val outlineModel: String = "",
     val apiKey: String = "",
     val error: AudioProviderFormError? = null
 ) {
     /** Keeps the write-only key out of any accidental log or crash report. */
     override fun toString(): String =
-        "AudioProviderForm(baseUrl=$baseUrl, model=$model, apiKey=<redacted>, error=$error)"
+        "AudioProviderForm(baseUrl=$baseUrl, model=$model, outlineModel=$outlineModel, " +
+            "apiKey=<redacted>, error=$error)"
 }
 
 /** Why the provider form cannot be submitted. */
@@ -85,6 +87,7 @@ data class AudioSettingsUiState(
 sealed interface AudioSettingsEvent {
     data class SetBaseUrl(val value: String) : AudioSettingsEvent
     data class SetModel(val value: String) : AudioSettingsEvent
+    data class SetOutlineModel(val value: String) : AudioSettingsEvent
     data class SetApiKey(val value: String) : AudioSettingsEvent
     data class ApplyPreset(val preset: AudioProviderPreset) : AudioSettingsEvent
     data object SaveProvider : AudioSettingsEvent
@@ -128,6 +131,7 @@ class AudioSettingsViewModel @Inject constructor(
         when (event) {
             is AudioSettingsEvent.SetBaseUrl -> updateForm { it.copy(baseUrl = event.value, error = null) }
             is AudioSettingsEvent.SetModel -> updateForm { it.copy(model = event.value, error = null) }
+            is AudioSettingsEvent.SetOutlineModel -> updateForm { it.copy(outlineModel = event.value) }
             is AudioSettingsEvent.SetApiKey -> updateForm { it.copy(apiKey = event.value) }
             is AudioSettingsEvent.ApplyPreset -> applyPreset(event.preset)
             AudioSettingsEvent.SaveProvider -> launchAction { saveProvider() }
@@ -141,9 +145,16 @@ class AudioSettingsViewModel @Inject constructor(
         }
     }
 
-    /** Fills the endpoint and model of [preset], keeping any typed key in the form. */
+    /** Fills the endpoint and models of [preset], keeping any typed key in the form. */
     internal fun applyPreset(preset: AudioProviderPreset) {
-        updateForm { it.copy(baseUrl = preset.baseUrl, model = preset.model, error = null) }
+        updateForm {
+            it.copy(
+                baseUrl = preset.baseUrl,
+                model = preset.model,
+                outlineModel = preset.outlineModel,
+                error = null
+            )
+        }
     }
 
     /** Validates the form and writes base URL, model, and an optionally new key. */
@@ -170,10 +181,19 @@ class AudioSettingsViewModel @Inject constructor(
             current.copy(
                 baseUrl = baseUrl,
                 model = model,
+                outlineModel = form.outlineModel.trim(),
                 apiKey = resolvedKey
             )
         }
-        updateForm { it.copy(baseUrl = baseUrl, model = model, apiKey = "", error = null) }
+        updateForm {
+            it.copy(
+                baseUrl = baseUrl,
+                model = model,
+                outlineModel = form.outlineModel.trim(),
+                apiKey = "",
+                error = null
+            )
+        }
         _state.update { it.copy(notice = AudioNotice.SettingsSaved) }
     }
 
@@ -299,7 +319,11 @@ class AudioSettingsViewModel @Inject constructor(
                     if (initialize) {
                         current.copy(
                             config = config,
-                            form = AudioProviderForm(baseUrl = config.baseUrl, model = config.model)
+                            form = AudioProviderForm(
+                                baseUrl = config.baseUrl,
+                                model = config.model,
+                                outlineModel = config.outlineModel
+                            )
                         )
                     } else {
                         current.copy(config = config)

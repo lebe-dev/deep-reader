@@ -53,16 +53,21 @@ fun flattenReader(input: ReaderFlattenInput): List<ReaderListItem> = ReaderFlatt
 private class ReaderFlattener(private val input: ReaderFlattenInput) {
     private val items = mutableListOf<ReaderListItem>()
     private var lastToken = 0
+    private val buildsOutline = input.content.contentFormat == ContentFormat.MARKDOWN &&
+        input.content.sourceType == SourceType.AUDIO
+    private val outline = mutableListOf<ReaderOutlineEntry>()
 
     fun build(): List<ReaderListItem> {
         items += ArticleHeaderItem(key = ARTICLE_HEADER_KEY, header = input.header)
         if (input.showLegend) items += LegendHintItem()
         if (input.summary.isNotBlank()) items += SummaryCardItem(summary = input.summary)
+        val outlineAnchor = items.size
         if (input.content.contentFormat == ContentFormat.MARKDOWN) {
             emitMarkdown()
         } else {
             emitPlain()
         }
+        insertOutline(outlineAnchor)
         emitGlossary()
         if (input.showEndActions) items += EndOfArticleActionsItem()
         return items
@@ -111,6 +116,9 @@ private class ReaderFlattener(private val input: ReaderFlattenInput) {
     }
 
     private fun emitHeading(block: HeadingBlock, path: String, quotation: Boolean) {
+        if (buildsOutline && block.level == OUTLINE_HEADING_LEVEL) {
+            outlineEntry(block, path)?.let { outline += it }
+        }
         val ranged = ranged(block.inline)
         items += HeadingItem(
             key = path,
@@ -221,6 +229,30 @@ private class ReaderFlattener(private val input: ReaderFlattenInput) {
         }
     }
 
+    /** Places the collected outline before the body it indexes. */
+    private fun insertOutline(anchor: Int) {
+        if (outline.size < MIN_OUTLINE_ENTRIES) return
+        items.add(anchor, ReaderOutlineItem(entries = outline.toList()))
+    }
+
+    /**
+     * One chapter as a table of contents line. The heading starts with its
+     * timeline link, which becomes the outline timestamp instead of a title
+     * word.
+     */
+    private fun outlineEntry(block: HeadingBlock, path: String): ReaderOutlineEntry? {
+        val timestamp = block.inline
+            .filterIsInstance<InlineSegment.Link>()
+            .firstOrNull { TIMESTAMP_LABEL.matches(it.text.trim()) }
+        val title = inlineText(block.inline.filter { it !== timestamp }).replace(WHITESPACE, " ").trim()
+        if (title.isEmpty()) return null
+        return ReaderOutlineEntry(
+            title = title,
+            timestamp = timestamp?.text?.trim(),
+            targetKey = path
+        )
+    }
+
     private fun emitPlain() {
         val segments = buildRenderSegments(input.content.tokens, input.content.originalText)
         val paragraph = mutableListOf<InlineSegment>()
@@ -308,10 +340,29 @@ private class ReaderFlattener(private val input: ReaderFlattenInput) {
 
     private companion object {
         const val ARTICLE_HEADER_KEY = "header"
+        const val OUTLINE_HEADING_LEVEL = 2
+        const val MIN_OUTLINE_ENTRIES = 2
 
         /** Two newlines, optionally separated by spaces or tabs, end a paragraph. */
         val PARAGRAPH_BREAK = Regex("\n[ \t]*\n")
+
+        /** A heading link label such as `03:15` or `1:02:03`. */
+        val TIMESTAMP_LABEL = Regex("""^\d{1,2}:\d{2}(?::\d{2})?$""")
+
+        val WHITESPACE = Regex("""\s+""")
     }
 }
 
 private fun InlineSegment.isBlankGap(): Boolean = this is InlineSegment.Gap && text.isBlank()
+
+/** Visible text of an inline run, without token indices. */
+private fun inlineText(inline: List<InlineSegment>): String = buildString {
+    for (segment in inline) {
+        when (segment) {
+            is InlineSegment.Link -> append(segment.text)
+            is InlineSegment.Image -> append(segment.alt)
+            is InlineSegment.Word -> append(segment.text)
+            is InlineSegment.Gap -> append(segment.text)
+        }
+    }
+}

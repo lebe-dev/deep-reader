@@ -8,12 +8,15 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
  *
  * The API key stays on the device and leaves it only in requests to [baseUrl].
  * [language] accepts "auto" or an ISO-639-1 code; [baseUrl] points at any
- * OpenAI-compatible endpoint.
+ * OpenAI-compatible endpoint. [outlineModel] optionally names a chat model on
+ * the same endpoint that splits a transcript without creator chapters into
+ * topical sections.
  */
 @Serializable
 data class AudioTranscriptionConfig(
     val baseUrl: String = DEFAULT_BASE_URL,
     val model: String = DEFAULT_MODEL,
+    val outlineModel: String = "",
     val apiKey: String = "",
     val language: String = DEFAULT_LANGUAGE,
     val includeTimestamps: Boolean = true,
@@ -38,8 +41,8 @@ data class AudioTranscriptionConfig(
 
     /** Keeps the key material out of logs and crash reports. */
     override fun toString(): String {
-        return "AudioTranscriptionConfig(baseUrl=$baseUrl, model=$model, language=$language, " +
-            "includeTimestamps=$includeTimestamps, wifiOnly=$wifiOnly, hasKey=$hasKey)"
+        return "AudioTranscriptionConfig(baseUrl=$baseUrl, model=$model, outlineModel=$outlineModel, " +
+            "language=$language, includeTimestamps=$includeTimestamps, wifiOnly=$wifiOnly, hasKey=$hasKey)"
     }
 
     companion object {
@@ -72,10 +75,10 @@ fun sameAudioOrigin(firstBaseUrl: String, secondBaseUrl: String): Boolean {
 }
 
 /** Ready-made audio provider presets offered by the settings screen. */
-enum class AudioProviderPreset(val baseUrl: String, val model: String) {
-    OPENROUTER("https://openrouter.ai/api/v1", "openai/whisper-large-v3"),
-    OPENAI("https://api.openai.com/v1", "whisper-1"),
-    GROQ("https://api.groq.com/openai/v1", "whisper-large-v3")
+enum class AudioProviderPreset(val baseUrl: String, val model: String, val outlineModel: String) {
+    OPENROUTER("https://openrouter.ai/api/v1", "openai/whisper-large-v3", "openai/gpt-4o-mini"),
+    OPENAI("https://api.openai.com/v1", "whisper-1", "gpt-4o-mini"),
+    GROQ("https://api.groq.com/openai/v1", "whisper-large-v3", "llama-3.3-70b-versatile")
 }
 
 /**

@@ -24,7 +24,8 @@ data class VideoChapter(
  *
  * Segments are cleaned, chunk boundary overlaps are dropped, and the result is
  * grouped into chapters and readable paragraphs. Timestamps open the video at
- * the matching second, so the reader keeps the transcript navigable.
+ * the matching second, so the reader keeps the transcript navigable: every
+ * paragraph starts with one, and so does every chapter heading.
  */
 object TranscriptFormatter {
     /** A segment this close to a chapter start belongs to that chapter. */
@@ -60,7 +61,10 @@ object TranscriptFormatter {
         val blocks = mutableListOf<String>()
         for ((chapterIndex, group) in groupByChapter(cleaned, orderedChapters)) {
             val title = orderedChapters.getOrNull(chapterIndex)?.let { chapterTitle(it.title) }
-            if (title != null) blocks += "## $title"
+            if (title != null) {
+                val link = if (includeTimestamps) timestampLink(videoId, group.first().startSec) + " " else ""
+                blocks += "## $link$title"
+            }
             blocks += paragraphs(group, videoId, includeTimestamps)
         }
         return blocks.joinToString("\n\n")

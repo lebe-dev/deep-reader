@@ -219,6 +219,7 @@
     <string name="reader_legend_dismiss">Dismiss the reading marks hint</string>
     <string name="reader_legend_show">Show the reading marks hint</string>
     <string name="reader_summary">Summary</string>
+    <string name="reader_outline_title">Contents</string>
     <string name="reader_glossary">Glossary</string>
     <string name="reader_mark_read">Mark as read</string>
     <string name="reader_mark_unread">Mark as unread</string>
@@ -423,6 +424,8 @@
     <string name="settings_audio_field_base_url">Base URL</string>
     <string name="settings_audio_field_model">Model</string>
     <string name="settings_audio_field_model_hint">For example openai/whisper-large-v3.</string>
+    <string name="settings_audio_field_outline_model">Outline model</string>
+    <string name="settings_audio_field_outline_model_hint">Optional chat model on the same endpoint. Outlines videos without creator chapters.</string>
     <string name="settings_audio_field_api_key">API key</string>
     <string name="settings_audio_api_key_placeholder">sk-...</string>
     <string name="settings_audio_api_key_keep">Leave blank to keep the stored key. The key is never shown.</string>

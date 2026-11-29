@@ -191,10 +191,53 @@ internal fun LegendHintBlock(onDismiss: () -> Unit) {
     }
 }
 
+/** The table of contents of an audio transcript, one row per chapter. */
+@Composable
+internal fun ReaderOutlineBlock(item: ReaderOutlineItem, onJump: (String) -> Unit) {
+    val muted = MaterialTheme.colorScheme.onSurfaceVariant
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(bottom = BlockSpacing)
+            .clip(RoundedCornerShape(12.dp))
+            .background(MaterialTheme.colorScheme.surfaceVariant.copy(alpha = 0.4f))
+            .padding(vertical = 4.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.reader_outline_title),
+            style = MaterialTheme.typography.labelLarge,
+            color = muted,
+            modifier = Modifier.padding(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 4.dp)
+        )
+        item.entries.forEach { entry ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clickable { onJump(entry.targetKey) }
+                    .padding(horizontal = 16.dp, vertical = 8.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                entry.timestamp?.let { timestamp ->
+                    Text(
+                        text = timestamp,
+                        style = MaterialTheme.typography.labelSmall.copy(fontFamily = FontFamily.Monospace),
+                        color = muted,
+                        modifier = Modifier.width(56.dp)
+                    )
+                }
+                Text(
+                    text = entry.title,
+                    style = MaterialTheme.typography.bodyMedium,
+                    modifier = Modifier.weight(1f)
+                )
+            }
+        }
+    }
+}
+
 /** The collapsible summary card. */
 @Composable
-internal fun SummaryCardBlock(summary: String, expanded: Boolean, onToggle: () -> Unit) {
-    Column(
+internal fun SummaryCardBlock(summary: String, expanded: Boolean, onToggle: () -> Unit) {    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = BlockSpacing)

@@ -88,6 +88,7 @@ class AudioSettingsViewModelTest {
 
         assertEquals(AudioProviderPreset.GROQ.baseUrl, viewModel.state.value.form.baseUrl)
         assertEquals(AudioProviderPreset.GROQ.model, viewModel.state.value.form.model)
+        assertEquals(AudioProviderPreset.GROQ.outlineModel, viewModel.state.value.form.outlineModel)
         assertEquals("", viewModel.state.value.form.apiKey)
 
         viewModel.saveProvider()
@@ -95,8 +96,25 @@ class AudioSettingsViewModelTest {
         val stored = configStore.snapshot()
         assertEquals(AudioProviderPreset.GROQ.baseUrl, stored.baseUrl)
         assertEquals(AudioProviderPreset.GROQ.model, stored.model)
+        assertEquals(AudioProviderPreset.GROQ.outlineModel, stored.outlineModel)
         assertEquals("", stored.apiKey)
         assertEquals(AudioNotice.SettingsSaved, viewModel.state.value.notice)
+    }
+
+    @Test
+    fun theOutlineModelIsSavedWithTheProviderAndCanBeCleared() = runBlocking {
+        seedConfig(baseUrl = "https://api.openai.com/v1", model = "whisper-1")
+        viewModel.onEvent(AudioSettingsEvent.SetOutlineModel(" gpt-4o-mini "))
+
+        viewModel.saveProvider()
+
+        assertEquals("gpt-4o-mini", configStore.snapshot().outlineModel)
+        assertEquals("gpt-4o-mini", viewModel.state.value.form.outlineModel)
+
+        viewModel.onEvent(AudioSettingsEvent.SetOutlineModel(""))
+        viewModel.saveProvider()
+
+        assertEquals("", configStore.snapshot().outlineModel)
     }
 
     @Test

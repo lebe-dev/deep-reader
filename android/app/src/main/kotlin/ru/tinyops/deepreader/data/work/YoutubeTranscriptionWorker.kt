@@ -34,6 +34,7 @@ import ru.tinyops.deepreader.data.audio.AudioChunkSpec
 import ru.tinyops.deepreader.data.audio.AudioExtractionException
 import ru.tinyops.deepreader.data.audio.AudioTranscriptionClient
 import ru.tinyops.deepreader.data.audio.AudioTranscriptionError
+import ru.tinyops.deepreader.data.audio.TranscriptOutliner
 import ru.tinyops.deepreader.data.audio.YoutubeAudioExtractor
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.TranscriptionJobEntity
@@ -68,6 +69,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     private val database: DeepReaderDatabase,
     private val extractor: YoutubeAudioExtractor,
     private val client: AudioTranscriptionClient,
+    private val outliner: TranscriptOutliner,
     private val configStore: EncryptedAudioConfigStore,
     private val articleRepository: ArticleRepository,
     private val syncEngine: SyncEngine,
@@ -306,25 +308,50 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         completed: Map<String, List<TranscriptSegment>>,
         config: AudioTranscriptionConfig
     ): String {
+        val segments = chunks.sortedBy { it.index }.flatMap { chunk ->
+            completed[chunk.index.toString()].orEmpty()
+        }
+        val chapters = resolveChapters(job, segments, config)
+
         stage = Stage.HANDOFF
         val formatting = updateJob(job.id) {
             it.copy(progressStage = TranscriptionStages.FORMATTING, progressPercent = null)
         }
         promote(formatting, TranscriptionStages.FORMATTING)
 
-        val segments = chunks.sortedBy { it.index }.flatMap { chunk ->
-            completed[chunk.index.toString()].orEmpty()
-        }
         val markdown = TranscriptFormatter.format(
             videoId = formatting.videoId,
             segments = segments,
-            chapters = decodeChapters(formatting.chaptersJson),
+            chapters = chapters,
             includeTimestamps = config.includeTimestamps
         )
         if (markdown.isBlank()) {
             throw IllegalStateException(applicationContext.getString(R.string.youtube_transcription_failed))
         }
         return markdown
+    }
+
+    /**
+     * Creator chapters win when the video has more than one. Otherwise the
+     * outline model splits the transcript, and a failed outline keeps the
+     * creator's single chapter instead of failing the transcription.
+     */
+    private suspend fun resolveChapters(
+        job: TranscriptionJobEntity,
+        segments: List<TranscriptSegment>,
+        config: AudioTranscriptionConfig
+    ): List<VideoChapter> {
+        val creator = decodeChapters(job.chaptersJson)
+        if (creator.size >= MIN_CHAPTERS) return creator
+        if (config.outlineModel.isBlank() || segments.isEmpty()) return creator
+
+        stage = Stage.OUTLINE
+        val outlining = updateJob(job.id) {
+            it.copy(progressStage = TranscriptionStages.OUTLINING, progressPercent = null)
+        }
+        promote(outlining, TranscriptionStages.OUTLINING)
+        val generated = outliner.outline(config, outlining.title, segments, outlining.durationSeconds)
+        return if (generated.size >= MIN_CHAPTERS) generated else creator
     }
 
     // ---------------------------------------------------------------------
@@ -588,6 +615,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         DOWNLOAD("download"),
         FFMPEG("ffmpeg"),
         TRANSCRIBE("transcribe"),
+        OUTLINE("outline"),
         HANDOFF("handoff")
     }
 
@@ -596,6 +624,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         const val KEY_JOB_ID = "job_id"
 
         private const val PROMPT_CHARACTERS = 200
+        private const val MIN_CHAPTERS = 2
         private const val TEN_MINUTES_SECONDS = 600
         private const val THIRTY_MINUTES_SECONDS = 1_800
         private const val SIXTY_MINUTES_SECONDS = 3_600
@@ -625,6 +654,7 @@ internal object TranscriptionStages {
     const val CHECKING = "Checking video..."
     const val PREPARING = "Preparing audio..."
     const val FORMATTING = "Writing transcript..."
+    const val OUTLINING = "Outlining transcript..."
     const val UPLOADING = "Uploading transcript..."
 
     fun downloading(percent: Int): String = "Downloading audio ($percent%)"

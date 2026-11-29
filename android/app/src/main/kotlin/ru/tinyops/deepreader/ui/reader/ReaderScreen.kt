@@ -188,6 +188,15 @@ private fun ReaderScreenContent(
             if (smooth) listState.animateScrollToItem(0) else listState.scrollToItem(0)
         }
     }
+    val jumpToOutline: (String) -> Unit = { key ->
+        val index = state.items.indexOfFirst { it.key == key }
+        if (index >= 0) {
+            val smooth = motionPolicy(reducedMotion).smoothScroll
+            scope.launch {
+                if (smooth) listState.animateScrollToItem(index) else listState.scrollToItem(index)
+            }
+        }
+    }
     val chrome = ReaderChromeUi(
         fullscreen = fullscreen,
         menuOpen = menuOpen,
@@ -216,6 +225,7 @@ private fun ReaderScreenContent(
         actions = interactiveActions,
         viewModel = viewModel,
         scrollToTop = scrollToTop,
+        onOutlineJump = jumpToOutline,
         onDismissLegend = viewModel::dismissLegend
     )
     val overlayUi = readerOverlayUi(
@@ -344,7 +354,8 @@ private fun rememberReaderBodyUi(
     onDismissLegend: () -> Unit,
     actions: ReaderActions,
     viewModel: ReaderViewModel,
-    scrollToTop: () -> Unit
+    scrollToTop: () -> Unit,
+    onOutlineJump: (String) -> Unit
 ): ReaderBodyUi {
     val context = LocalContext.current
     return ReaderBodyUi(
@@ -354,6 +365,7 @@ private fun rememberReaderBodyUi(
         summaryExpanded = summaryExpanded,
         onToggleSummary = onToggleSummary,
         onDismissLegend = onDismissLegend,
+        onOutlineJump = onOutlineJump,
         onToggleCollapse = viewModel::toggleCollapsed,
         onMarkRead = {
             viewModel.markRead(true)
@@ -653,6 +665,7 @@ private fun ReaderListItemContent(item: ReaderListItem, state: ReaderUiState, ui
             onToggle = ui.onToggleSummary
         )
 
+        is ReaderOutlineItem -> ReaderOutlineBlock(item = item, onJump = ui.onOutlineJump)
         is HeadingItem -> HeadingBlockContent(item, models[item.key], ui.bodyStyle, ui.env, ui.highlight)
         is ParagraphItem -> ParagraphBlockContent(models[item.key], item.quote, ui.bodyStyle, ui.env, ui.highlight)
         is ListItemBlock -> ListItemBlockContent(item, models[item.key], ui.bodyStyle, ui.env, ui.highlight)
@@ -881,6 +894,7 @@ private data class ReaderBodyUi(
     val summaryExpanded: Boolean,
     val onToggleSummary: () -> Unit,
     val onDismissLegend: () -> Unit,
+    val onOutlineJump: (String) -> Unit,
     val onToggleCollapse: (Int) -> Unit,
     val onMarkRead: () -> Unit,
     val onBackToTop: () -> Unit,

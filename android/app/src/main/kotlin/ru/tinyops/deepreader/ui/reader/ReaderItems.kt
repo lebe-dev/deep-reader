@@ -69,6 +69,7 @@ val ReaderListItem.contentType: String
         is ArticleHeaderItem -> "article_header"
         is LegendHintItem -> "legend"
         is SummaryCardItem -> "summary"
+        is ReaderOutlineItem -> "outline"
         is HeadingItem -> "heading"
         is ParagraphItem -> "paragraph"
         is ListItemBlock -> "list_item"
@@ -110,6 +111,28 @@ data class SummaryCardItem(
 ) : ReaderListItem {
     companion object {
         const val KEY = "summary"
+    }
+}
+
+/**
+ * One line of a transcript outline: the chapter title, its position in the
+ * video when the transcript carries timestamps, and the row it jumps to.
+ */
+data class ReaderOutlineEntry(
+    val title: String,
+    val timestamp: String?,
+    val targetKey: String
+)
+
+/** The table of contents of an audio transcript, placed before its body. */
+data class ReaderOutlineItem(
+    override val key: String = KEY,
+    val entries: List<ReaderOutlineEntry>,
+    override val firstTokenIndex: Int = 0,
+    override val lastTokenIndex: Int = 0
+) : ReaderListItem {
+    companion object {
+        const val KEY = "outline"
     }
 }
 
