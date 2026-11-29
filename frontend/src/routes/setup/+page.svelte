@@ -36,7 +36,7 @@
 
 		submitting = true;
 		try {
-			await setupAccount(username.trim(), password);
+			await setupAccount(username.trim(), password.trim());
 			await goto('/');
 		} catch (err) {
 			if (err instanceof ApiError && err.status === 409) {
@@ -68,7 +68,12 @@
 			<form class="space-y-4" onsubmit={handleSubmit}>
 				<div class="grid gap-1.5">
 					<Label for="username">Username</Label>
-					<Input id="username" bind:value={username} autocomplete="username" required />
+					<Input
+						id="username"
+						bind:value={() => username, (value) => (username = value.trim())}
+						autocomplete="username"
+						required
+					/>
 				</div>
 
 				<div class="grid gap-1.5">
@@ -76,7 +81,7 @@
 					<Input
 						id="password"
 						type="password"
-						bind:value={password}
+						bind:value={() => password, (value) => (password = value.trim())}
 						autocomplete="new-password"
 						required
 					/>
@@ -87,7 +92,7 @@
 					<Input
 						id="confirm"
 						type="password"
-						bind:value={confirm}
+						bind:value={() => confirm, (value) => (confirm = value.trim())}
 						autocomplete="new-password"
 						required
 					/>

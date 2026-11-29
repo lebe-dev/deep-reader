@@ -34,11 +34,11 @@
 
 	const showPasskey = $derived(authState.passkeyEnabled && passkeySupported);
 	const busy = $derived(submitting || passkeySubmitting);
-	const canSubmit = $derived(username.trim().length > 0 && password.length > 0);
+	const canSubmit = $derived(username.length > 0 && password.length > 0);
 
 	onMount(() => {
 		const saved = localStorage.getItem(STORAGE_KEY);
-		if (saved) username = saved;
+		if (saved) username = saved.trim();
 
 		if (username) {
 			passwordEl?.focus();
@@ -79,7 +79,7 @@
 
 		submitting = true;
 		try {
-			await login(username.trim(), password);
+			await login(username.trim(), password.trim());
 			localStorage.setItem(STORAGE_KEY, username.trim());
 			await goto('/');
 		} catch (err) {
@@ -129,7 +129,7 @@
 					<Label for="username">Username</Label>
 					<Input
 						id="username"
-						bind:value={username}
+						bind:value={() => username, (value) => (username = value.trim())}
 						bind:ref={usernameEl}
 						autocomplete="username"
 						disabled={busy}
@@ -142,7 +142,7 @@
 					<Input
 						id="password"
 						type="password"
-						bind:value={password}
+						bind:value={() => password, (value) => (password = value.trim())}
 						bind:ref={passwordEl}
 						autocomplete="current-password"
 						disabled={busy}

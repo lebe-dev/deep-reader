@@ -57,15 +57,15 @@ class SetupViewModel @Inject constructor(
     val serverUrl: Flow<String?> = authStore.serverUrl
 
     fun onUsernameChange(value: String) {
-        _state.update { it.copy(username = value, error = null) }
+        _state.update { it.copy(username = value.trim(), error = null) }
     }
 
     fun onPasswordChange(value: String) {
-        _state.update { it.copy(password = value, error = null) }
+        _state.update { it.copy(password = value.trim(), error = null) }
     }
 
     fun onConfirmationChange(value: String) {
-        _state.update { it.copy(confirmation = value, error = null) }
+        _state.update { it.copy(confirmation = value.trim(), error = null) }
     }
 
     fun createAccount() {

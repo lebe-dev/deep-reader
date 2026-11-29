@@ -53,6 +53,18 @@ class SetupViewModelTest {
     }
 
     @Test
+    fun trimsCredentialsAsTheyAreTyped() {
+        viewModel.onUsernameChange("  owner ")
+        viewModel.onPasswordChange(" secret-pass ")
+        viewModel.onConfirmationChange(" secret-pass ")
+
+        val state = viewModel.state.value
+        assertEquals("owner", state.username)
+        assertEquals("secret-pass", state.password)
+        assertEquals("secret-pass", state.confirmation)
+    }
+
+    @Test
     fun requiresAUsername() = runBlocking {
         viewModel.onPasswordChange("secret-pass")
         viewModel.onConfirmationChange("secret-pass")

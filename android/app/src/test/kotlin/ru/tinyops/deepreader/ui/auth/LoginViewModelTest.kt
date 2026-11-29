@@ -59,6 +59,15 @@ class LoginViewModelTest {
     }
 
     @Test
+    fun trimsCredentialsAsTheyAreTyped() {
+        viewModel.onUsernameChange("  eugene ")
+        viewModel.onPasswordChange(" secret-pass ")
+
+        assertEquals("eugene", viewModel.state.value.username)
+        assertEquals("secret-pass", viewModel.state.value.password)
+    }
+
+    @Test
     fun prefillsTheLastUsername() = runBlocking {
         devicePrefsStore.setLastLoginUsername("eugene")
 

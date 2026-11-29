@@ -72,11 +72,11 @@ class LoginViewModel @Inject constructor(
     private var prefillApplied = false
 
     fun onUsernameChange(value: String) {
-        _state.update { it.copy(username = value, error = null) }
+        _state.update { it.copy(username = value.trim(), error = null) }
     }
 
     fun onPasswordChange(value: String) {
-        _state.update { it.copy(password = value, error = null) }
+        _state.update { it.copy(password = value.trim(), error = null) }
     }
 
     fun signIn() {
