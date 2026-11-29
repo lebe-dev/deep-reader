@@ -48,7 +48,6 @@ import ru.tinyops.deepreader.core.library.isAudio
 import ru.tinyops.deepreader.core.library.isDiscussion
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticleStatus
-import ru.tinyops.deepreader.ui.components.CoverageBadge
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
 import ru.tinyops.deepreader.ui.theme.motionPolicy
@@ -242,10 +241,6 @@ private fun ArticleMetaRow(article: ArticleMeta, isEnriched: Boolean, isCachedOf
             .padding(top = 8.dp),
         verticalAlignment = Alignment.CenterVertically
     ) {
-        if (isEnriched) {
-            CoverageBadge(coverage = article.enrichmentCoverage)
-        }
-        if (isEnriched) Spacer(Modifier.width(8.dp))
         if (isEnriched && !isCachedOffline) {
             val notCachedDescription = stringResource(R.string.article_not_cached_offline)
             Box(modifier = Modifier.semantics { contentDescription = notCachedDescription }) {

@@ -183,11 +183,6 @@
     <string name="add_error_url_scheme">Only http:// and https:// URLs are allowed.</string>
     <string name="add_error_text_required">Text is required.</string>
 
-    <string name="coverage_badge_percent">%1$d%%</string>
-    <string name="coverage_badge_label">%1$d%% enriched</string>
-    <string name="coverage_badge_low">Only %1$d%% of the text was enriched. The rest may be untranslated.</string>
-    <string name="coverage_badge_full">Text fully enriched.</string>
-
     <string name="markdown_budget_dismiss">Dismiss budget warning</string>
     <string name="markdown_budget_exhausted">markdown.new daily limit reached (%1$d units). New articles use the built-in extractor until the limit resets at UTC midnight.</string>
     <plurals name="markdown_budget_remaining">
