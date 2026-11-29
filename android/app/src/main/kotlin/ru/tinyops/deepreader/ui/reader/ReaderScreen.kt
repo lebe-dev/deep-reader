@@ -7,7 +7,6 @@ import android.content.Intent
 import android.net.Uri
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
-import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -59,9 +58,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
-import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -890,42 +887,50 @@ private fun StatusBody(text: String) {
     )
 }
 
-/** Compact pill of Light, Sepia, and Dark swatches in the reader top bar. */
+/** Single top-bar button that opens a dropdown to pick Light, Sepia, or Dark. */
 @Composable
 private fun ReaderThemeSwitcher(current: ReaderTheme, onSelect: (ReaderTheme) -> Unit, modifier: Modifier = Modifier) {
-    Row(
-        modifier = modifier
-            .clip(CircleShape)
-            .background(MaterialTheme.colorScheme.surfaceContainerHigh)
-            .padding(horizontal = 4.dp, vertical = 3.dp),
-        horizontalArrangement = Arrangement.spacedBy(2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        ReaderTheme.entries.forEach { theme ->
-            val selected = theme == current
-            val label = stringResource(theme.labelRes())
-            val borderColor = if (selected) {
-                MaterialTheme.colorScheme.primary
-            } else {
-                MaterialTheme.colorScheme.outlineVariant
-            }
-            Box(
-                modifier = Modifier
-                    .size(26.dp)
-                    .clip(CircleShape)
-                    .clickable(role = Role.RadioButton) { onSelect(theme) }
-                    .semantics {
-                        contentDescription = label
-                        this.selected = selected
+    var expanded by remember { mutableStateOf(false) }
+    val description = stringResource(R.string.settings_theme_label)
+    Box(modifier = modifier) {
+        IconButton(
+            onClick = { expanded = true },
+            modifier = Modifier.semantics { contentDescription = description }
+        ) {
+            ThemeGlyph(modifier = Modifier.width(18.dp).height(18.dp))
+        }
+        DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+            ReaderTheme.entries.forEach { theme ->
+                val isSelected = theme == current
+                val borderColor = if (isSelected) {
+                    MaterialTheme.colorScheme.primary
+                } else {
+                    MaterialTheme.colorScheme.outlineVariant
+                }
+                DropdownMenuItem(
+                    text = { Text(text = stringResource(theme.labelRes())) },
+                    leadingIcon = {
+                        Box(
+                            modifier = Modifier
+                                .size(18.dp)
+                                .clip(CircleShape)
+                                .background(theme.swatchColor())
+                                .border(
+                                    width = if (isSelected) 2.dp else 1.dp,
+                                    color = borderColor,
+                                    shape = CircleShape
+                                )
+                        )
                     },
-                contentAlignment = Alignment.Center
-            ) {
-                Box(
-                    modifier = Modifier
-                        .size(18.dp)
-                        .clip(CircleShape)
-                        .background(theme.swatchColor())
-                        .border(width = if (selected) 2.dp else 1.dp, color = borderColor, shape = CircleShape)
+                    trailingIcon = if (isSelected) {
+                        { CheckGlyph(modifier = Modifier.width(16.dp).height(16.dp)) }
+                    } else {
+                        null
+                    },
+                    onClick = {
+                        expanded = false
+                        onSelect(theme)
+                    }
                 )
             }
         }

@@ -151,6 +151,54 @@ internal fun EllipsisGlyph(modifier: Modifier = Modifier, tint: Color = LocalCon
     }
 }
 
+/** Theme switcher: a half-filled contrast circle. */
+@Composable
+internal fun ThemeGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.09f
+        val diameter = size.minDimension - stroke
+        val inset = stroke * 0.5f
+        drawCircle(
+            color = tint,
+            radius = diameter * 0.5f,
+            center = Offset(size.width * 0.5f, size.height * 0.5f),
+            style = Stroke(stroke)
+        )
+        drawArc(
+            color = tint,
+            startAngle = -90f,
+            sweepAngle = 180f,
+            useCenter = true,
+            topLeft = Offset(inset, inset),
+            size = Size(diameter, diameter)
+        )
+    }
+}
+
+/** Selection checkmark for active menu items. */
+@Composable
+internal fun CheckGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.11f
+        val width = size.width
+        val height = size.height
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.2f, height * 0.52f),
+            end = Offset(width * 0.42f, height * 0.74f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.42f, height * 0.74f),
+            end = Offset(width * 0.82f, height * 0.28f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
 /** The public page of a published article. */
 @Composable
 internal fun GlobeGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
