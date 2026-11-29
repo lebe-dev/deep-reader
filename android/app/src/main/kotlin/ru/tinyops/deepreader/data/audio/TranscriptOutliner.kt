@@ -166,7 +166,13 @@ class TranscriptOutliner @Inject constructor(
     private fun sectionSchema(): JsonObject = buildJsonObject {
         put("type", "object")
         put("additionalProperties", false)
-        put("required", buildJsonArray { add(JsonPrimitive("start")); add(JsonPrimitive("title")) })
+        put(
+            "required",
+            buildJsonArray {
+                add(JsonPrimitive("start"))
+                add(JsonPrimitive("title"))
+            }
+        )
         put(
             "properties",
             buildJsonObject {

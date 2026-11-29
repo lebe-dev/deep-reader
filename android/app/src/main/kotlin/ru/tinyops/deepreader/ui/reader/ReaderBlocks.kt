@@ -237,7 +237,8 @@ internal fun ReaderOutlineBlock(item: ReaderOutlineItem, onJump: (String) -> Uni
 
 /** The collapsible summary card. */
 @Composable
-internal fun SummaryCardBlock(summary: String, expanded: Boolean, onToggle: () -> Unit) {    Column(
+internal fun SummaryCardBlock(summary: String, expanded: Boolean, onToggle: () -> Unit) {
+    Column(
         modifier = Modifier
             .fillMaxWidth()
             .padding(bottom = BlockSpacing)

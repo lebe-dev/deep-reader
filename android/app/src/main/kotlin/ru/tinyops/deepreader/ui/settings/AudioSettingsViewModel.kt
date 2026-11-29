@@ -30,9 +30,10 @@ data class AudioProviderForm(
     val error: AudioProviderFormError? = null
 ) {
     /** Keeps the write-only key out of any accidental log or crash report. */
-    override fun toString(): String =
-        "AudioProviderForm(baseUrl=$baseUrl, model=$model, outlineModel=$outlineModel, " +
-            "apiKey=<redacted>, error=$error)"
+    override fun toString(): String = buildString {
+        append("AudioProviderForm(baseUrl=$baseUrl, model=$model, outlineModel=$outlineModel, ")
+        append("apiKey=<redacted>, error=$error)")
+    }
 }
 
 /** Why the provider form cannot be submitted. */
