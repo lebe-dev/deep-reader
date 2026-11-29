@@ -22,11 +22,10 @@ import ru.tinyops.deepreader.core.serialization.TimestampUtils
 /** Read-only deployment configuration from the last sync. */
 @Composable
 internal fun ServerSettingsSection(state: SettingsUiState, modifier: Modifier = Modifier) {
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_server_title),
-            description = stringResource(R.string.settings_server_description)
-        )
+    SettingsSectionScaffold(
+        modifier = modifier,
+        description = stringResource(R.string.settings_server_description)
+    ) {
         val info = state.serverInfo
         if (info == null) {
             SettingsGroupCard {

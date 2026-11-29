@@ -32,8 +32,8 @@ import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
  * Account and server controls in server mode, the standalone notice in local
  * mode, and the shared offline image prefetch toggles in both modes.
  *
- * The mode switch actions are events: the settings screen hosts the dialogs and
- * the view model runs the migration.
+ * The mode switch actions are events: the device section page hosts the dialogs
+ * and the view model runs the migration.
  */
 @Composable
 internal fun DeviceSettingsSection(
@@ -42,11 +42,10 @@ internal fun DeviceSettingsSection(
     modifier: Modifier = Modifier
 ) {
     val local = state.mode == AppMode.LOCAL
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_device_title),
-            description = stringResource(R.string.settings_device_description)
-        )
+    SettingsSectionScaffold(
+        modifier = modifier,
+        description = stringResource(R.string.settings_device_description)
+    ) {
         if (local) {
             StandaloneCard(onEvent = onEvent)
         } else {

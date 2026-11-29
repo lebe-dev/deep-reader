@@ -138,6 +138,61 @@ fun ThemeGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.cu
     }
 }
 
+/** Back arrow used by detail pages. */
+@Composable
+fun BackGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.09f
+        val width = size.width
+        val height = size.height
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.2f, height * 0.5f),
+            end = Offset(width * 0.82f, height * 0.5f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.2f, height * 0.5f),
+            end = Offset(width * 0.44f, height * 0.26f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.2f, height * 0.5f),
+            end = Offset(width * 0.44f, height * 0.74f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** Trailing marker of a row that opens another page. */
+@Composable
+fun ChevronGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.1f
+        val width = size.width
+        val height = size.height
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.36f, height * 0.22f),
+            end = Offset(width * 0.64f, height * 0.5f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(width * 0.64f, height * 0.5f),
+            end = Offset(width * 0.36f, height * 0.78f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
 /** Trailing mark of the selected theme entry. */
 @Composable
 fun CheckGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {

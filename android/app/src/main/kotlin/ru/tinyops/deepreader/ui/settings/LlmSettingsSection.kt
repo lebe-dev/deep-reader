@@ -51,11 +51,10 @@ fun LlmSettingsSection(modifier: Modifier = Modifier, viewModel: LlmSettingsView
 
     var deleteTarget by remember { mutableStateOf<LlmProvider?>(null) }
 
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_llm_title),
-            description = stringResource(R.string.settings_llm_description)
-        )
+    SettingsSectionScaffold(
+        modifier = modifier,
+        description = stringResource(R.string.settings_llm_description)
+    ) {
         state.notice?.let { notice ->
             LlmNoticeBanner(notice = notice, onDismiss = { onEvent(LlmSettingsEvent.DismissNotice) })
         }

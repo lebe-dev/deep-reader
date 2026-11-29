@@ -31,11 +31,10 @@ internal fun ReadingSettingsSection(
     onEvent: (SettingsEvent) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_reading_title),
-            description = stringResource(R.string.settings_reading_description)
-        )
+    SettingsSectionScaffold(
+        modifier = modifier,
+        description = stringResource(R.string.settings_reading_description)
+    ) {
         val settings = state.settings
         ReaderFontPicker(
             selected = state.devicePrefs.readerFont,

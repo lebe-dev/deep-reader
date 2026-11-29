@@ -48,11 +48,10 @@ fun AudioSettingsSection(modifier: Modifier = Modifier, viewModel: AudioSettings
         state.notice?.let { notice ->
             AudioNoticeBanner(notice = notice, onDismiss = { onEvent(AudioSettingsEvent.DismissNotice) })
         }
-        SettingsSectionScaffold(modifier = Modifier.weight(1f)) {
-            SettingsSectionHeader(
-                title = stringResource(R.string.settings_audio_title),
-                description = stringResource(R.string.settings_audio_description)
-            )
+        SettingsSectionScaffold(
+            modifier = Modifier.weight(1f),
+            description = stringResource(R.string.settings_audio_description)
+        ) {
             ProviderCard(state = state, onEvent = onEvent)
             TranscriptOptionsCard(config = state.config, onEvent = onEvent)
             ExtractorCard(state = state, onEvent = onEvent)

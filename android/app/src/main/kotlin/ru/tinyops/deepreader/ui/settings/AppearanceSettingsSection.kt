@@ -34,11 +34,10 @@ internal fun AppearanceSettingsSection(
     onEvent: (SettingsEvent) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_appearance_title),
-            description = stringResource(R.string.settings_appearance_description)
-        )
+    SettingsSectionScaffold(
+        modifier = modifier,
+        description = stringResource(R.string.settings_appearance_description)
+    ) {
         SettingsGroupCard {
             SettingsLabel(stringResource(R.string.settings_theme_label))
             SettingsChoiceChips(

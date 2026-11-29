@@ -1,67 +1,58 @@
 package ru.tinyops.deepreader.ui.settings
 
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
-import androidx.compose.material3.ExperimentalMaterial3Api
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.PrimaryScrollableTabRow
-import androidx.compose.material3.Tab
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
-import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
-import androidx.compose.runtime.mutableLongStateOf
-import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
+import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import androidx.hilt.navigation.compose.hiltViewModel
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.ui.navigation.ChevronGlyph
 
 /**
- * The settings hub: a scrollable row of section tabs with the selected section
- * below it. Every section reads the same snapshot, so switching tabs never
- * reloads or loses an unsaved choice.
+ * The settings hub: groups of sections, each row opening the section page.
  *
- * The tab list follows the operation mode: a standalone install hides the
- * public pages, security, and server sections. [initialSection] lets a caller
- * open a specific tab, for example the model settings behind a missing provider.
- * The mode switch dialogs are hosted here so they survive tab changes.
+ * The listed groups follow the operation mode: a standalone install hides the
+ * server group entirely.
  */
-@OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun SettingsScreen(
+    onOpenSection: (SettingsSection) -> Unit,
     modifier: Modifier = Modifier,
-    initialSection: SettingsSection = SettingsSection.READING,
-    sectionRequestId: Long = 0L,
-    viewModel: SettingsViewModel = hiltViewModel()
+    viewModel: SettingsHubViewModel = hiltViewModel()
 ) {
-    val state by viewModel.state.collectAsStateWithLifecycle()
-    val modeSwitch by viewModel.modeSwitchState.collectAsStateWithLifecycle()
-    val sections = remember(state.mode) { settingsSectionsFor(state.mode) }
-    var selectedName by rememberSaveable { mutableStateOf(initialSection.name) }
-    var handledRequestId by rememberSaveable { mutableLongStateOf(sectionRequestId) }
-    val selectedIndex = sections.indexOfFirst { it.name == selectedName }.coerceAtLeast(0)
-    LaunchedEffect(initialSection, sectionRequestId) {
-        if (sectionRequestId != handledRequestId) {
-            selectedName = initialSection.name
-            handledRequestId = sectionRequestId
-        }
-    }
-    LaunchedEffect(sections) {
-        if (sections.none { it.name == selectedName }) selectedName = SettingsSection.READING.name
+    val mode by viewModel.mode.collectAsStateWithLifecycle()
+    val groups = remember(mode) {
+        SettingsGroup.entries
+            .map { group -> group to settingsSectionsIn(group, mode) }
+            .filterNot { (_, sections) -> sections.isEmpty() }
     }
 
-    Column(modifier = modifier.fillMaxSize()) {
-        Column(
-            modifier = Modifier.fillMaxWidth().padding(start = 16.dp, end = 16.dp, top = 12.dp, bottom = 8.dp)
-        ) {
+    Column(
+        modifier = modifier
+            .fillMaxSize()
+            .verticalScroll(rememberScrollState())
+            .padding(horizontal = 16.dp, vertical = 16.dp),
+        verticalArrangement = Arrangement.spacedBy(20.dp)
+    ) {
+        Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
             Text(text = stringResource(R.string.settings_title), style = MaterialTheme.typography.headlineSmall)
             Text(
                 text = stringResource(R.string.settings_description),
@@ -69,45 +60,61 @@ fun SettingsScreen(
                 color = MaterialTheme.colorScheme.onSurfaceVariant
             )
         }
-        PrimaryScrollableTabRow(selectedTabIndex = selectedIndex) {
-            sections.forEach { section ->
-                Tab(
-                    selected = section.name == selectedName,
-                    onClick = { selectedName = section.name },
-                    text = { Text(text = stringResource(section.labelRes)) }
-                )
-            }
+        groups.forEach { (group, sections) ->
+            SettingsHubGroup(
+                group = group,
+                sections = sections,
+                onOpenSection = onOpenSection
+            )
         }
-        val notice = state.notice
-        if (notice != null) {
-            SettingsNoticeBanner(notice = notice, onDismiss = { viewModel.onEvent(SettingsEvent.DismissNotice) })
-        }
-        SettingsSectionContent(
-            section = sections.getOrElse(selectedIndex) { SettingsSection.READING },
-            state = state,
-            onEvent = viewModel::onEvent,
-            modifier = Modifier.weight(1f)
-        )
     }
-    ModeSwitchDialogs(state = modeSwitch, onEvent = viewModel::onModeSwitchEvent)
 }
 
 @Composable
-private fun SettingsSectionContent(
-    section: SettingsSection,
-    state: SettingsUiState,
-    onEvent: (SettingsEvent) -> Unit,
-    modifier: Modifier = Modifier
+private fun SettingsHubGroup(
+    group: SettingsGroup,
+    sections: List<SettingsSection>,
+    onOpenSection: (SettingsSection) -> Unit
 ) {
-    when (section) {
-        SettingsSection.READING -> ReadingSettingsSection(state, onEvent, modifier)
-        SettingsSection.APPEARANCE -> AppearanceSettingsSection(state, onEvent, modifier)
-        SettingsSection.LLM -> LlmSettingsSection(modifier)
-        SettingsSection.AUDIO -> AudioSettingsSection(modifier)
-        SettingsSection.PUBLIC_PAGES -> PublicPagesSettingsSection(state, onEvent, modifier)
-        SettingsSection.SECURITY -> SecuritySettingsSection(modifier)
-        SettingsSection.DEVICE -> DeviceSettingsSection(state = state, onEvent = onEvent, modifier = modifier)
-        SettingsSection.STORAGE -> StorageSettingsSection(state, onEvent, modifier)
-        SettingsSection.SERVER -> ServerSettingsSection(state, modifier)
+    Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+        Text(
+            text = stringResource(group.titleRes),
+            style = MaterialTheme.typography.titleSmall,
+            color = MaterialTheme.colorScheme.primary
+        )
+        SettingsGroupCard {
+            sections.forEach { section ->
+                SettingsHubRow(section = section, onClick = { onOpenSection(section) })
+            }
+        }
+    }
+}
+
+@Composable
+private fun SettingsHubRow(section: SettingsSection, onClick: () -> Unit) {
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .clip(RoundedCornerShape(8.dp))
+            .clickable(onClick = onClick)
+            .padding(vertical = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(12.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        Column(
+            modifier = Modifier.weight(1f),
+            verticalArrangement = Arrangement.spacedBy(2.dp)
+        ) {
+            Text(text = stringResource(section.labelRes), style = MaterialTheme.typography.bodyLarge)
+            Text(
+                text = stringResource(section.summaryRes),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant
+            )
+        }
+        ChevronGlyph(
+            modifier = Modifier.size(20.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }

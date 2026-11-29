@@ -55,30 +55,6 @@ import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 import ru.tinyops.deepreader.ui.components.utf8ByteCount
 import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
 
-/** Sections of the settings hub, in display order. */
-enum class SettingsSection {
-    READING,
-    APPEARANCE,
-    LLM,
-    AUDIO,
-    PUBLIC_PAGES,
-    SECURITY,
-    DEVICE,
-    STORAGE,
-    SERVER
-}
-
-/** Hidden sections that only make sense against a server. */
-internal val ServerOnlySettingsSections = setOf(
-    SettingsSection.PUBLIC_PAGES,
-    SettingsSection.SECURITY,
-    SettingsSection.SERVER
-)
-
-/** The tabs a mode offers; a standalone install hides every server-only one. */
-internal fun settingsSectionsFor(mode: AppMode): List<SettingsSection> =
-    SettingsSection.entries.filterNot { mode == AppMode.LOCAL && it in ServerOnlySettingsSections }
-
 /** On-device cache measurements shown in the storage section. */
 data class StorageMetrics(
     val articles: Int = 0,
@@ -115,7 +91,7 @@ enum class SettingsInput {
     BOT_WALL_SIGNATURES
 }
 
-/** Short feedback line shown under the hub tabs. */
+/** Short feedback line shown at the top of a settings section. */
 sealed interface SettingsNotice {
     data object SettingsSaved : SettingsNotice
     data object SyncCompleted : SettingsNotice
@@ -138,7 +114,7 @@ sealed interface SettingsNotice {
     data class InvalidInput(val input: SettingsInput) : SettingsNotice
 }
 
-/** What the settings hub renders. */
+/** What a synced settings section renders. */
 data class SettingsUiState(
     val settings: Settings? = null,
     val serverInfo: ServerInfo? = null,
@@ -156,11 +132,11 @@ data class SettingsUiState(
     val syncing: Boolean = false,
     val task: SettingsTask? = null,
     val notice: SettingsNotice? = null,
-    /** How the install gets its data; standalone hides the server-only tabs. */
+    /** How the install gets its data; standalone hides the server-only sections. */
     val mode: AppMode = AppMode.UNCONFIGURED
 )
 
-/** Every user action the hub and its sections can raise. */
+/** Every user action a settings section can raise. */
 sealed interface SettingsEvent {
     sealed interface Reading : SettingsEvent {
         data class SetCefrLevel(val level: String) : Reading

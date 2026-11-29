@@ -2,6 +2,7 @@
 <resources>
     <string name="settings_title">Settings</string>
     <string name="settings_description">Manage your reading preferences and device configuration.</string>
+    <string name="settings_back">Back</string>
     <string name="settings_loading">Loading settings...</string>
     <string name="settings_unavailable">Settings have not synced yet. Connect and sync to load them.</string>
     <string name="settings_notice_dismiss">Dismiss</string>
@@ -29,7 +30,21 @@
     <string name="settings_tab_storage">Storage</string>
     <string name="settings_tab_server">Server</string>
 
-    <string name="settings_reading_title">Reading</string>
+    <string name="settings_group_reader">Reading experience</string>
+    <string name="settings_group_translation">Translation</string>
+    <string name="settings_group_device">This device</string>
+    <string name="settings_group_server">Connected server</string>
+
+    <string name="settings_summary_reading">Language level, vocabulary assistance, and enrichment.</string>
+    <string name="settings_summary_appearance">Theme, typography, and spacing of the reader.</string>
+    <string name="settings_summary_llm">Model providers, prompts, and enrichment stages.</string>
+    <string name="settings_summary_audio">Whisper provider for on-device video transcription.</string>
+    <string name="settings_summary_public">Lifetime of shared article links.</string>
+    <string name="settings_summary_security">Passkeys registered for this account.</string>
+    <string name="settings_summary_device">Account, server address, and background sync.</string>
+    <string name="settings_summary_storage">Cache usage, offline downloads, and backups.</string>
+    <string name="settings_summary_server">Deployment configuration from the last sync.</string>
+
     <string name="settings_reading_description">Configure your language level and enrichment preferences.</string>
     <string name="settings_reader_font">Reader font</string>
     <string name="settings_reader_font_hint">Font used in the article reader. Stored locally on this device.</string>
@@ -56,7 +71,6 @@
     <string name="settings_action_save">Save</string>
     <string name="settings_action_reset_default">Reset to default</string>
 
-    <string name="settings_appearance_title">Appearance</string>
     <string name="settings_appearance_description">Tune how the article reader looks. Font size and spacing sync across your devices.</string>
     <string name="settings_theme_label">Theme</string>
     <string name="settings_font_size">Font size</string>
@@ -80,7 +94,6 @@
     <string name="settings_preview">Preview</string>
     <string name="settings_preview_sample">The quick brown fox jumps over the lazy dog. Reading should feel comfortable, neither cramped nor sprawling, so your eyes glide from line to line without effort.</string>
 
-    <string name="settings_public_title">Public Pages</string>
     <string name="settings_public_description">Share a translated article under a link that anyone can open and that stops working on its own.</string>
     <string name="settings_public_ttl">Link lifetime in hours</string>
     <string name="settings_public_ttl_hint_expires">New links expire after %1$s and then stop working.</string>
@@ -88,7 +101,6 @@
     <string name="settings_public_ttl_hint_change">Changing this only affects links you create from now on. Links already shared keep their lifetime.</string>
     <string name="settings_public_privacy">A published page carries only the translated text, its title and description. It never includes reading progress, vocabulary, or account data.</string>
 
-    <string name="settings_device_title">Device Setup</string>
     <string name="settings_device_description">Connect this device to your Deep Reader server.</string>
     <string name="settings_account_signed_in">Signed in as %1$s</string>
     <string name="settings_account_unknown">Your account</string>
@@ -118,7 +130,6 @@
     <string name="settings_confirm_clear">Clear cache</string>
     <string name="settings_confirm_resync">Resync</string>
 
-    <string name="settings_storage_title">Storage</string>
     <string name="settings_storage_description">See how much space the offline library uses and rebuild it when needed.</string>
     <string name="settings_storage_articles">Cached articles</string>
     <string name="settings_storage_bodies">Cached article bodies</string>
@@ -131,7 +142,6 @@
     <string name="settings_storage_resync_hint">Clears the sync cursor so the next sync downloads the whole library.</string>
     <string name="settings_storage_not_measured">Not measured yet</string>
 
-    <string name="settings_server_title">Server</string>
     <string name="settings_server_description">Deployment configuration from the server. Secrets are not shown.</string>
     <string name="settings_server_empty">No server snapshot yet. Sync once to load it.</string>
     <string name="settings_server_last_synced">Last synced %1$s</string>
@@ -144,9 +154,7 @@
     <string name="settings_server_group_logging">Logging</string>
     <string name="settings_server_group_sentry">Sentry</string>
 
-    <string name="settings_llm_title">LLM</string>
     <string name="settings_llm_description">Manage translation providers, the active model, and the prompts.</string>
-    <string name="settings_security_title">Security</string>
     <string name="settings_security_description">Register and manage passkeys for this account.</string>
     <string name="settings_stub_body">This section is not available in this build yet.</string>
 </resources>

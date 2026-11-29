@@ -45,11 +45,10 @@ internal fun StorageSettingsSection(
     ) { uri -> if (uri != null) onEvent(SettingsEvent.Storage.InspectBackup(uri)) }
     LaunchedEffect(Unit) { onEvent(SettingsEvent.Storage.Refresh) }
 
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_storage_title),
-            description = stringResource(R.string.settings_storage_description)
-        )
+    SettingsSectionScaffold(
+        modifier = modifier,
+        description = stringResource(R.string.settings_storage_description)
+    ) {
         StorageMetricsCard(state)
         BackupCard(
             state = state,

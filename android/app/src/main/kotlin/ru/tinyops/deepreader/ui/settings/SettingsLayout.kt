@@ -18,29 +18,26 @@ import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ru.tinyops.deepreader.R
 
-/** Scrollable frame shared by every settings section. */
+/** Scrollable frame shared by every settings section, with its one-line description. */
 @Composable
-internal fun SettingsSectionScaffold(modifier: Modifier = Modifier, content: @Composable ColumnScope.() -> Unit) {
+internal fun SettingsSectionScaffold(
+    modifier: Modifier = Modifier,
+    description: String,
+    content: @Composable ColumnScope.() -> Unit
+) {
     Column(
         modifier = modifier
             .fillMaxSize()
             .verticalScroll(rememberScrollState())
             .padding(horizontal = 16.dp, vertical = 16.dp),
-        verticalArrangement = Arrangement.spacedBy(16.dp),
-        content = content
-    )
-}
-
-/** Title and one-line description at the top of a section. */
-@Composable
-internal fun SettingsSectionHeader(title: String, description: String) {
-    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
-        Text(text = title, style = MaterialTheme.typography.titleLarge)
+        verticalArrangement = Arrangement.spacedBy(16.dp)
+    ) {
         Text(
             text = description,
             style = MaterialTheme.typography.bodyMedium,
             color = MaterialTheme.colorScheme.onSurfaceVariant
         )
+        content()
     }
 }
 

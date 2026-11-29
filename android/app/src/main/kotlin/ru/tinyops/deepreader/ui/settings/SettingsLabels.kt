@@ -24,6 +24,30 @@ internal val SettingsSection.labelRes: Int
         SettingsSection.SERVER -> R.string.settings_tab_server
     }
 
+/** One-line hint shown under the section name on the hub. */
+@get:StringRes
+internal val SettingsSection.summaryRes: Int
+    get() = when (this) {
+        SettingsSection.READING -> R.string.settings_summary_reading
+        SettingsSection.APPEARANCE -> R.string.settings_summary_appearance
+        SettingsSection.LLM -> R.string.settings_summary_llm
+        SettingsSection.AUDIO -> R.string.settings_summary_audio
+        SettingsSection.PUBLIC_PAGES -> R.string.settings_summary_public
+        SettingsSection.SECURITY -> R.string.settings_summary_security
+        SettingsSection.DEVICE -> R.string.settings_summary_device
+        SettingsSection.STORAGE -> R.string.settings_summary_storage
+        SettingsSection.SERVER -> R.string.settings_summary_server
+    }
+
+@get:StringRes
+internal val SettingsGroup.titleRes: Int
+    get() = when (this) {
+        SettingsGroup.READER -> R.string.settings_group_reader
+        SettingsGroup.TRANSLATION -> R.string.settings_group_translation
+        SettingsGroup.DEVICE -> R.string.settings_group_device
+        SettingsGroup.SERVER -> R.string.settings_group_server
+    }
+
 @get:StringRes
 internal val AudioProviderPreset.labelRes: Int
     get() = when (this) {

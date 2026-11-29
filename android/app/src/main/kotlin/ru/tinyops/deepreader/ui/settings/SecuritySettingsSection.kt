@@ -54,11 +54,10 @@ fun SecuritySettingsSection(modifier: Modifier = Modifier, viewModel: SecuritySe
     var renameValue by remember { mutableStateOf("") }
     var revokeTarget by remember { mutableStateOf<PasskeyInfo?>(null) }
 
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_security_title),
-            description = stringResource(R.string.settings_security_description)
-        )
+    SettingsSectionScaffold(
+        modifier = modifier,
+        description = stringResource(R.string.settings_security_description)
+    ) {
         state.notice?.let { notice ->
             SecurityNoticeBanner(notice = notice, onDismiss = viewModel::dismissNotice)
         }

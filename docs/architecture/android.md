@@ -236,11 +236,11 @@ Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Basker
 
 ## Settings
 
-`SettingsScreen` shows a scrollable tab row whose sections follow the operation mode: a standalone install hides the public pages, security, and server tabs. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
+`SettingsScreen` is a hub of grouped section rows; each row opens its section as a separate page with a back arrow. The groups follow the operation mode: a standalone install hides the connected server group entirely. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
 
 - **Model**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a test-connection action and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
 - **Audio**: the Whisper provider (presets, base URL, model, outline model, API key, test connection), transcript language, timestamp links, and the Wi-Fi-only option, plus the installed yt-dlp version with a one-tap update. The section appears in both modes because the audio config is device-scoped.
-- **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles in both. Both modes host the mode switch dialogs.
+- **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles in both. The page hosts the mode switch dialogs.
 - **Storage**: cache metrics (articles, bodies, pending writes, database, images, audio), the ZIP export and import card, and the maintenance actions. In standalone mode the cache action clears the image and audio caches only, because the cached bodies are the library itself; temporary audio of a transcription that is running right now is left untouched.
 
 The library status line follows the mode: server mode shows the sync state, local mode shows processing progress, the offline queue, or a missing-provider hint that opens the model section.

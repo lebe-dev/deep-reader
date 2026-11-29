@@ -15,11 +15,10 @@ internal fun PublicPagesSettingsSection(
     onEvent: (SettingsEvent) -> Unit,
     modifier: Modifier = Modifier
 ) {
-    SettingsSectionScaffold(modifier = modifier) {
-        SettingsSectionHeader(
-            title = stringResource(R.string.settings_public_title),
-            description = stringResource(R.string.settings_public_description)
-        )
+    SettingsSectionScaffold(
+        modifier = modifier,
+        description = stringResource(R.string.settings_public_description)
+    ) {
         val settings = state.settings
         if (settings == null) {
             SettingsLoadingCard()

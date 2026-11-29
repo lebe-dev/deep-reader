@@ -18,10 +18,7 @@ import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.key
-import androidx.compose.runtime.mutableLongStateOf
 import androidx.compose.runtime.remember
-import androidx.compose.runtime.saveable.rememberSaveable
-import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
@@ -45,7 +42,6 @@ import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.connect.ConnectScreen
 import ru.tinyops.deepreader.ui.library.LibraryScreen
 import ru.tinyops.deepreader.ui.reader.ReaderScreen
-import ru.tinyops.deepreader.ui.settings.SettingsScreen
 import ru.tinyops.deepreader.ui.settings.SettingsSection
 import ru.tinyops.deepreader.ui.words.WordsScreen
 
@@ -92,10 +88,8 @@ private fun RootGraph(
     modifier: Modifier = Modifier
 ) {
     val navController = rememberNavController()
-    var settingsRequestCounter by rememberSaveable { mutableLongStateOf(0L) }
-    val openSettingsSection: (String?) -> Unit = { section ->
-        settingsRequestCounter += 1L
-        navController.navigate(SettingsRoute(section = section, requestId = settingsRequestCounter)) {
+    val openSettingsSection: (SettingsSection?) -> Unit = { section ->
+        navController.navigate(section?.let { SettingsSectionRoute(it.name) } ?: SettingsRoute) {
             popUpTo<LibraryRoute> { saveState = true }
             launchSingleTop = true
         }
@@ -120,8 +114,8 @@ private fun RootGraph(
             ) { padding ->
                 LibraryScreen(
                     onOpenArticle = { articleId -> navController.navigate(ReaderRoute(articleId)) },
-                    onOpenModelSettings = { openSettingsSection(SettingsSection.LLM.name) },
-                    onOpenAudioSettings = { openSettingsSection(SettingsSection.AUDIO.name) },
+                    onOpenModelSettings = { openSettingsSection(SettingsSection.LLM) },
+                    onOpenAudioSettings = { openSettingsSection(SettingsSection.AUDIO) },
                     modifier = Modifier.padding(padding)
                 )
             }
@@ -139,21 +133,12 @@ private fun RootGraph(
                 )
             }
         }
-        composable<SettingsRoute> { entry ->
-            TopLevelRoute(
-                destination = TopLevelDestination.SETTINGS,
-                navController = navController,
-                theme = theme,
-                onThemeSelected = onThemeSelected
-            ) { padding ->
-                val route = entry.toRoute<SettingsRoute>()
-                SettingsScreen(
-                    initialSection = route.section.toSettingsSection(),
-                    sectionRequestId = route.requestId,
-                    modifier = Modifier.padding(padding)
-                )
-            }
-        }
+        settingsGraph(
+            navController = navController,
+            onOpenSection = openSettingsSection,
+            theme = theme,
+            onThemeSelected = onThemeSelected
+        )
         composable<ReaderRoute> { entry ->
             ReaderScreen(
                 articleId = entry.toRoute<ReaderRoute>().articleId,
@@ -190,7 +175,7 @@ private fun DeepLinkEffect(
     start: AuthDestination,
     deepLink: DeepLink?,
     navController: NavHostController,
-    onOpenSettings: (String?) -> Unit,
+    onOpenSettings: (SettingsSection?) -> Unit,
     onDeepLinkConsumed: () -> Unit
 ) {
     LaunchedEffect(start, deepLink) {
@@ -200,7 +185,7 @@ private fun DeepLinkEffect(
                 launchSingleTop = true
             }
             DeepLink.Library -> navController.navigateToTopLevel(TopLevelDestination.LIBRARY)
-            is DeepLink.Settings -> onOpenSettings(deepLink.section)
+            is DeepLink.Settings -> onOpenSettings(deepLink.section.toSettingsSectionOrNull())
         }
         onDeepLinkConsumed()
     }
@@ -243,7 +228,7 @@ private fun NavGraphBuilder.authGraph(navController: NavHostController) {
 }
 
 @Composable
-private fun TopLevelRoute(
+internal fun TopLevelRoute(
     destination: TopLevelDestination,
     navController: NavHostController,
     theme: ReaderTheme,
@@ -286,7 +271,7 @@ private fun NavHostController.navigateToTopLevel(destination: TopLevelDestinatio
     val route: Any = when (destination) {
         TopLevelDestination.LIBRARY -> LibraryRoute
         TopLevelDestination.WORDS -> WordsRoute
-        TopLevelDestination.SETTINGS -> SettingsRoute()
+        TopLevelDestination.SETTINGS -> SettingsRoute
     }
     navigate(route) {
         popUpTo<LibraryRoute> { saveState = true }
@@ -295,7 +280,6 @@ private fun NavHostController.navigateToTopLevel(destination: TopLevelDestinatio
     }
 }
 
-/** Resolves the optional route argument into a section, defaulting to the first tab. */
-private fun String?.toSettingsSection(): SettingsSection = this
-    ?.let { name -> SettingsSection.entries.firstOrNull { it.name == name } }
-    ?: SettingsSection.READING
+/** Resolves an optional deep link argument into a section. */
+private fun String?.toSettingsSectionOrNull(): SettingsSection? =
+    this?.let { name -> SettingsSection.entries.firstOrNull { it.name == name } }

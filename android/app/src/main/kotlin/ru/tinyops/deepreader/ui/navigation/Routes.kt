@@ -26,11 +26,10 @@ data class ReaderRoute(val articleId: String)
 @Serializable
 data object WordsRoute
 
-/**
- * The settings hub, optionally opened on one section.
- *
- * [section] is the [SettingsSection] name a caller wants to show first, and
- * [requestId] distinguishes repeated jumps to the same section.
- */
+/** The settings hub. */
 @Serializable
-data class SettingsRoute(val section: String? = null, val requestId: Long = 0L)
+data object SettingsRoute
+
+/** One settings section as a page above the hub. */
+@Serializable
+data class SettingsSectionRoute(val section: String)
