@@ -212,7 +212,7 @@ articles/<id>.json     article metadata, payload, progress, folded branches
 
 ## Library
 
-The library list mixes articles, pending adds, and transcription jobs: article cards carry their source, reading progress, and status, a discussion thread shows a comment icon, and an audio transcript shows a headphones icon. A pinned card keeps the pin control before the title, fills its container slightly darker than an ordinary card, and keeps the actions menu as the rightmost element of the header. A partially read card shows the progress bar together with its percentage. A `TranscriptionJobCard` reports a queued, running, failed, or cancelled job with its stage, a progress bar, and Cancel, Retry, and Dismiss actions.
+The library list mixes articles, pending adds, and transcription jobs: article cards carry their source, reading progress, and status, a discussion thread shows a comment icon, and an audio transcript shows a headphones icon. A pinned card keeps the pin control before the title and the actions menu as the rightmost element of the header. A partially read card shows the progress bar together with its percentage. A `TranscriptionJobCard` reports a queued, running, failed, or cancelled job with its stage, a progress bar, and Cancel, Retry, and Dismiss actions.
 
 The filter group appears once the library holds a comment thread or an audio transcript and offers All, Articles, Discussions, and Audio; an active filter whose last record disappeared falls back to All.
 
