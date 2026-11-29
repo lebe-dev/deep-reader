@@ -13,10 +13,8 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Modifier
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
-import androidx.lifecycle.lifecycleScope
 import dagger.hilt.android.AndroidEntryPoint
 import javax.inject.Inject
-import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
@@ -48,10 +46,6 @@ class MainActivity : ComponentActivity() {
                     color = MaterialTheme.colorScheme.background
                 ) {
                     DeepReaderNavHost(
-                        theme = prefs.readerTheme,
-                        onThemeSelected = { readerTheme ->
-                            lifecycleScope.launch { devicePrefsStore.setReaderTheme(readerTheme) }
-                        },
                         deepLink = deepLink,
                         onDeepLinkConsumed = { deepLink = null }
                     )

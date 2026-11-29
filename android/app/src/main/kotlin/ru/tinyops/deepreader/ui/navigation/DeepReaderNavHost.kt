@@ -34,7 +34,6 @@ import androidx.navigation.compose.rememberNavController
 import androidx.navigation.toRoute
 import dagger.hilt.android.EntryPointAccessors
 import ru.tinyops.deepreader.R
-import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.di.TelemetryEntryPoint
 import ru.tinyops.deepreader.ui.auth.LoginScreen
 import ru.tinyops.deepreader.ui.auth.SetupScreen
@@ -55,8 +54,6 @@ import ru.tinyops.deepreader.ui.words.WordsScreen
  */
 @Composable
 fun DeepReaderNavHost(
-    theme: ReaderTheme,
-    onThemeSelected: (ReaderTheme) -> Unit,
     modifier: Modifier = Modifier,
     deepLink: DeepLink? = null,
     onDeepLinkConsumed: () -> Unit = {},
@@ -68,8 +65,6 @@ fun DeepReaderNavHost(
         is AuthGateState.Ready -> key(current.destination) {
             RootGraph(
                 start = current.destination,
-                theme = theme,
-                onThemeSelected = onThemeSelected,
                 deepLink = deepLink,
                 onDeepLinkConsumed = onDeepLinkConsumed,
                 modifier = modifier
@@ -81,8 +76,6 @@ fun DeepReaderNavHost(
 @Composable
 private fun RootGraph(
     start: AuthDestination,
-    theme: ReaderTheme,
-    onThemeSelected: (ReaderTheme) -> Unit,
     deepLink: DeepLink?,
     onDeepLinkConsumed: () -> Unit,
     modifier: Modifier = Modifier
@@ -108,9 +101,7 @@ private fun RootGraph(
         composable<LibraryRoute> {
             TopLevelRoute(
                 destination = TopLevelDestination.LIBRARY,
-                navController = navController,
-                theme = theme,
-                onThemeSelected = onThemeSelected
+                navController = navController
             ) { padding ->
                 LibraryScreen(
                     onOpenArticle = { articleId -> navController.navigate(ReaderRoute(articleId)) },
@@ -123,9 +114,7 @@ private fun RootGraph(
         composable<WordsRoute> {
             TopLevelRoute(
                 destination = TopLevelDestination.WORDS,
-                navController = navController,
-                theme = theme,
-                onThemeSelected = onThemeSelected
+                navController = navController
             ) { padding ->
                 WordsScreen(
                     onOpenArticle = { articleId -> navController.navigate(ReaderRoute(articleId)) },
@@ -135,9 +124,7 @@ private fun RootGraph(
         }
         settingsGraph(
             navController = navController,
-            onOpenSection = openSettingsSection,
-            theme = theme,
-            onThemeSelected = onThemeSelected
+            onOpenSection = openSettingsSection
         )
         composable<ReaderRoute> { entry ->
             ReaderScreen(
@@ -231,15 +218,11 @@ private fun NavGraphBuilder.authGraph(navController: NavHostController) {
 internal fun TopLevelRoute(
     destination: TopLevelDestination,
     navController: NavHostController,
-    theme: ReaderTheme,
-    onThemeSelected: (ReaderTheme) -> Unit,
     content: @Composable (PaddingValues) -> Unit
 ) {
     AppScaffold(
         selected = destination,
         onSelect = { target -> navController.navigateToTopLevel(target) },
-        theme = theme,
-        onThemeSelected = onThemeSelected,
         content = content
     )
 }

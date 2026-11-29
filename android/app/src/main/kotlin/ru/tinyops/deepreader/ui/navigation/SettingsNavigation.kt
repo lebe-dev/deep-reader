@@ -6,7 +6,6 @@ import androidx.navigation.NavGraphBuilder
 import androidx.navigation.NavHostController
 import androidx.navigation.compose.composable
 import androidx.navigation.toRoute
-import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.ui.settings.SettingsScreen
 import ru.tinyops.deepreader.ui.settings.SettingsSection
 import ru.tinyops.deepreader.ui.settings.SettingsSectionScreen
@@ -14,16 +13,12 @@ import ru.tinyops.deepreader.ui.settings.SettingsSectionScreen
 /** Registers the settings hub and one page for every section. */
 internal fun NavGraphBuilder.settingsGraph(
     navController: NavHostController,
-    onOpenSection: (SettingsSection?) -> Unit,
-    theme: ReaderTheme,
-    onThemeSelected: (ReaderTheme) -> Unit
+    onOpenSection: (SettingsSection?) -> Unit
 ) {
     composable<SettingsRoute> {
         TopLevelRoute(
             destination = TopLevelDestination.SETTINGS,
-            navController = navController,
-            theme = theme,
-            onThemeSelected = onThemeSelected
+            navController = navController
         ) { padding ->
             SettingsScreen(
                 onOpenSection = { section -> onOpenSection(section) },

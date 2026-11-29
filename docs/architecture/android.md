@@ -77,7 +77,7 @@ The vocabulary normalization test reads `../internal/vocab/testdata/normalize_go
 
 Navigation uses typed Compose routes (`ui/navigation/Routes.kt`): Connect, Setup, Login, Library, Reader, Words, and Settings. `SettingsRoute` carries an optional section name, so a hint can open a specific section. A `deepreader://settings/<section>` link opens the same hub from outside the app, which the library and the share sheet use to send the user straight to the audio provider settings when no Whisper provider is configured.
 
-`AppScaffold` provides a bottom `NavigationBar` on compact widths and a `NavigationRail` on medium and expanded widths, with a top app bar carrying the app mark and the quick theme switcher.
+`AppScaffold` provides a bottom `NavigationBar` on compact widths and a `NavigationRail` on medium and expanded widths. Each page renders its own header; the theme is chosen in the Appearance settings section.
 
 ## Data Layer
 
