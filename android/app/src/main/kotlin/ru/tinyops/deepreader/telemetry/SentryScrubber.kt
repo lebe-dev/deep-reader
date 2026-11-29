@@ -30,8 +30,10 @@ object SentryScrubber {
     private val EMAIL_PATTERN = Regex("""[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}""")
 
     private val SENSITIVE_KEYS = setOf(
+        "answer",
         "audio",
         "body",
+        "chat",
         "content",
         "context",
         "cookie",
@@ -39,11 +41,15 @@ object SentryScrubber {
         "email",
         "ip",
         "ipaddress",
+        "message",
+        "messages",
         "password",
         "payload",
         "prompt",
         "query",
         "querystring",
+        "question",
+        "quote",
         "raw",
         "text",
         "token",

@@ -5,7 +5,12 @@ import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.TimeUnit
 import javax.inject.Inject
 import javax.inject.Singleton
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.Dispatchers
+import kotlinx.coroutines.awaitCancellation
+import kotlinx.coroutines.currentCoroutineContext
+import kotlinx.coroutines.ensureActive
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
 import kotlinx.serialization.SerializationException
 import kotlinx.serialization.json.Json
@@ -14,6 +19,8 @@ import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
 import okhttp3.Response
+import okio.BufferedSource
+import ru.tinyops.deepreader.core.enrich.ChatPromptTurn
 import ru.tinyops.deepreader.core.enrich.Prompt
 import ru.tinyops.deepreader.core.enrich.PromptBuilder
 import ru.tinyops.deepreader.core.enrich.TokenSpan
@@ -95,6 +102,10 @@ class ChatCompletionsClient @Inject constructor(
     private val json: Json
 ) {
     private val httpClient = client
+    private val streamClient = client.newBuilder()
+        .callTimeout(0, TimeUnit.SECONDS)
+        .readTimeout(STREAM_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .build()
     private val clients = ConcurrentHashMap<Int, OkHttpClient>()
     private val noTemperatureModels = ConcurrentHashMap.newKeySet<String>()
 
@@ -199,6 +210,27 @@ class ChatCompletionsClient @Inject constructor(
             messages = listOf(ChatMessageDto(role = "user", content = CONNECTION_TEST_PROMPT))
         )
         return chat(connection, request, timeoutSeconds()).model
+    }
+
+    /**
+     * Streams a multi-turn Q&A completion in standalone mode, invoking [onDelta]
+     * for each text fragment as it arrives.
+     */
+    suspend fun streamChat(
+        turns: List<ChatPromptTurn>,
+        settings: Settings,
+        onDelta: suspend (String) -> Unit
+    ): CompletionResult<String> {
+        val connection = requireConnection(null)
+        val model = connection.model.ifBlank { settings.llmModel }
+        if (model.isBlank()) throw ChatError.NoActiveProviderError()
+        val request = ChatRequestDto(
+            model = model,
+            messages = turns.map { ChatMessageDto(role = it.role, content = it.content) },
+            stream = true,
+            temperature = CHAT_TEMPERATURE.takeUnless { isTemperatureUnsupported(connection, model) }
+        )
+        return streamWithTemperatureRetry(connection, request, onDelta)
     }
 
     // ---------------------------------------------------------------------
@@ -406,6 +438,145 @@ class ChatCompletionsClient @Inject constructor(
 
     private fun temperatureKey(connection: ProviderConnection, model: String): String =
         connection.baseUrl + "\u0000" + model
+
+    private suspend fun streamWithTemperatureRetry(
+        connection: ProviderConnection,
+        request: ChatRequestDto,
+        onDelta: suspend (String) -> Unit
+    ): CompletionResult<String> {
+        if (request.temperature == null) {
+            return executeStream(connection, request, onDelta)
+        }
+        var emittedAny = false
+        return try {
+            executeStream(connection, request) { delta ->
+                emittedAny = true
+                onDelta(delta)
+            }
+        } catch (error: ChatError.ApiError) {
+            if (emittedAny || !isTemperatureRejection(error)) throw error
+            markTemperatureUnsupported(connection, request.model)
+            executeStream(connection, request.copy(temperature = null), onDelta)
+        }
+    }
+
+    private suspend fun executeStream(
+        connection: ProviderConnection,
+        request: ChatRequestDto,
+        onDelta: suspend (String) -> Unit
+    ): CompletionResult<String> = withContext(Dispatchers.IO) {
+        val payload = json.encodeToString(ChatRequestDto.serializer(), request)
+            .toRequestBody(JSON_MEDIA_TYPE)
+        val builder = Request.Builder()
+            .url(connection.chatCompletionsUrl())
+            .header("Accept", "text/event-stream")
+            .post(payload)
+        connection.apiKey?.takeIf { it.isNotBlank() }?.let { key ->
+            builder.header("Authorization", "Bearer $key")
+        }
+        val call = streamClient.newCall(builder.build())
+        var completed = false
+        val cancelWatcher = launch(start = CoroutineStart.UNDISPATCHED) {
+            try {
+                awaitCancellation()
+            } finally {
+                if (!completed) call.cancel()
+            }
+        }
+        try {
+            val response = try {
+                call.execute()
+            } catch (error: IOException) {
+                currentCoroutineContext().ensureActive()
+                throw ChatError.TransportError(error)
+            }
+            val result = response.use { readStreamCompletion(it, request.model, onDelta) }
+            completed = true
+            result
+        } finally {
+            cancelWatcher.cancel()
+        }
+    }
+
+    private suspend fun readStreamCompletion(
+        response: Response,
+        model: String,
+        onDelta: suspend (String) -> Unit
+    ): CompletionResult<String> {
+        if (response.code !in 200..299) {
+            val bytes = response.body?.readLimited(MAX_RESPONSE_BYTES) ?: ByteArray(0)
+            throw ChatError.ApiError(response.code, errorSnippet(bytes))
+        }
+        val contentType = response.header("Content-Type").orEmpty().lowercase()
+        if ("application/json" in contentType) {
+            val completion = decodeCompletion(readResponseBytes(response), model)
+            if (completion.content.isNotEmpty()) onDelta(completion.content)
+            return CompletionResult(completion.content, completion.usage, completion.model)
+        }
+        val source = response.body?.source()
+            ?: throw ChatError.DecodeError("", "Empty stream body", transient = true)
+        return consumeSseSource(source, model, onDelta)
+    }
+
+    private suspend fun consumeSseSource(
+        source: BufferedSource,
+        model: String,
+        onDelta: suspend (String) -> Unit
+    ): CompletionResult<String> = try {
+        drainSseSource(source, model, onDelta)
+    } catch (error: IOException) {
+        currentCoroutineContext().ensureActive()
+        throw ChatError.TransportError(error)
+    }
+
+    private suspend fun drainSseSource(
+        source: BufferedSource,
+        model: String,
+        onDelta: suspend (String) -> Unit
+    ): CompletionResult<String> {
+        val fullContent = StringBuilder()
+        var usage = ChatUsage()
+        var finished = false
+        while (!finished) {
+            currentCoroutineContext().ensureActive()
+            val rawLine = source.readUtf8Line()
+            val data = rawLine?.let(::extractSseData)
+            if (rawLine == null || data == "[DONE]") {
+                finished = true
+            } else if (data != null) {
+                val parsed = decodeStreamChunk(data)
+                parsed.usage?.let { usage = it.toUsage() }
+                val delta = parsed.choices.firstOrNull()?.let { it.delta?.content ?: it.message?.content }
+                if (!delta.isNullOrEmpty()) {
+                    fullContent.append(delta)
+                    onDelta(delta)
+                }
+            }
+        }
+        return CompletionResult(fullContent.toString(), usage, model)
+    }
+
+    private fun extractSseData(rawLine: String): String? {
+        val line = rawLine.trim()
+        return if (line.startsWith("data:")) line.removePrefix("data:").trim() else null
+    }
+
+    private fun decodeStreamChunk(data: String): ChatStreamChunkDto {
+        val chunk = try {
+            json.decodeFromString(ChatStreamChunkDto.serializer(), data)
+        } catch (error: SerializationException) {
+            throw ChatError.DecodeError(
+                raw = errorSnippet(data),
+                message = "Stream chunk could not be decoded",
+                transient = true,
+                cause = error
+            )
+        }
+        if (chunk.error != null && chunk.error.message.isNotBlank()) {
+            throw ChatError.ApiError(502, chunk.error.message)
+        }
+        return chunk
+    }
 }
 
 /** The resolved connection of one call. */
@@ -430,6 +601,10 @@ private fun Prompt.toMessages(): List<ChatMessageDto> = listOf(
 )
 
 private const val DEFAULT_TEMPERATURE = 0.2
+
+private const val CHAT_TEMPERATURE = 0.3
+
+private const val STREAM_READ_TIMEOUT_SECONDS = 120L
 
 private const val NORMALIZE_TEMPERATURE = 0.0
 

@@ -90,6 +90,10 @@ func (s *Server) getConfig(c fiber.Ctx) error {
 	if err != nil {
 		return s.serverError(c, "list thread collapse", err)
 	}
+	chats, err := s.store.ListArticleChats(ctx, since)
+	if err != nil {
+		return s.serverError(c, "list article chats", err)
+	}
 
 	// The vocabulary rides this delta rather than owning a second sync loop.
 	// Tombstones are included: a removal must never be inferred from absence
@@ -105,6 +109,7 @@ func (s *Server) getConfig(c fiber.Ctx) error {
 		Articles:       metas,
 		Progress:       progress,
 		Collapsed:      collapsed,
+		Chats:          chats,
 		MarkdownBudget: budget,
 		Vocab:          vocabulary,
 		ServerInfo:     serverInfoFromConfig(s.cfg),
@@ -628,6 +633,7 @@ func serverInfoFromConfig(cfg *config.Config) model.ServerInfo {
 		SummaryPromptDefault:     llm.DefaultSummaryPromptTemplate,
 		NormalizePromptDefault:   normalize.DefaultPromptTemplate,
 		TranslatePromptDefault:   llm.DefaultTranslatePromptTemplate,
+		ChatPromptDefault:        llm.DefaultChatPromptTemplate,
 		BotWallSignaturesDefault: strings.Join(model.DefaultBotWallSignatures, "\n"),
 		MarkdownEnabled:          cfg.MarkdownEnabled,
 		MarkdownBaseURL:          cfg.MarkdownBaseURL,

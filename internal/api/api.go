@@ -101,6 +101,9 @@ type Server struct {
 	// translateMax overrides the POST /api/translate per-minute limit. Zero
 	// means use the default.
 	translateMax int
+	// chatMax overrides the POST /api/articles/:id/chat per-minute limit. Zero
+	// means use the default.
+	chatMax int
 	// passkeyMax overrides the passkey login per-minute limit. Zero means use
 	// the default.
 	passkeyMax int
@@ -260,6 +263,9 @@ func (s *Server) buildApp(siteFS fs.FS) *fiber.App {
 	api.Post("/articles/:id/reenrich", s.reEnrichArticle)
 	api.Put("/articles/:id/progress", s.putProgress)
 	api.Put("/articles/:id/collapse", s.putThreadCollapse)
+	api.Get("/articles/:id/chat", s.getArticleChat)
+	api.Post("/articles/:id/chat", s.chatRateLimiter(), s.streamArticleChat)
+	api.Put("/articles/:id/chat", s.putArticleChat)
 	api.Put("/articles/:id/pin", s.setPinned)
 	api.Get("/articles/:id/publish", s.getPublication)
 	api.Post("/articles/:id/publish", s.publishArticle)
@@ -358,6 +364,24 @@ func (s *Server) translateRateLimiter() fiber.Handler {
 	max := defaultTranslateMax
 	if s.translateMax > 0 {
 		max = s.translateMax
+	}
+	return limiter.New(limiter.Config{
+		Max:        max,
+		Expiration: time.Minute,
+		LimitReached: func(c fiber.Ctx) error {
+			return sendError(c, fiber.StatusTooManyRequests, "rate limit exceeded; slow down")
+		},
+	})
+}
+
+// defaultChatMax is the per-minute cap on POST /api/articles/:id/chat.
+const defaultChatMax = 30
+
+// chatRateLimiter limits POST /api/articles/:id/chat ahead of the terminal handler.
+func (s *Server) chatRateLimiter() fiber.Handler {
+	max := defaultChatMax
+	if s.chatMax > 0 {
+		max = s.chatMax
 	}
 	return limiter.New(limiter.Config{
 		Max:        max,

@@ -167,6 +167,7 @@ type chatRequest struct {
 	Model          string          `json:"model"`
 	Messages       []chatMessage   `json:"messages"`
 	ResponseFormat *responseFormat `json:"response_format,omitempty"`
+	Stream         bool            `json:"stream,omitempty"`
 	// Temperature is a pointer so it can be omitted entirely: some models (e.g.
 	// OpenAI's reasoning families) only accept their fixed default and reject a
 	// non-default value with a 400. See postChat for the one-shot recovery and

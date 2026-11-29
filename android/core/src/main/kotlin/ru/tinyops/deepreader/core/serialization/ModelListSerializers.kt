@@ -1,7 +1,9 @@
 package ru.tinyops.deepreader.core.serialization
 
 import kotlinx.serialization.KSerializer
+import ru.tinyops.deepreader.core.model.ArticleChat
 import ru.tinyops.deepreader.core.model.ArticleMeta
+import ru.tinyops.deepreader.core.model.ChatMessage
 import ru.tinyops.deepreader.core.model.DifficultWord
 import ru.tinyops.deepreader.core.model.GlossaryEntry
 import ru.tinyops.deepreader.core.model.Phrase
@@ -39,3 +41,9 @@ object SentenceTranslationListSerializer :
 
 object GlossaryEntryListSerializer :
     KSerializer<List<GlossaryEntry>> by NullAsEmptyListSerializer(GlossaryEntry.serializer())
+
+object ChatMessageListSerializer :
+    KSerializer<List<ChatMessage>> by NullAsEmptyListSerializer(ChatMessage.serializer())
+
+object ArticleChatListSerializer :
+    KSerializer<List<ArticleChat>> by NullAsEmptyListSerializer(ArticleChat.serializer())

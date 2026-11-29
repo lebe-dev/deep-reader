@@ -33,6 +33,7 @@
 		buildInteractiveIndices,
 		buildPhraseMap,
 		buildRenderSegments,
+		extractSentenceQuote,
 		findCoveringSentence,
 		resolveClickContent,
 		sliceText,
@@ -455,16 +456,21 @@
 		const token = tokens[tokenIndex];
 		if (!token) return;
 		const sentence = findCoveringSentence(tokenIndex, enrichment.sentences);
+		const original = sentence
+			? sliceText(tokens, sentence.start_index, sentence.end_index, originalText)
+			: '';
+		const quote =
+			original.trim() ||
+			extractSentenceQuote(tokenIndex, tokens, originalText, enrichment.sentences);
 		onSentenceMenu(
 			{
 				kind: 'sentence-menu',
 				tokenIndex,
 				word: token.text,
 				alreadySaved: matchWord(vocabIndex, token) !== undefined,
-				original: sentence
-					? sliceText(tokens, sentence.start_index, sentence.end_index, originalText)
-					: '',
+				original,
 				translation: sentence?.translation ?? '',
+				quote,
 				viaKeyboard
 			},
 			anchor

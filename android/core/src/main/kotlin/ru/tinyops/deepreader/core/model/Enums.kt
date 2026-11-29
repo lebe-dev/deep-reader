@@ -97,6 +97,7 @@ object SettingsDefaults {
         summaryPrompt = "",
         normalizePrompt = "",
         translatePrompt = "",
+        chatPrompt = "",
         botWallSignatures = "",
         chunkTokens = 0,
         fontSize = FONT_SIZE,
@@ -133,4 +134,10 @@ object RequestLimits {
     const val MAX_TRANSLATE_TEXT_LEN = 200
     const val MAX_TRANSLATE_CONTEXT_LEN = 500
     const val MAX_PASSKEY_NAME_LEN = 64
+    const val MAX_CHAT_QUESTION_LEN = 2000
+    const val MAX_CHAT_QUOTE_LEN = 2000
+    const val MAX_CHAT_MESSAGE_CONTENT_LEN = 32000
+    const val MAX_STORED_CHAT_MESSAGES = 100
+    const val MAX_CHAT_HISTORY_MESSAGES = 20
+    const val MAX_CHAT_ARTICLE_CONTEXT_BYTES = 120000
 }

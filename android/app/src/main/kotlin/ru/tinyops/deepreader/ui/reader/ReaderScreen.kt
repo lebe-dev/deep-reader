@@ -146,6 +146,8 @@ private fun ReaderScreenContent(
     var summaryExpanded by rememberSaveable(articleId) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showPublish by remember { mutableStateOf(false) }
+    var showChat by rememberSaveable(articleId) { mutableStateOf(false) }
+    var pendingChatQuote by rememberSaveable(articleId) { mutableStateOf<String?>(null) }
     var copiedUrl by remember { mutableStateOf<String?>(null) }
     val tokenAnchors = remember { mutableStateMapOf<Int, Rect>() }
     var lastTappedToken by remember { mutableStateOf<Int?>(null) }
@@ -206,6 +208,10 @@ private fun ReaderScreenContent(
         menuOpen = menuOpen,
         onBack = onBack,
         onSelectTheme = viewModel::setTheme,
+        onOpenChat = {
+            viewModel.dismissTransientOverlays()
+            showChat = true
+        },
         onOpenMenu = { menuOpen = true },
         onDismissMenu = { menuOpen = false },
         onReEnrich = viewModel::reEnrich,
@@ -239,6 +245,11 @@ private fun ReaderScreenContent(
         onCopySentence = { text ->
             clipboard.setText(AnnotatedString(text))
             viewModel.dismissMenu()
+        },
+        onAskSentence = { quote ->
+            pendingChatQuote = quote.trim().takeIf { it.isNotEmpty() }
+            viewModel.dismissMenu()
+            showChat = true
         }
     )
 
@@ -261,6 +272,16 @@ private fun ReaderScreenContent(
     )
 
     if (showPublish) PublishDialog(onDismiss = { showPublish = false })
+
+    if (showChat) {
+        ArticleChatSheet(
+            articleTitle = state.article.title,
+            pendingQuote = pendingChatQuote,
+            languageTag = state.appearance.targetLanguage,
+            onDismissQuote = { pendingChatQuote = null },
+            onDismiss = { showChat = false }
+        )
+    }
 
     lightbox?.let { image ->
         ImageLightbox(image = image, online = state.online, onDismiss = { lightbox = null })
@@ -319,7 +340,8 @@ private fun readerOverlayUi(
     anchor: Rect?,
     languageTag: String,
     viewModel: ReaderViewModel,
-    onCopySentence: (String) -> Unit
+    onCopySentence: (String) -> Unit,
+    onAskSentence: (String) -> Unit
 ): ReaderOverlayUi = ReaderOverlayUi(
     overlays = overlays,
     anchor = anchor,
@@ -330,6 +352,7 @@ private fun readerOverlayUi(
     onSavePhrase = viewModel::startPhraseSelection,
     onCopySentence = onCopySentence,
     onTranslateSentence = viewModel::openSheetFromMenu,
+    onAskSentence = onAskSentence,
     onCancelPhrase = viewModel::cancelPhraseSelection,
     onDismissSheet = viewModel::dismissSheet
 )
@@ -456,6 +479,7 @@ private fun ReaderLayout(
 
 @Composable
 private fun ReaderTopBar(title: String, readingProgress: Float, state: ReaderUiState, chrome: ReaderChromeUi) {
+    val askLabel = stringResource(R.string.reader_ask_article)
     val options = stringResource(R.string.reader_article_options)
     val back = stringResource(R.string.action_back)
     Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
@@ -475,6 +499,14 @@ private fun ReaderTopBar(title: String, readingProgress: Float, state: ReaderUiS
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (state.article.payload != null) {
+                IconButton(
+                    onClick = chrome.onOpenChat,
+                    modifier = Modifier.semantics { contentDescription = askLabel }
+                ) {
+                    ChatGlyph(modifier = Modifier.width(18.dp).height(18.dp))
+                }
+            }
             ReaderThemeSwitcher(
                 current = chrome.theme,
                 onSelect = chrome.onSelectTheme
@@ -606,6 +638,13 @@ private fun ProviderHintLine() {
 
 @Composable
 private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, position: Int) {
+    DropdownMenuItem(
+        text = { Text(text = stringResource(R.string.reader_ask_article)) },
+        onClick = {
+            chrome.onDismissMenu()
+            chrome.onOpenChat()
+        }
+    )
     DropdownMenuItem(
         text = {
             Text(
@@ -974,6 +1013,7 @@ private data class ReaderChromeUi(
     val menuOpen: Boolean,
     val onBack: () -> Unit,
     val onSelectTheme: (ReaderTheme) -> Unit,
+    val onOpenChat: () -> Unit = {},
     val onOpenMenu: () -> Unit,
     val onDismissMenu: () -> Unit,
     val onReEnrich: (String) -> Unit,

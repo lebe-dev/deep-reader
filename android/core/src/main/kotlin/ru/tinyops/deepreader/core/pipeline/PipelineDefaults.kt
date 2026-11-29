@@ -94,6 +94,19 @@ object PipelineDefaults {
             "phrasal_verb, " +
             "term. Return ONLY the JSON object matching the provided schema. No markdown, no prose."
 
+    /** Built-in system prompt for answering reader questions on the article page. */
+    const val DEFAULT_CHAT_PROMPT =
+        "You are a reading assistant. Answer the reader's questions about the provided article " +
+            "accurately and concisely.\n\n" +
+            "Rules:\n" +
+            "1. Reply in {{target_language}} unless the reader explicitly asks in or requests another language.\n" +
+            "2. Tailor explanations to a {{cefr_level}} English learner when explaining vocabulary, grammar, " +
+            "idioms, or nuances, keeping quoted English phrases in English where helpful.\n" +
+            "3. Ground your answers in the article text. When the article does not contain enough information " +
+            "to answer, state that clearly before adding general background knowledge.\n" +
+            "4. Format responses with clean Markdown (short paragraphs, bullet lists, or inline code) when it " +
+            "aids readability.\n"
+
     /**
      * Lowercased substrings that flag a bot-verification or captcha page in
      * place of the article. Matched together with a short-body guard.

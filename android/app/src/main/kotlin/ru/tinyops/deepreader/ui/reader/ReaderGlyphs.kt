@@ -10,6 +10,7 @@ import androidx.compose.ui.geometry.CornerRadius
 import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.Path
 import androidx.compose.ui.graphics.StrokeCap
 import androidx.compose.ui.graphics.StrokeJoin
 import androidx.compose.ui.graphics.drawscope.Stroke
@@ -304,6 +305,77 @@ internal fun ImageOffGlyph(modifier: Modifier = Modifier, tint: Color = LocalCon
             end = Offset(size.width * 0.82f, size.height * 0.16f),
             strokeWidth = stroke,
             cap = StrokeCap.Round
+        )
+    }
+}
+
+/** Speech bubble icon for opening the article Q&A sheet. */
+@Composable
+internal fun ChatGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.1f
+        val w = size.width
+        val h = size.height
+        val path = Path().apply {
+            moveTo(w * 0.16f, h * 0.24f)
+            lineTo(w * 0.84f, h * 0.24f)
+            lineTo(w * 0.84f, h * 0.68f)
+            lineTo(w * 0.42f, h * 0.68f)
+            lineTo(w * 0.22f, h * 0.84f)
+            lineTo(w * 0.22f, h * 0.68f)
+            lineTo(w * 0.16f, h * 0.68f)
+            close()
+        }
+        drawPath(
+            path = path,
+            color = tint,
+            style = Stroke(width = stroke, cap = StrokeCap.Round, join = StrokeJoin.Round)
+        )
+    }
+}
+
+/** Upward arrow icon for sending a question. */
+@Composable
+internal fun SendGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.11f
+        val w = size.width
+        val h = size.height
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.5f, h * 0.8f),
+            end = Offset(w * 0.5f, h * 0.2f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.24f, h * 0.46f),
+            end = Offset(w * 0.5f, h * 0.2f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.76f, h * 0.46f),
+            end = Offset(w * 0.5f, h * 0.2f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** Filled square icon for stopping an active stream. */
+@Composable
+internal fun StopGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val side = size.minDimension * 0.5f
+        val offset = (size.minDimension - side) / 2f
+        drawRoundRect(
+            color = tint,
+            topLeft = Offset(offset, offset),
+            size = Size(side, side),
+            cornerRadius = CornerRadius(size.minDimension * 0.08f)
         )
     }
 }

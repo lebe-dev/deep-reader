@@ -198,24 +198,25 @@ func newRecover(log *slog.Logger) fiber.Handler {
 	})
 }
 
-// newCORS returns CORS middleware for dev mode, or nil when CORS must stay
-// closed (prod). In dev (devMode true, i.e. LOG_LEVEL=debug) it is fully open so
-// the SvelteKit dev server on another origin can call the API. In prod the PWA
-// is served from the same origin, so the middleware is omitted entirely.
-//
-// NOTE: Fiber v3 treats an empty AllowOrigins slice as "allow all", so closing
-// CORS means NOT registering the middleware rather than passing empty origins.
-// The router skips registration when this returns nil.
+// newCORS configures CORS middleware. In dev mode all origins are allowed for
+// the local frontend dev server; in production only the native iOS Capacitor
+// WebView origin is permitted so streaming fetch works on iOS while web origins
+// remain closed.
 func newCORS(devMode bool) fiber.Handler {
-	if !devMode {
-		return nil
+	origins := []string{"capacitor://localhost"}
+	if devMode {
+		origins = []string{"*"}
 	}
 	return cors.New(cors.Config{
-		AllowOrigins: []string{"*"},
+		AllowOrigins: origins,
 		AllowMethods: []string{
 			fiber.MethodGet, fiber.MethodPost, fiber.MethodPut,
 			fiber.MethodPatch, fiber.MethodDelete, fiber.MethodOptions,
 		},
-		AllowHeaders: []string{fiber.HeaderAuthorization, fiber.HeaderContentType},
+		AllowHeaders: []string{
+			fiber.HeaderAuthorization,
+			fiber.HeaderContentType,
+			fiber.HeaderAccept,
+		},
 	})
 }

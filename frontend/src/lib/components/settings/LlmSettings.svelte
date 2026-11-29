@@ -228,6 +228,25 @@
 				{/snippet}
 			</PromptEditor>
 
+			<Separator />
+
+			<!-- Article Q&A prompt (interactive questions on the reading page) -->
+			<PromptEditor
+				id="chat-prompt"
+				label="Article Q&A prompt"
+				rows={10}
+				saved={settings.chat_prompt ?? ''}
+				defaultValue={serverInfo?.chat_prompt_default ?? ''}
+				onSave={(value) => patchField({ chat_prompt: value })}
+				onReset={() => patchField({ chat_prompt: '' })}
+			>
+				{#snippet help()}
+					System prompt for answering questions on the reading page. Pre-filled with the default
+					template - edit it to customise. Supported placeholders:
+					<code>{'{{target_language}}'}</code>, <code>{'{{cefr_level}}'}</code>.
+				{/snippet}
+			</PromptEditor>
+
 			<p class="text-muted-foreground text-xs">
 				Changes apply to newly enriched articles. Use “Retry” on an article to re-enrich it with the
 				new prompts.

@@ -378,6 +378,14 @@ private fun promptEditors(state: LlmSettingsUiState): List<PromptEditorSpec> {
             saved = settings.enrichmentPrompt,
             defaultText = LlmPromptKind.ENRICHMENT.defaultFrom(serverInfo),
             minLines = 12
+        ),
+        PromptEditorSpec(
+            kind = LlmPromptKind.CHAT,
+            label = stringResource(R.string.settings_llm_prompt_chat),
+            hint = stringResource(R.string.settings_llm_prompt_chat_hint),
+            saved = settings.chatPrompt,
+            defaultText = LlmPromptKind.CHAT.defaultFrom(serverInfo),
+            minLines = 9
         )
     )
 }

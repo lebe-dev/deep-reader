@@ -44,6 +44,7 @@ internal data class ReaderOverlayUi(
     val onSavePhrase: () -> Unit,
     val onCopySentence: (String) -> Unit,
     val onTranslateSentence: () -> Unit,
+    val onAskSentence: (String) -> Unit = {},
     val onCancelPhrase: () -> Unit,
     val onDismissSheet: () -> Unit
 )
@@ -82,7 +83,8 @@ internal fun ReaderOverlaysHost(ui: ReaderOverlayUi, modifier: Modifier = Modifi
                 onSaveWord = ui.onSaveWord,
                 onSavePhrase = ui.onSavePhrase,
                 onCopySentence = { ui.onCopySentence(menu.original) },
-                onTranslateSentence = ui.onTranslateSentence
+                onTranslateSentence = ui.onTranslateSentence,
+                onAskSentence = { ui.onAskSentence(menu.quote) }
             )
         }
         PhraseSelectionBannerHost(

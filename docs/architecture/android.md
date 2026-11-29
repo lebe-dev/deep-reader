@@ -89,6 +89,7 @@ Room (`data/db/`, database `deep_reader.db`, schema version 4) stores:
 | `articles_payload` | Cached bodies: tokens, enrichment, source text and format, and `completed_spans_json` checkpoints |
 | `progress` | Reading position and read flag per article |
 | `thread_collapse` | Folded comment branches per article |
+| `article_chats` | Synced Q&A conversation messages per article |
 | `vocab_entries` | Saved vocabulary with surface forms and context |
 | `outbox` | Queued offline mutations for server mode |
 | `sync_state` | Sync cursor, settings snapshot, markdown budget, server info |
@@ -98,7 +99,7 @@ Room (`data/db/`, database `deep_reader.db`, schema version 4) stores:
 | `local_lookup_dedupe` | Counted lookup spans, so repeated taps are idempotent |
 | `transcription_jobs` | Queued, running, failed, and cancelled YouTube transcriptions with stage, progress, error, chapters, chunk manifest, and completed chunk checkpoint |
 
-Room upgrades run through the explicit `MIGRATION_1_2`, `MIGRATION_2_3`, and `MIGRATION_3_4` registered in `StorageModule`; `MIGRATION_2_3` creates `transcription_jobs`, and `MIGRATION_3_4` adds the local pipeline resume columns (`retry_stage` and `completed_spans_json`), so every article row survives. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.data.db.DeepReaderDatabase/4.json`.
+Room upgrades run through the explicit migrations registered in `StorageModule`; `MIGRATION_2_3` creates `transcription_jobs`, `MIGRATION_3_4` adds the local pipeline resume columns (`retry_stage` and `completed_spans_json`), and `MIGRATION_4_5` creates `article_chats`. Existing article rows survive each upgrade. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.data.db.DeepReaderDatabase/5.json`.
 
 `EncryptedAuthStore` keeps the server URL, bearer token, username, passkey flag, and operation mode in a Tink-encrypted (AES-256-GCM) DataStore file outside Room, so clearing the article cache never signs the user out. `EncryptedProviderSecretsStore` keeps the standalone provider API keys in a second encrypted file at `files/auth/provider_secrets.enc`; Room only holds a masked `key_preview` and a `has_key` flag, and the key material never reaches the outbox, a log line, a crash report, or a backup archive.
 
@@ -117,6 +118,7 @@ View models observe Room flows as their single UI data source. Repositories bran
 | `SettingsRepository` | Merges the patch into `sync_state.settings`, stamps `updated_at`, and writes no outbox row. | Merges the patch locally and queues a `settings` row. |
 | `LlmProviderRepository` | Delegates to `LocalLlmProviderStore`: CRUD on `local_providers` plus the encrypted secret store, fully offline. | Calls the server provider endpoints, which stay online-only because keys never enter the outbox. |
 | `PublishRepository` | Hidden in the UI; hosted public pages need a server. | Calls the publish endpoints. |
+| `ChatRepository` | Streams answers directly from `ChatCompletionsClient` and stores the conversation in `article_chats`. | Streams Server-Sent Events from `POST /api/articles/:id/chat`, caches the returned thread, and queues conversation clears as `chat` outbox rows. |
 
 Retrofit (`data/api/`) resolves the server URL per request through `BaseUrlInterceptor`, attaches the bearer token in `AuthInterceptor`, and maps failures to `ApiError` variants (`OfflineError`, `UnauthorizedError`, `RateLimitedError`, `ClientError`, `ServerError`).
 
@@ -222,7 +224,7 @@ The library header offers one `Add` button that opens `AddArticleSheet`, which s
 
 `ReaderFlattener` turns a cached article into the rows of a `LazyColumn`: header, summary, body blocks, glossary, and end-of-article actions. Plain articles are split into paragraphs on blank lines; Markdown articles go through `MarkdownBlocks` and `nestBlocks`; comment threads additionally go through `groupComments`, and folded branches keep only their author line. An audio transcript renders through the same Markdown path, and adds a table of contents: its second-level chapter headings become a contents card before the body, and tapping a row scrolls to that heading. A heading starts with its `[MM:SS]` link, so every chapter jumps into the video at its first transcribed second.
 
-`TokenText` renders one block as an annotated string and reports taps through `TextLayoutResult` hit testing. It draws dotted and solid word marks with `drawBehind`, highlights the active token, opens links, and exposes accessible custom actions for the marked words and sentence menu. Word popovers, the sentence sheet, the image lightbox, the glossary, and the publish dialog are overlays on top of the list.
+`TokenText` renders one block as an annotated string and reports taps through `TextLayoutResult` hit testing. It draws dotted and solid word marks with `drawBehind`, highlights the active token, opens links, and exposes accessible custom actions for the marked words and sentence menu. Word popovers, the sentence sheet, the article Q&A sheet (`ArticleChatSheet`), the image lightbox, the glossary, and the publish dialog are overlays on top of the list. The top bar and the sentence menu both open `ArticleChatSheet`, with the sentence menu pre-attaching the selected passage as a quote.
 
 An article opens whenever a cached body exists, even before enrichment finishes: the reader renders the raw tokenized text with saved vocabulary overlays and a compact banner that shows the live stage, the queued-while-offline state, or the failure with an inline retry. A missing body with a queued or processing article shows its queue state instead of a generic offline screen, and a missing body in local mode reports the stored status. Publish is hidden in local mode and disabled while offline in server mode, re-enrich and top-up are blocked without an active provider in local mode, and the word popover points to the model settings when no provider is configured. Reading progress is debounced and queued; re-enrich polling ignores an `enriched` status while a queued re-enrich request for that article is still pending.
 

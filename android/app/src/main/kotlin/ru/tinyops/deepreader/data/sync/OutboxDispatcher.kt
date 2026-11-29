@@ -6,6 +6,7 @@ import ru.tinyops.deepreader.core.model.AddTextRequest
 import ru.tinyops.deepreader.core.model.LookupBatchRequest
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.PinRequest
+import ru.tinyops.deepreader.core.model.PutChatRequest
 import ru.tinyops.deepreader.core.model.ReEnrichRequest
 import ru.tinyops.deepreader.core.model.TranslateRequest
 import ru.tinyops.deepreader.core.model.VocabDeleteRequest
@@ -33,11 +34,13 @@ internal class OutboxDispatcher(
 ) {
     private val telemetry = SyncTelemetry(errorReporter)
 
+    @Suppress("CyclomaticComplexMethod")
     suspend fun dispatch(entry: OutboxEntity) {
         when (entry.kind) {
             OutboxKind.LOOKUP -> Unit
             OutboxKind.PROGRESS -> sendProgress(entry.decodePayload())
             OutboxKind.COLLAPSE -> sendCollapse(entry.decodePayload())
+            OutboxKind.CHAT -> sendChat(entry.decodePayload())
             OutboxKind.SETTINGS -> sendSettings(entry.decodePayload())
             OutboxKind.ADD_ARTICLE -> {
                 val payload = entry.decodePayload<OutboxPayload.AddArticle>()
@@ -96,6 +99,13 @@ internal class OutboxDispatcher(
         if (local != null && TimestampUtils.isNewer(local.updatedAt, payload.updatedAt)) return
         val update = ThreadCollapseUpdate(collapsed = payload.collapsed, updatedAt = payload.updatedAt)
         safeApiCall { api.putCollapse(payload.articleId, update) }
+    }
+
+    private suspend fun sendChat(payload: OutboxPayload.ChatState) {
+        val local = database.articleChatDao().getById(payload.articleId)
+        if (local != null && TimestampUtils.isNewer(local.updatedAt, payload.updatedAt)) return
+        val update = PutChatRequest(messages = payload.messages, updatedAt = payload.updatedAt)
+        safeApiCall { api.putChat(payload.articleId, update) }
     }
 
     private suspend fun sendSettings(payload: OutboxPayload.Settings) {

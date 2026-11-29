@@ -85,6 +85,7 @@ class BackupExporter @Inject constructor(
         val payloadDao = database.articlePayloadDao()
         val progressDao = database.progressDao()
         val collapseDao = database.threadCollapseDao()
+        val chatDao = database.articleChatDao()
         for (meta in articles) {
             val bundle = BackupArticleBundle(
                 meta = meta.toModel(),
@@ -92,7 +93,8 @@ class BackupExporter @Inject constructor(
                 updatedAt = meta.updatedAt,
                 payload = payloadDao.getById(meta.id)?.toModel(),
                 progress = progressDao.getById(meta.id)?.toModel(),
-                collapse = collapseDao.getById(meta.id)?.toModel()
+                collapse = collapseDao.getById(meta.id)?.toModel(),
+                chat = chatDao.getById(meta.id)?.takeIf { it.messages.isNotEmpty() }?.toModel()
             )
             writeJson(zip, BackupEntries.article(meta.id), bundle)
         }

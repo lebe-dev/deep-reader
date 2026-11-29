@@ -5,6 +5,7 @@ import kotlin.test.assertFalse
 import kotlin.test.assertIs
 import kotlin.test.assertTrue
 import org.junit.Test
+import ru.tinyops.deepreader.core.model.ArticleChat
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.Progress
 import ru.tinyops.deepreader.core.model.SettingsPatch
@@ -24,7 +25,8 @@ class OutboxPayloadTest {
             OutboxPayload.Settings(SettingsPatch(cefrLevel = "B2", fontSize = "l")),
             OutboxPayload.Lookup(lookupEvent()),
             OutboxPayload.ProgressState.from(Progress("a1", 12, false, TIMESTAMP)),
-            OutboxPayload.CollapseState.from(ThreadCollapse("a1", listOf(1, 4), TIMESTAMP))
+            OutboxPayload.CollapseState.from(ThreadCollapse("a1", listOf(1, 4), TIMESTAMP)),
+            OutboxPayload.ChatState.from(ArticleChat("a1", emptyList(), TIMESTAMP))
         )
 
         payloads.forEach { payload ->
@@ -55,7 +57,7 @@ class OutboxPayloadTest {
 
     @Test
     fun allKindsAreStorable() {
-        assertEquals(13, OutboxKind.entries.size)
+        assertEquals(14, OutboxKind.entries.size)
         OutboxKind.entries.forEach { kind ->
             assertEquals(kind, OutboxKind.fromWireName(kind.wireName))
         }

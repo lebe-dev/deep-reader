@@ -10,6 +10,7 @@
 
 import { describe, it, expect, vi, beforeEach } from 'vitest';
 import type {
+	ArticleChat,
 	ArticleMeta,
 	ArticlePayload,
 	Progress,
@@ -73,6 +74,7 @@ const h = vi.hoisted(() => {
 		articles_payload: new FakeTable<ArticlePayload>('id'),
 		progress: new FakeTable<Progress>('article_id'),
 		thread_collapse: new FakeTable<ThreadCollapse>('article_id'),
+		article_chats: new FakeTable<ArticleChat>('article_id'),
 		outbox: new FakeTable<OutboxEntry>('id'),
 		sync_state: new FakeTable<SyncState>('id'),
 		vocab_entries: new FakeTable<VocabEntry>('entry_key'),
@@ -84,6 +86,7 @@ const h = vi.hoisted(() => {
 		state.articles_payload = new FakeTable<ArticlePayload>('id');
 		state.progress = new FakeTable<Progress>('article_id');
 		state.thread_collapse = new FakeTable<ThreadCollapse>('article_id');
+		state.article_chats = new FakeTable<ArticleChat>('article_id');
 		state.outbox = new FakeTable<OutboxEntry>('id');
 		state.sync_state = new FakeTable<SyncState>('id');
 		state.vocab_entries = new FakeTable<VocabEntry>('entry_key');
@@ -103,6 +106,9 @@ const h = vi.hoisted(() => {
 		},
 		get thread_collapse() {
 			return state.thread_collapse;
+		},
+		get article_chats() {
+			return state.article_chats;
 		},
 		get outbox() {
 			return state.outbox;
@@ -197,6 +203,7 @@ const m = vi.hoisted(() => {
 		apiPinArticle: vi.fn(),
 		putProgress: vi.fn(),
 		putThreadCollapse: vi.fn(),
+		putArticleChat: vi.fn(),
 		patchSettings: vi.fn(),
 		saveLookups: vi.fn(),
 		deleteVocabEntry: vi.fn(),
@@ -221,6 +228,7 @@ const {
 	apiPinArticle,
 	putProgress,
 	putThreadCollapse,
+	putArticleChat,
 	patchSettings,
 	saveLookups,
 	deleteVocabEntry,
@@ -244,6 +252,7 @@ vi.mock('$lib/api', () => ({
 	pinArticle: m.apiPinArticle,
 	putProgress: m.putProgress,
 	putThreadCollapse: m.putThreadCollapse,
+	putArticleChat: m.putArticleChat,
 	patchSettings: m.patchSettings,
 	saveLookups: m.saveLookups,
 	deleteVocabEntry: m.deleteVocabEntry,
@@ -265,6 +274,7 @@ import {
 	flushOutbox,
 	enqueueProgress,
 	enqueueThreadCollapse,
+	enqueueClearChat,
 	enqueueDelete,
 	enqueueRetry,
 	enqueueReEnrich,
@@ -1338,5 +1348,69 @@ describe('flushOutbox — manual saves', () => {
 		expect(clearSession).toHaveBeenCalled();
 		expect(saveLookups).not.toHaveBeenCalled();
 		expect(await outbox.toArray()).toHaveLength(1);
+	});
+});
+
+describe('article Q&A sync and clear', () => {
+	beforeEach(() => {
+		h.makeDb();
+		vi.clearAllMocks();
+	});
+
+	it('merges server chats by LWW and propagates cleared empty threads', async () => {
+		await h.state.article_chats.put({
+			article_id: 'a1',
+			messages: [{ id: 'm1', role: 'user', content: 'Old', created_at: '2026-01-01T00:00:00Z' }],
+			updated_at: '2026-01-01T00:00:05Z'
+		});
+
+		// Stale server chat is ignored.
+		getConfig.mockResolvedValueOnce(
+			configResponse({
+				articles: [meta({ id: 'a1' })],
+				chats: [
+					{
+						article_id: 'a1',
+						messages: [
+							{ id: 'm0', role: 'user', content: 'Stale', created_at: '2026-01-01T00:00:00Z' }
+						],
+						updated_at: '2026-01-01T00:00:02Z'
+					}
+				]
+			})
+		);
+		await pull();
+		expect((await h.state.article_chats.get('a1'))?.messages[0].content).toBe('Old');
+
+		// Newer cleared thread replaces messages with [].
+		getConfig.mockResolvedValueOnce(
+			configResponse({
+				articles: [meta({ id: 'a1' })],
+				chats: [{ article_id: 'a1', messages: [], updated_at: '2026-01-01T00:00:10Z' }]
+			})
+		);
+		await pull();
+		expect((await h.state.article_chats.get('a1'))?.messages).toEqual([]);
+	});
+
+	it('enqueueClearChat clears local messages monotonically and flushes via putArticleChat', async () => {
+		const futureIso = new Date(Date.now() + 500).toISOString();
+		await h.state.article_chats.put({
+			article_id: 'a1',
+			messages: [{ id: 'm1', role: 'user', content: 'Q', created_at: futureIso }],
+			updated_at: futureIso
+		});
+		putArticleChat.mockResolvedValue({ applied: true });
+		getConfig.mockResolvedValue(configResponse());
+
+		await enqueueClearChat('a1');
+		await flushOutbox();
+
+		const cleared = await h.state.article_chats.get('a1');
+		expect(cleared?.messages).toEqual([]);
+		expect(Date.parse(cleared!.updated_at)).toBeGreaterThanOrEqual(Date.parse(futureIso) + 1000);
+		expect(putArticleChat).toHaveBeenCalledWith(
+			expect.objectContaining({ article_id: 'a1', messages: [] })
+		);
 	});
 });

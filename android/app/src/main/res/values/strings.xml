@@ -218,6 +218,7 @@
     <string name="reader_article_image">Article image</string>
 
     <string name="reader_article_options">Article options</string>
+    <string name="reader_ask_article">Ask about article</string>
     <string name="reader_menu_translation">Improve translation</string>
     <string name="reader_menu_reading">Reading</string>
     <string name="reader_reenrich_full">Re-translate from scratch</string>

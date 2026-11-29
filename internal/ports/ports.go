@@ -313,6 +313,29 @@ type Store interface {
 	// success, so the HTTP layer cannot serialize a null array.
 	ListThreadCollapse(ctx context.Context, since time.Time) ([]model.ThreadCollapse, error)
 
+	// GetArticleChat returns the stored Q&A conversation for articleID. When no
+	// conversation row exists yet for an existing article, it returns an empty
+	// ArticleChat with Messages initialized to an empty slice. Returns
+	// ErrNotFound when the article itself does not exist.
+	GetArticleChat(ctx context.Context, articleID string) (model.ArticleChat, error)
+
+	// AppendArticleChat appends msgs to the article's conversation, caps the
+	// retained history to model.MaxStoredChatMessages, stamps a monotonically
+	// advancing UpdatedAt, and returns the updated record. Returns ErrNotFound
+	// when the article does not exist.
+	AppendArticleChat(ctx context.Context, articleID string, msgs ...model.ChatMessage) (model.ArticleChat, error)
+
+	// UpsertArticleChat stores the full Q&A conversation state of an article
+	// with LWW semantics on UpdatedAt (including an empty Messages slice when a
+	// conversation is cleared). Returns ErrNotFound when the article does not
+	// exist.
+	UpsertArticleChat(ctx context.Context, chat model.ArticleChat) (applied bool, err error)
+
+	// ListArticleChats returns per-article Q&A records updated at or after
+	// `since`. On a full sync (zero `since`) cleared empty rows are omitted; on
+	// a delta sync empty rows are included so conversation clears propagate.
+	ListArticleChats(ctx context.Context, since time.Time) ([]model.ArticleChat, error)
+
 	// RetryArticle resets a failed article to the queue state for the stage that
 	// still has to run so the worker resumes from there, clearing error. An
 	// article whose content is already stored goes back to fetched (re-enrich
@@ -485,6 +508,39 @@ type LLMClient interface {
 	// phrase type is dropped, an empty translation is an error). Like Enrich, it
 	// performs exactly one attempt — the retry lives in the client's outbox.
 	Translate(ctx context.Context, req model.TranslateRequest, settings model.Settings) (model.TranslateResponse, Usage, error)
+
+	// StartChatStream opens a streaming Q&A completion for an article and
+	// returns a ChatStream once the upstream provider responds with HTTP 200.
+	// Pre-stream failures (missing provider, HTTP 4xx/5xx, network errors) are
+	// returned directly before any SSE event is written to the client.
+	StartChatStream(ctx context.Context, in ChatInput, settings model.Settings) (ChatStream, error)
+}
+
+// ChatInput carries the article context, prior turns, and new user question for
+// a single streaming Q&A request.
+type ChatInput struct {
+	ArticleID    string
+	ArticleTitle string
+	Author       string
+	Summary      string
+	ArticleText  string
+	History      []model.ChatMessage
+	Question     string
+	Quote        string
+}
+
+// ChatStream yields incremental text deltas from a streaming chat completion.
+// Callers must always call Close when finished.
+type ChatStream interface {
+	// Next advances to the next non-empty text delta. Returns false when the
+	// stream reaches completion or encounters an error (inspect Err).
+	Next() (delta string, ok bool)
+	// Err returns the terminal error, if any, after Next returns false.
+	Err() error
+	// Usage returns provider usage and the effective model name.
+	Usage() Usage
+	// Close releases the underlying HTTP response body.
+	Close() error
 }
 
 // LLMProviderResolver supplies the active LLM connection at call time. The store

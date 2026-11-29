@@ -36,7 +36,32 @@ internal data class ChatRequestDto(
     val model: String,
     val messages: List<ChatMessageDto>,
     @SerialName("response_format") val responseFormat: ResponseFormatDto? = null,
+    val stream: Boolean? = null,
     val temperature: Double? = null
+)
+
+/** One streamed SSE chunk of a Chat Completions response. */
+@Serializable
+internal data class ChatStreamChunkDto(
+    val choices: List<ChatStreamChoiceDto> = emptyList(),
+    val usage: ChatUsageDto? = null,
+    val error: ChatStreamErrorDto? = null
+)
+
+@Serializable
+internal data class ChatStreamChoiceDto(
+    val delta: ChatStreamDeltaDto? = null,
+    val message: ChatStreamDeltaDto? = null
+)
+
+@Serializable
+internal data class ChatStreamDeltaDto(
+    val content: String? = null
+)
+
+@Serializable
+internal data class ChatStreamErrorDto(
+    val message: String = ""
 )
 
 /** A Chat Completions response body. */

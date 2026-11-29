@@ -30,19 +30,15 @@ afterEach(() => {
 });
 
 describe('schema / version', () => {
-	it('declares version 3 with no upgrade path (guards a future bricking change)', async () => {
+	it('declares version 4 with upgrade from v3 (guards a future bricking change)', async () => {
 		const { SCHEMA_VERSION } = await freshDb();
-		// If this fails, a store/index change was made: add `.version(N).upgrade()`
-		// in db.ts and bump SCHEMA_VERSION here so existing DBs open instead of
-		// throwing VersionError for returning users.
-		expect(SCHEMA_VERSION).toBe(3);
+		expect(SCHEMA_VERSION).toBe(4);
 	});
 
 	it('pins the store/index definitions — any change must be paired with a version bump', async () => {
 		const { STORES } = await freshDb();
-		// Pin the exact shape. Editing the schema in db.ts forces a deliberate
-		// update here AND a SCHEMA_VERSION bump + upgrade step (see the test above).
 		expect(STORES).toEqual({
+			article_chats: 'article_id, updated_at',
 			articles_meta: 'id, status, created_at, updated_at',
 			articles_payload: 'id',
 			progress: 'article_id, updated_at',
@@ -58,6 +54,7 @@ describe('schema / version', () => {
 		await db.open();
 		expect(db.verno).toBe(SCHEMA_VERSION);
 		expect(db.tables.map((t) => t.name).sort()).toEqual([
+			'article_chats',
 			'articles_meta',
 			'articles_payload',
 			'outbox',

@@ -42,6 +42,7 @@ internal fun SentenceMenu(
     onSavePhrase: () -> Unit,
     onCopySentence: () -> Unit,
     onTranslateSentence: () -> Unit,
+    onAskSentence: () -> Unit = {},
     modifier: Modifier = Modifier
 ) {
     val label = stringResource(R.string.reader_sentence_menu_label)
@@ -67,6 +68,9 @@ internal fun SentenceMenu(
             }
             if (menu.hasTranslation) {
                 MenuRow(label = stringResource(R.string.reader_translate_sentence), onClick = onTranslateSentence)
+            }
+            if (menu.hasQuote) {
+                MenuRow(label = stringResource(R.string.reader_ask_sentence), onClick = onAskSentence)
             }
         }
     }

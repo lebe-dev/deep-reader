@@ -288,6 +288,8 @@ export interface Settings {
 	normalize_prompt: string;
 	/** Custom single-term translation system-prompt template. Empty = use the server default. */
 	translate_prompt: string;
+	/** Custom article Q&A system-prompt template. Empty = use the server default. */
+	chat_prompt: string;
 	/** Custom bot-wall / captcha signatures (one per line). Empty = use the server defaults. */
 	bot_wall_signatures: string;
 	/** Step-wise enrichment window size (tokens per chunk). 0 = use the server default. */
@@ -333,6 +335,7 @@ export type SettingsPatch = Partial<
 		| 'summary_prompt'
 		| 'normalize_prompt'
 		| 'translate_prompt'
+		| 'chat_prompt'
 		| 'bot_wall_signatures'
 		| 'chunk_tokens'
 		| 'font_size'
@@ -438,6 +441,8 @@ export interface ServerInfo {
 	normalize_prompt_default: string;
 	/** Built-in single-term translation prompt template the client pre-fills / resets to. */
 	translate_prompt_default: string;
+	/** Built-in article Q&A prompt template the client pre-fills / resets to. */
+	chat_prompt_default: string;
 	/** Built-in bot-wall / captcha signature list the client pre-fills / resets to. */
 	bot_wall_signatures_default: string;
 	markdown_enabled: boolean;
@@ -545,6 +550,8 @@ export interface ConfigResponse {
 	 * `progress` it merges by LWW on `updated_at`.
 	 */
 	collapsed?: ThreadCollapse[];
+	/** Per-article Q&A conversations changed at or after the cursor, merged by LWW on `updated_at`. */
+	chats?: ArticleChat[];
 	/** markdown.new daily request-unit budget. */
 	markdown_budget: MarkdownBudget;
 	/**
@@ -571,6 +578,32 @@ export interface SentryConfig {
 	dsn: string;
 	environment: string;
 	release: string;
+}
+
+// ---------------------------------------------------------------------------
+// Article Q&A conversations
+// ---------------------------------------------------------------------------
+
+export type ChatRole = 'user' | 'assistant';
+
+export interface ChatMessage {
+	id: string;
+	role: ChatRole;
+	content: string;
+	quote?: string;
+	model?: string;
+	created_at: string;
+}
+
+export interface ArticleChat {
+	article_id: string;
+	messages: ChatMessage[];
+	updated_at: string;
+}
+
+export interface ChatAskRequest {
+	question: string;
+	quote?: string;
 }
 
 /**

@@ -78,7 +78,7 @@ stateDiagram-v2
 
 1. On app load, foreground, reconnect, mode change, or the periodic timer, the sync engine drains the outbox (batched `lookup` events first, then FIFO for progress, thread collapse, settings, article actions, and manual lookups).
 2. After draining, it calls `GET /api/config?since=<last_server_time>` to pull server changes and updates the local Room tables. A full pull also removes articles absent from the server.
-3. Reading progress (`PUT /api/articles/:id/progress`) and folded discussion branches (`PUT /api/articles/:id/collapse`) use last-write-wins semantics by client timestamp.
+3. Reading progress (`PUT /api/articles/:id/progress`), folded discussion branches (`PUT /api/articles/:id/collapse`), and Q&A conversation threads (`PUT /api/articles/:id/chat`) use last-write-wins semantics by timestamp, including empty message lists when a conversation is cleared.
 4. After a Markdown payload is committed, the client prefetches its images into the persistent image cache, so the article stays readable with its images offline.
 5. Standalone mode never reaches the server: the same triggers wake the on-device pipeline and the translation worker when Room holds queued work.
 
@@ -147,3 +147,10 @@ flowchart TD
 1. `POST /api/articles/:id/publish` renders an enriched article into a self-contained HTML file with Open Graph metadata (`internal/publish`) and stores a record in `publications` with an unguessable token and configured TTL.
 2. `GET /p/:token` serves the static HTML file without authentication while valid, or `404` once expired or revoked (`DELETE /api/articles/:id/publish`).
 3. A background sweeper (`RunPublicationSweeper`) periodically removes expired and orphaned HTML files from disk.
+
+## 9. Interactive Article Q&A
+
+1. The reader opens the Q&A sheet from the article header or from a sentence's action menu, which pre-attaches the covering sentence (or surrounding sentence fallback) as a quote.
+2. In server mode (web, iOS, and connected Android), `POST /api/articles/:id/chat` resolves the active model provider, renders `settings.chat_prompt` (falling back to the built-in template), attaches the article metadata, truncated body, and recent turns, and streams incremental `delta` events over Server-Sent Events followed by a `done` event carrying the persisted `ArticleChat`.
+3. In Android standalone mode, `ChatRepository` builds the same multi-turn prompt on the device and streams directly from `ChatCompletionsClient`, saving the completed user and assistant turns into Room (`article_chats`).
+4. Conversation threads sync via `GET /api/config` (`chats`) using LWW on `updated_at`; clearing a thread writes an empty `messages` list with a monotonically advancing timestamp and syncs via `PUT /api/articles/:id/chat`.

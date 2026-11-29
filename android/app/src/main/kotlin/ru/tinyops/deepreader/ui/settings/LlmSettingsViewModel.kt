@@ -38,7 +38,8 @@ enum class LlmPromptKind {
     NORMALIZE,
     TRANSLATE,
     SUMMARY,
-    ENRICHMENT;
+    ENRICHMENT,
+    CHAT;
 
     /** The override currently stored for this stage. */
     internal fun read(settings: Settings): String = when (this) {
@@ -46,6 +47,7 @@ enum class LlmPromptKind {
         TRANSLATE -> settings.translatePrompt
         SUMMARY -> settings.summaryPrompt
         ENRICHMENT -> settings.enrichmentPrompt
+        CHAT -> settings.chatPrompt
     }
 
     /** A patch carrying a new override for this stage; empty means server default. */
@@ -54,6 +56,7 @@ enum class LlmPromptKind {
         TRANSLATE -> SettingsPatch(translatePrompt = value)
         SUMMARY -> SettingsPatch(summaryPrompt = value)
         ENRICHMENT -> SettingsPatch(enrichmentPrompt = value)
+        CHAT -> SettingsPatch(chatPrompt = value)
     }
 
     /** Built-in default the editor shows; [PipelineDefaults] apply when the server is absent or blank. */
@@ -62,6 +65,7 @@ enum class LlmPromptKind {
         TRANSLATE -> serverInfo?.translatePromptDefault.orFallback(PipelineDefaults.DEFAULT_TRANSLATE_PROMPT)
         SUMMARY -> serverInfo?.summaryPromptDefault.orFallback(PipelineDefaults.DEFAULT_SUMMARY_PROMPT)
         ENRICHMENT -> serverInfo?.enrichmentPromptDefault.orFallback(PipelineDefaults.DEFAULT_ENRICHMENT_PROMPT)
+        CHAT -> serverInfo?.chatPromptDefault.orFallback(PipelineDefaults.DEFAULT_CHAT_PROMPT)
     }
 }
 

@@ -1,6 +1,7 @@
 package ru.tinyops.deepreader.data.db
 
 import androidx.room.TypeConverter
+import ru.tinyops.deepreader.core.model.ChatMessage
 import ru.tinyops.deepreader.core.model.Enrichment
 import ru.tinyops.deepreader.core.model.MarkdownBudget
 import ru.tinyops.deepreader.core.model.SentryConfig
@@ -71,4 +72,10 @@ class StorageTypeConverters {
 
     @TypeConverter
     fun decodeOutboxKind(value: String): OutboxKind = OutboxKind.fromWireName(value)
+
+    @TypeConverter
+    fun encodeChatMessages(value: List<ChatMessage>?): String? = value?.let { DeepReaderJson.encodeToString(it) }
+
+    @TypeConverter
+    fun decodeChatMessages(value: String?): List<ChatMessage>? = value?.let { DeepReaderJson.decodeFromString(it) }
 }

@@ -20,13 +20,15 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.ChatMessage
+import ru.tinyops.deepreader.core.model.ChatRole
 
 /**
- * Replays the shipped version 3 schema and verifies the migration to version 4.
+ * Replays the shipped version 3 schema and verifies the migration to version 5.
  *
  * The database is built from the exported schema so the fixture matches what
  * existing installs contain, and the migrated file is compared against the
- * exported version 4 schema.
+ * exported version 5 schema.
  */
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -59,7 +61,7 @@ class Migration3To4Test {
     }
 
     @Test
-    fun migratedFileMatchesExportedVersion4Schema() {
+    fun migratedFileMatchesExportedVersion5Schema() {
         val file = File(tempFolder.root, "deep_reader.db")
         seedVersion3Database(file)
 
@@ -73,8 +75,41 @@ class Migration3To4Test {
         assertSchema(file, version = CURRENT_VERSION)
     }
 
-    private fun seedVersion3Database(file: File) {
-        val schema = readSchema(version = 3)
+    @Test
+    fun migrationFromVersion4KeepsRowsAndCreatesArticleChats() = runBlocking {
+        val file = File(tempFolder.root, "deep_reader.db")
+        seedDatabase(file, version = 4)
+
+        val database = openDatabase(file)
+        try {
+            assertEquals("Title a1", assertNotNull(database.articleMetaDao().getById("a1")).title)
+            val chatDao = database.articleChatDao()
+            chatDao.upsert(
+                ArticleChatEntity(
+                    articleId = "a1",
+                    messages = listOf(
+                        ChatMessage(
+                            id = "m1",
+                            role = ChatRole.USER,
+                            content = "Question?",
+                            quote = "Quoted sentence",
+                            createdAt = TIMESTAMP
+                        )
+                    ),
+                    updatedAt = TIMESTAMP
+                )
+            )
+            assertEquals("Quoted sentence", assertNotNull(chatDao.getById("a1")).messages.single().quote)
+        } finally {
+            database.close()
+        }
+        assertSchema(file, version = CURRENT_VERSION)
+    }
+
+    private fun seedVersion3Database(file: File) = seedDatabase(file, version = 3)
+
+    private fun seedDatabase(file: File, version: Int) {
+        val schema = readSchema(version = version)
         SQLiteDatabase.openOrCreateDatabase(file, null).use { db ->
             entityObjects(schema).forEach { entity ->
                 val table = entity.string("tableName")
@@ -84,7 +119,7 @@ class Migration3To4Test {
                 }
             }
             schema.getValue("setupQueries").jsonArray.forEach { db.execSQL(it.jsonPrimitive.content) }
-            db.version = 3
+            db.version = version
             seedRows(db)
         }
     }
@@ -126,7 +161,7 @@ class Migration3To4Test {
         DeepReaderDatabase::class.java,
         file.absolutePath
     )
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
         .allowMainThreadQueries()
         .build()
 
@@ -236,6 +271,6 @@ class Migration3To4Test {
         const val DATABASE_CLASS = "ru.tinyops.deepreader.data.db.DeepReaderDatabase"
         const val TIMESTAMP = "2026-01-02T00:00:00Z"
         const val HASH = "hash-a1"
-        const val CURRENT_VERSION = 4
+        const val CURRENT_VERSION = 5
     }
 }
