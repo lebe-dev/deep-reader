@@ -11,9 +11,13 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.WindowInsets
+import androidx.compose.foundation.layout.displayCutout
+import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
@@ -21,7 +25,10 @@ import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.statusBarsPadding
+import androidx.compose.foundation.layout.systemBarsIgnoringVisibility
+import androidx.compose.foundation.layout.union
 import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
@@ -42,6 +49,7 @@ import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -71,6 +79,7 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.core.library.readingProgressPercent
 import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.reader.isHttpUrl
 import ru.tinyops.deepreader.data.prefs.AppMode
@@ -384,9 +393,40 @@ private fun ReaderLayout(
     overlay: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
+    val readingProgress by remember(state.load, state.items, state.article.progress, listState) {
+        derivedStateOf {
+            if (state.load !is ReaderLoad.Ready) return@derivedStateOf 0f
+            if (state.article.progress?.isRead == true) return@derivedStateOf 1f
+            val tokenCount = state.article.payload?.tokens?.size ?: state.article.meta?.tokenCount ?: 0
+            if (tokenCount <= 0) return@derivedStateOf 0f
+            val visible = listState.layoutInfo.visibleItemsInfo.map {
+                ReaderVisibleItem(index = it.index, offset = it.offset, size = it.size)
+            }
+            val livePos = if (visible.isEmpty()) {
+                0
+            } else {
+                readerProgressPositionFromItems(state.items, visible, atEnd = !listState.canScrollForward)
+            }
+            val pos = maxOf(state.article.progress?.position ?: 0, livePos)
+            if (pos <= 0) 0f else readingProgressPercent(pos, tokenCount) / 100f
+        }
+    }
     Box(modifier = modifier.fillMaxSize()) {
-        Column(modifier = Modifier.fillMaxSize()) {
-            if (!chrome.fullscreen) ReaderTopBar(title = state.article.title, state = state, chrome = chrome)
+        Column(
+            modifier = Modifier
+                .fillMaxSize()
+                .readerSystemBarInsets(fullscreen = chrome.fullscreen)
+        ) {
+            if (chrome.fullscreen) {
+                ReaderFullscreenBar(onExit = chrome.onToggleFullscreen)
+            } else {
+                ReaderTopBar(
+                    title = state.article.title,
+                    readingProgress = readingProgress,
+                    state = state,
+                    chrome = chrome
+                )
+            }
             state.banner?.let { banner ->
                 ReaderBannerStrip(banner = banner, onRetry = chrome.onRetryEnrichment)
             }
@@ -407,57 +447,90 @@ private fun ReaderLayout(
             }
         }
         overlay()
-        if (chrome.fullscreen) {
-            val description = stringResource(R.string.reader_fullscreen_exit)
-            IconButton(
-                onClick = chrome.onToggleFullscreen,
-                modifier = Modifier
-                    .align(Alignment.TopEnd)
-                    .statusBarsPadding()
-                    .padding(8.dp)
-                    .semantics { contentDescription = description }
-            ) {
-                FullscreenGlyph(active = true, modifier = Modifier.width(20.dp).height(20.dp))
-            }
+    }
+}
+
+/**
+ * Reserves the system bar areas while the bars are hidden. Their visible insets
+ * collapse to zero in fullscreen, so the reading area would slide under the
+ * status bar, the display cutout, and the navigation bar.
+ */
+@Composable
+@OptIn(ExperimentalLayoutApi::class)
+private fun Modifier.readerSystemBarInsets(fullscreen: Boolean): Modifier = if (fullscreen) {
+    val bars = WindowInsets.systemBarsIgnoringVisibility.union(WindowInsets.displayCutout)
+    windowInsetsPadding(bars)
+} else {
+    this
+}
+
+/** Fullscreen replaces the top bar with a strip that only carries the exit control. */
+@Composable
+private fun ReaderFullscreenBar(onExit: () -> Unit) {
+    val description = stringResource(R.string.reader_fullscreen_exit)
+    Row(
+        modifier = Modifier
+            .fillMaxWidth()
+            .height(48.dp)
+            .padding(horizontal = 4.dp),
+        horizontalArrangement = Arrangement.End,
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        IconButton(onClick = onExit, modifier = Modifier.semantics { contentDescription = description }) {
+            FullscreenGlyph(active = true, modifier = Modifier.width(20.dp).height(20.dp))
         }
     }
 }
 
 @Composable
-private fun ReaderTopBar(title: String, state: ReaderUiState, chrome: ReaderChromeUi) {
+private fun ReaderTopBar(title: String, readingProgress: Float, state: ReaderUiState, chrome: ReaderChromeUi) {
     val description = stringResource(
         if (chrome.fullscreen) R.string.reader_fullscreen_exit else R.string.reader_fullscreen
     )
     val options = stringResource(R.string.reader_article_options)
     val back = stringResource(R.string.action_back)
-    Row(
-        modifier = Modifier
-            .fillMaxWidth()
-            .statusBarsPadding()
-            .padding(horizontal = 4.dp, vertical = 2.dp),
-        verticalAlignment = Alignment.CenterVertically
-    ) {
-        IconButton(onClick = chrome.onBack, modifier = Modifier.semantics { contentDescription = back }) {
-            BackGlyph(modifier = Modifier.width(20.dp).height(20.dp))
-        }
-        Text(
-            text = title,
-            style = MaterialTheme.typography.titleSmall,
-            modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
-            maxLines = 1,
-            overflow = TextOverflow.Ellipsis
-        )
-        IconButton(
-            onClick = chrome.onToggleFullscreen,
-            modifier = Modifier.semantics { contentDescription = description }
+    Column(modifier = Modifier.fillMaxWidth().statusBarsPadding()) {
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .padding(horizontal = 4.dp, vertical = 2.dp),
+            verticalAlignment = Alignment.CenterVertically
         ) {
-            FullscreenGlyph(active = chrome.fullscreen, modifier = Modifier.width(18.dp).height(18.dp))
-        }
-        Box {
-            IconButton(onClick = chrome.onOpenMenu, modifier = Modifier.semantics { contentDescription = options }) {
-                EllipsisGlyph(modifier = Modifier.width(18.dp).height(18.dp))
+            IconButton(onClick = chrome.onBack, modifier = Modifier.semantics { contentDescription = back }) {
+                BackGlyph(modifier = Modifier.width(20.dp).height(20.dp))
             }
-            ReaderOverflowMenu(expanded = chrome.menuOpen, state = state, chrome = chrome)
+            Text(
+                text = title,
+                style = MaterialTheme.typography.titleSmall,
+                modifier = Modifier.weight(1f).padding(horizontal = 8.dp),
+                maxLines = 1,
+                overflow = TextOverflow.Ellipsis
+            )
+            IconButton(
+                onClick = chrome.onToggleFullscreen,
+                modifier = Modifier.semantics { contentDescription = description }
+            ) {
+                FullscreenGlyph(active = chrome.fullscreen, modifier = Modifier.width(18.dp).height(18.dp))
+            }
+            Box {
+                IconButton(
+                    onClick = chrome.onOpenMenu,
+                    modifier = Modifier.semantics { contentDescription = options }
+                ) {
+                    EllipsisGlyph(modifier = Modifier.width(18.dp).height(18.dp))
+                }
+                ReaderOverflowMenu(expanded = chrome.menuOpen, state = state, chrome = chrome)
+            }
+        }
+        Box(modifier = Modifier.fillMaxWidth().height(2.dp)) {
+            if (readingProgress > 0f) {
+                Box(
+                    modifier = Modifier
+                        .fillMaxWidth(readingProgress.coerceIn(0f, 1f))
+                        .fillMaxHeight()
+                        .background(MaterialTheme.colorScheme.primary)
+                )
+            }
         }
     }
 }

@@ -228,6 +228,8 @@ An article opens whenever a cached body exists, even before enrichment finishes:
 
 Every source type remembers its reading position the same way. The saved value is the first visible text row, so reopening the article restores that row to the top instead of skipping the rows above the fold, and reaching the end of the body stores the last token. A pending write is flushed when the app leaves the foreground.
 
+Fullscreen reading hides the top bar and the system bars. The reading area keeps clear of the status bar, the display cutout, and the navigation bar, whose visible insets collapse to zero while the bars are hidden, and the top bar becomes a strip that carries only the exit control so no text sits under a system element.
+
 ## Theme and Typography
 
 `DeepReaderTheme` provides three palettes (Light, Sepia, Dark) as Material 3 color schemes plus a `LocalDeepReaderColors` extension for reader-specific tokens such as the accent color and underline colors. The theme wraps `MaterialTheme` with a shape scale and the Inter type scale.

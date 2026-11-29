@@ -43,7 +43,15 @@ internal fun ReaderProgressEffects(
         if (armed || state.load !is ReaderLoad.Ready || items.isEmpty()) return@LaunchedEffect
         val position = state.article.progress?.position ?: 0
         if (position > 0) {
-            listState.scrollToItem(readerItemIndexForPosition(items, position))
+            val targetIndex = readerItemIndexForPosition(items, position)
+            listState.scrollToItem(targetIndex)
+            withFrameNanos { }
+            val targetItem = items.getOrNull(targetIndex)
+            val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
+            if (targetItem != null && itemInfo != null && position > targetItem.firstTokenIndex) {
+                val offset = readerScrollOffsetForPosition(targetItem, position, itemInfo.size)
+                if (offset > 0) listState.scrollToItem(targetIndex, offset)
+            }
         }
         // Two frames let the restored scroll and the text layout settle.
         withFrameNanos { }
@@ -54,8 +62,10 @@ internal fun ReaderProgressEffects(
     LaunchedEffect(articleId, armed) {
         if (!armed) return@LaunchedEffect
         snapshotFlow {
-            val visible = listState.layoutInfo.visibleItemsInfo.map { it.index }
-            readerProgressPosition(items, visible, atEnd = !listState.canScrollForward)
+            val visible = listState.layoutInfo.visibleItemsInfo.map {
+                ReaderVisibleItem(index = it.index, offset = it.offset, size = it.size)
+            }
+            readerProgressPositionFromItems(items, visible, atEnd = !listState.canScrollForward)
         }
             .distinctUntilChanged()
             .drop(1)

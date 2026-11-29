@@ -180,18 +180,53 @@ fun readerItemIndexForPosition(items: List<ReaderListItem>, position: Int): Int 
     return if (preceding >= 0) preceding else 0
 }
 
+/** Viewport geometry of one visible row, used to interpolate progress inside tall blocks. */
+data class ReaderVisibleItem(
+    val index: Int,
+    val offset: Int = 0,
+    val size: Int = 0
+)
+
+/**
+ * Pixel offset within [item] for restoring [position] inside a tall block.
+ */
+fun readerScrollOffsetForPosition(item: ReaderListItem, position: Int, itemSizePx: Int): Int {
+    if (itemSizePx <= 0 || item.lastTokenIndex <= item.firstTokenIndex) return 0
+    val span = item.lastTokenIndex - item.firstTokenIndex
+    val delta = (position - item.firstTokenIndex).coerceIn(0, span)
+    return ((delta.toFloat() / span.toFloat()) * itemSizePx).toInt()
+}
+
 /**
  * The token that anchors the reading position.
  *
- * The first visible row that carries text anchors it, so restoring the position
- * puts the same block back on top instead of skipping the rows above the fold.
+ * The first visible row that carries text anchors it, interpolating across
+ * tall blocks based on how much of the row has scrolled past the top edge.
  * At the end of the list the last token wins, so a finished body reports full
  * progress even though its final block cannot reach the top of the viewport.
  */
-fun readerProgressPosition(items: List<ReaderListItem>, visibleIndices: List<Int>, atEnd: Boolean): Int {
+fun readerProgressPosition(items: List<ReaderListItem>, visibleIndices: List<Int>, atEnd: Boolean): Int =
+    readerProgressPositionFromItems(items, visibleIndices.map { ReaderVisibleItem(it) }, atEnd)
+
+/**
+ * The token that anchors the reading position, accounting for intra-row scroll
+ * offsets on tall paragraphs.
+ */
+fun readerProgressPositionFromItems(
+    items: List<ReaderListItem>,
+    visibleItems: List<ReaderVisibleItem>,
+    atEnd: Boolean
+): Int {
     if (atEnd) return items.lastOrNull { it.lastTokenIndex > 0 }?.lastTokenIndex ?: 0
     if (items.isEmpty()) return 0
-    return visibleIndices.firstNotNullOfOrNull { index ->
-        items.getOrNull(index)?.takeIf { it.lastTokenIndex > 0 }?.firstTokenIndex
-    } ?: 0
+    for (visible in visibleItems) {
+        val item = items.getOrNull(visible.index)?.takeIf { it.lastTokenIndex > 0 } ?: continue
+        if (visible.offset < 0 && visible.size > 0 && item.lastTokenIndex > item.firstTokenIndex) {
+            val fraction = (-visible.offset.toFloat() / visible.size.toFloat()).coerceIn(0f, 1f)
+            val span = item.lastTokenIndex - item.firstTokenIndex
+            return item.firstTokenIndex + (span * fraction).toInt()
+        }
+        return item.firstTokenIndex
+    }
+    return 0
 }
