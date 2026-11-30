@@ -243,7 +243,7 @@ The library list mixes articles, pending adds, and transcription jobs: article c
 
 In server mode, the library polls sync while an article is processing and the screen is visible. Adding an article or transcription job emits a one-shot event that scrolls the list to its first item.
 
-The filter group appears once the library holds a comment thread or a video transcript and offers All, Articles, Comments, and Videos, each with an icon; an active filter whose last record disappeared falls back to All.
+The filter group appears once the library holds a comment thread or a video transcript and offers All, Articles, Comments, and Videos. Unselected tabs show only their icon; the selected tab expands to show its icon and label. An active filter whose last record disappeared falls back to All.
 
 The library header offers one `Add` button that opens `AddArticleSheet`, which switches between URL, text, and YouTube video modes in place. A pasted YouTube link in URL mode shows a hint that switches to the video mode; the video mode validates the link through `YouTubeUrl` and queues it with `TranscriptionRepository`. Without a configured Whisper provider, the sheet and the share sheet show a prompt that opens Settings, Audio.
 

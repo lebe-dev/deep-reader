@@ -10,8 +10,6 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
-import androidx.compose.ui.semantics.contentDescription
-import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -26,36 +24,16 @@ fun ExpressiveButtonGroup(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true,
-    optionIcon: (@Composable (Int) -> Unit)? = null,
-    labelOnlyWhenSelected: Boolean = false
+    enabled: Boolean = true
 ) {
     SingleChoiceSegmentedButtonRow(modifier = modifier) {
         options.forEachIndexed { index, label ->
-            val isSelected = index == selectedIndex
             SegmentedButton(
-                selected = isSelected,
+                selected = index == selectedIndex,
                 onClick = { onSelect(index) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                 enabled = enabled,
-                modifier = if (labelOnlyWhenSelected && !isSelected) {
-                    Modifier.semantics { contentDescription = label }
-                } else {
-                    Modifier
-                },
-                icon = if (optionIcon != null) {
-                    { optionIcon(index) }
-                } else {
-                    { SegmentedButtonDefaults.Icon(isSelected) }
-                },
-                // The icon is centered against the label slot. An empty slot would
-                // give the content zero height and clip the icon, so the hidden
-                // label keeps an invisible glyph to hold the text line height.
-                label = if (!labelOnlyWhenSelected || isSelected) {
-                    { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
-                } else {
-                    { Text(text = "\u200B", maxLines = 1) }
-                }
+                label = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             )
         }
     }

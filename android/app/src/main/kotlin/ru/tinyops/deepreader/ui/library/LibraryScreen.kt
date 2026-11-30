@@ -29,6 +29,8 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
+import androidx.compose.foundation.selection.selectable
+import androidx.compose.foundation.selection.selectableGroup
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.Button
@@ -51,8 +53,10 @@ import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.stringResource
+import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextAlign
@@ -72,7 +76,6 @@ import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.library.LibraryFilter
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.sync.SyncStatus
-import ru.tinyops.deepreader.ui.components.ExpressiveButtonGroup
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetBanner
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
 import ru.tinyops.deepreader.ui.theme.motionPolicy
@@ -336,23 +339,50 @@ private fun FilterGroup(state: LibraryUiState, onSelect: (LibraryFilter) -> Unit
         stringResource(labelRes)
     }
     val groupLabel = stringResource(R.string.library_filter_group)
-    ExpressiveButtonGroup(
-        options = labels,
-        selectedIndex = filters.indexOf(state.filter).coerceAtLeast(0),
-        onSelect = { index -> onSelect(filters[index]) },
+    Row(
         modifier = modifier
             .fillMaxWidth()
+            .selectableGroup()
             .semantics { contentDescription = groupLabel },
-        optionIcon = { index ->
-            when (filters[index]) {
-                LibraryFilter.ALL -> BookGlyph(modifier = Modifier.size(16.dp))
-                LibraryFilter.ARTICLES -> FileTextGlyph(modifier = Modifier.size(16.dp))
-                LibraryFilter.DISCUSSIONS -> MessagesGlyph(modifier = Modifier.size(16.dp))
-                LibraryFilter.VIDEOS -> VideoPlayGlyph(modifier = Modifier.size(16.dp))
+        horizontalArrangement = Arrangement.spacedBy(4.dp),
+        verticalAlignment = Alignment.CenterVertically
+    ) {
+        filters.forEachIndexed { index, filter ->
+            val selected = state.filter == filter
+            val contentColor = if (selected) {
+                MaterialTheme.colorScheme.onSecondaryContainer
+            } else {
+                MaterialTheme.colorScheme.onSurfaceVariant
             }
-        },
-        labelOnlyWhenSelected = true
-    )
+            Row(
+                modifier = Modifier
+                    .weight(if (selected) 2.2f else 1f)
+                    .clip(CircleShape)
+                    .background(if (selected) MaterialTheme.colorScheme.secondaryContainer else Color.Transparent)
+                    .selectable(selected = selected, role = Role.RadioButton, onClick = { onSelect(filter) })
+                    .height(36.dp)
+                    .padding(horizontal = 12.dp),
+                horizontalArrangement = Arrangement.Center,
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                when (filter) {
+                    LibraryFilter.ALL -> BookGlyph(modifier = Modifier.size(18.dp), color = contentColor)
+                    LibraryFilter.ARTICLES -> FileTextGlyph(modifier = Modifier.size(18.dp), color = contentColor)
+                    LibraryFilter.DISCUSSIONS -> MessagesGlyph(modifier = Modifier.size(18.dp), color = contentColor)
+                    LibraryFilter.VIDEOS -> VideoPlayGlyph(modifier = Modifier.size(18.dp), color = contentColor)
+                }
+                if (selected) {
+                    Spacer(Modifier.width(6.dp))
+                    Text(
+                        text = labels[index],
+                        style = MaterialTheme.typography.labelLarge,
+                        color = contentColor,
+                        maxLines = 1
+                    )
+                }
+            }
+        }
+    }
 }
 
 @Composable
