@@ -6,7 +6,8 @@ import androidx.compose.material3.ColorScheme
 enum class ThemeVariant {
     LIGHT,
     SEPIA,
-    DARK
+    DARK,
+    SKY_CASTLE
     ;
 
     internal val colorScheme: ColorScheme
@@ -14,6 +15,7 @@ enum class ThemeVariant {
             LIGHT -> LightColors
             SEPIA -> SepiaColors
             DARK -> DarkColors
+            SKY_CASTLE -> SkyCastleColors
         }
 
     internal val deepReaderColors: DeepReaderColors
@@ -21,9 +23,10 @@ enum class ThemeVariant {
             LIGHT -> LightDeepReaderColors
             SEPIA -> SepiaDeepReaderColors
             DARK -> DarkDeepReaderColors
+            SKY_CASTLE -> SkyCastleDeepReaderColors
         }
 
     /** True for palettes that need light system bar icons. */
     val isDark: Boolean
-        get() = this == DARK
+        get() = this == DARK || this == SKY_CASTLE
 }

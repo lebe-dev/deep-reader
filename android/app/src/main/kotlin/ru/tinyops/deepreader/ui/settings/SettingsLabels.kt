@@ -74,6 +74,7 @@ internal val ReaderTheme.labelRes: Int
         ReaderTheme.LIGHT -> R.string.theme_light
         ReaderTheme.SEPIA -> R.string.theme_sepia
         ReaderTheme.DARK -> R.string.theme_dark
+        ReaderTheme.SKY_CASTLE -> R.string.theme_sky_castle
     }
 
 @get:StringRes

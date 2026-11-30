@@ -132,6 +132,40 @@
 	--sidebar-ring: oklch(0.6 0.03 70);
 }
 
+/* Sky Castle — a dark reading palette built from cobalt stone, cyan sky, cream
+   clouds and plum shadows. It is dark-based (mode-watcher keeps `.dark`), so
+   this block overrides the dark theme tokens. The word popover stays a light
+   cloud card against the navy page. */
+[data-theme='sky-castle'] {
+	--background: #111856;
+	--foreground: #fbf3df;
+	--card: #18237a;
+	--card-foreground: #fbf3df;
+	--popover: #fff7e3;
+	--popover-foreground: #1b2378;
+	--primary: #3f5ff0;
+	--primary-foreground: #fff7e3;
+	--reader-accent: #4fe6ea;
+	--secondary: #24339f;
+	--secondary-foreground: #fbf3df;
+	--muted: #1f2e9a;
+	--muted-foreground: #aab9f2;
+	--accent: #263496;
+	--accent-foreground: #fbf3df;
+	--destructive: #ff8a9a;
+	--border: rgba(150, 170, 255, 0.18);
+	--input: rgba(150, 170, 255, 0.26);
+	--ring: #4fe6ea;
+	--sidebar: #18237a;
+	--sidebar-foreground: #fbf3df;
+	--sidebar-primary: #3f5ff0;
+	--sidebar-primary-foreground: #fff7e3;
+	--sidebar-accent: #263496;
+	--sidebar-accent-foreground: #fbf3df;
+	--sidebar-border: rgba(150, 170, 255, 0.18);
+	--sidebar-ring: #4fe6ea;
+}
+
 @theme inline {
 	--font-sans: 'Inter Variable', sans-serif;
 	--color-sidebar-ring: var(--sidebar-ring);

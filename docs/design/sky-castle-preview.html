@@ -1,0 +1,569 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Deep Reader - Sky Castle theme preview</title>
+<style>
+	/* Sky Castle palette: source colors picked from the mood board. */
+	:root {
+		--sc-sky: #22e3e6;
+		--sc-sky-deep: #13c4d3;
+		--sc-cloud: #fff7e3;
+		--sc-cloud-shade: #c9f2ec;
+		--sc-cobalt: #3f5ff0;
+		--sc-ultramarine: #2a3ddb;
+		--sc-night: #10164f;
+		--sc-plum: #2a0a2e;
+		--sc-glyph: #5aa8f5;
+	}
+
+	/* Theme tokens, named after the app roles. */
+	.theme-sky-castle {
+		--background: #111856;
+		--foreground: #fbf3df;
+		--card: #18237a;
+		--card-high: #1f2e9a;
+		--secondary: #24339f;
+		--secondary-foreground: #fbf3df;
+		--muted-foreground: #aab9f2;
+		--primary: #3f5ff0;
+		--primary-foreground: #fff7e3;
+		--reader-accent: #4fe6ea;
+		--border: rgba(150, 170, 255, 0.18);
+		--input: rgba(150, 170, 255, 0.26);
+		--ring: #4fe6ea;
+		--destructive: #ff8a9a;
+		--token-active-bg: #263496;
+		--underline-difficult: rgba(251, 243, 223, 0.42);
+		--underline-phrase: rgba(79, 230, 234, 0.55);
+		--underline-vocab: rgba(251, 243, 223, 0.26);
+		--quote-rail: #3f5ff0;
+		--popover: #fff7e3;
+		--popover-foreground: #1b2378;
+		--popover-muted: #4b5596;
+		--badge-warm-bg: #ffe6a8;
+		--badge-warm-fg: #5a2a08;
+		--scrim: rgba(42, 10, 46, 0.62);
+		--shimmer-start: #18237a;
+		--shimmer-end: #2a3ddb;
+	}
+
+	* { box-sizing: border-box; }
+	html, body { margin: 0; }
+	body {
+		font-family: -apple-system, BlinkMacSystemFont, "Inter", "Segoe UI", Roboto, sans-serif;
+		color: var(--sc-night);
+		min-height: 100vh;
+		background:
+			radial-gradient(ellipse 22% 9% at 12% 92%, var(--sc-cloud) 60%, transparent 61%),
+			radial-gradient(ellipse 16% 12% at 22% 86%, var(--sc-cloud) 60%, transparent 61%),
+			radial-gradient(ellipse 30% 10% at 82% 96%, var(--sc-cloud) 60%, transparent 61%),
+			radial-gradient(ellipse 18% 14% at 74% 88%, var(--sc-cloud-shade) 60%, transparent 61%),
+			radial-gradient(ellipse 6% 2.4% at 64% 16%, var(--sc-cloud) 60%, transparent 61%),
+			radial-gradient(ellipse 5% 2% at 30% 40%, var(--sc-cloud) 60%, transparent 61%),
+			linear-gradient(180deg, var(--sc-sky) 0%, #3ee9e4 70%, var(--sc-cloud-shade) 100%);
+		background-attachment: fixed;
+		overflow-x: hidden;
+	}
+
+	/* Castle silhouette in the backdrop. */
+	.castle {
+		position: fixed;
+		left: 50%;
+		bottom: 0;
+		width: 420px;
+		height: 92vh;
+		transform: translateX(-50%);
+		background: linear-gradient(90deg, var(--sc-ultramarine), var(--sc-cobalt) 40%, var(--sc-cobalt) 80%, var(--sc-plum) 100%);
+		clip-path: polygon(46% 0, 72% 0, 74% 12%, 78% 30%, 86% 34%, 90% 48%, 98% 52%, 100% 100%, 0 100%, 4% 70%, 12% 58%, 18% 36%, 30% 32%, 32% 14%, 46% 10%);
+		opacity: 0.9;
+		z-index: 0;
+	}
+
+	main { position: relative; z-index: 1; padding: 40px 24px 80px; max-width: 1640px; margin: 0 auto; }
+
+	.intro {
+		background: var(--sc-cloud);
+		border-radius: 20px;
+		padding: 24px 28px;
+		box-shadow: 0 18px 50px -20px rgba(16, 22, 79, 0.45);
+		max-width: 1100px;
+		margin: 0 auto 36px;
+	}
+	.intro h1 { margin: 0 0 4px; font-size: 28px; color: var(--sc-ultramarine); letter-spacing: 0.01em; }
+	.intro p { margin: 0 0 18px; color: #3b4486; }
+
+	.swatches { display: grid; grid-template-columns: repeat(auto-fill, minmax(118px, 1fr)); gap: 12px; }
+	.swatch { border-radius: 12px; overflow: hidden; border: 1px solid rgba(16, 22, 79, 0.12); background: #fff; }
+	.swatch .chip { height: 56px; }
+	.swatch .meta { padding: 6px 8px; font-size: 11px; line-height: 1.35; }
+	.swatch .meta b { display: block; font-size: 12px; }
+	.swatch code { color: #4b5596; }
+
+	.contrast { margin-top: 18px; display: flex; flex-wrap: wrap; gap: 8px; }
+	.pair { display: flex; align-items: center; gap: 8px; padding: 6px 10px; border-radius: 999px; font-size: 12px; background: #fff; border: 1px solid rgba(16, 22, 79, 0.12); }
+	.pair .sample { padding: 2px 8px; border-radius: 6px; font-weight: 600; }
+	.pair .ok { color: #0a7a55; font-weight: 600; }
+	.pair .low { color: #b42318; font-weight: 600; }
+
+	.phones { display: flex; flex-wrap: wrap; gap: 32px; justify-content: center; }
+	.phone-wrap { display: flex; flex-direction: column; align-items: center; gap: 10px; }
+	.phone-label { background: var(--sc-cloud); color: var(--sc-ultramarine); font-weight: 700; font-size: 13px; padding: 4px 12px; border-radius: 999px; }
+
+	/* Phone frame */
+	.phone {
+		width: 360px;
+		height: 760px;
+		border-radius: 42px;
+		padding: 10px;
+		background: var(--sc-plum);
+		box-shadow: 0 30px 60px -20px rgba(42, 10, 46, 0.7), inset 0 0 0 2px #3d1844;
+	}
+	.screen {
+		position: relative;
+		width: 100%;
+		height: 100%;
+		border-radius: 33px;
+		overflow: hidden;
+		background: var(--background);
+		color: var(--foreground);
+		display: flex;
+		flex-direction: column;
+		font-size: 14px;
+	}
+	/* Painted grain, like the brush texture in the references. */
+	.screen::after {
+		content: "";
+		position: absolute;
+		inset: 0;
+		pointer-events: none;
+		opacity: 0.07;
+		mix-blend-mode: overlay;
+		background-image: url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='160' height='160'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.9' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+	}
+	body.no-grain .screen::after { display: none; }
+
+	.statusbar { height: 34px; display: flex; align-items: center; justify-content: space-between; padding: 0 24px; font-size: 12px; font-weight: 600; color: var(--foreground); flex: none; }
+	.statusbar .icons { display: flex; gap: 6px; opacity: 0.9; }
+	.navbar { height: 22px; flex: none; display: flex; justify-content: center; align-items: center; }
+	.navbar span { width: 110px; height: 4px; border-radius: 4px; background: var(--foreground); opacity: 0.55; }
+
+	.appbar { display: flex; align-items: center; gap: 12px; padding: 8px 16px 10px; flex: none; }
+	.appbar h2 { margin: 0; font-size: 20px; font-weight: 700; flex: 1; }
+	.appbar .sub { font-size: 12px; color: var(--muted-foreground); font-weight: 500; margin-left: 6px; }
+	.icon-btn { width: 36px; height: 36px; border-radius: 999px; display: grid; place-items: center; color: var(--foreground); }
+	.icon-btn:hover { background: var(--secondary); }
+	svg.i { width: 20px; height: 20px; stroke: currentColor; fill: none; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+
+	.content { flex: 1; overflow: hidden; padding: 0 16px; position: relative; }
+
+	.btn { display: inline-flex; align-items: center; gap: 6px; height: 38px; padding: 0 14px; border-radius: 10px; font-weight: 600; font-size: 14px; border: 0; cursor: pointer; font-family: inherit; }
+	.btn-primary { background: var(--primary); color: var(--primary-foreground); box-shadow: 0 6px 16px -8px rgba(79, 230, 234, 0.6); }
+	.btn-secondary { background: var(--secondary); color: var(--secondary-foreground); }
+	.btn-ghost { background: transparent; color: var(--foreground); }
+
+	/* Library */
+	.lib-actions { display: flex; gap: 8px; margin: 2px 0 14px; }
+	.search { flex: 1; height: 38px; border-radius: 10px; border: 1px solid var(--input); background: transparent; display: flex; align-items: center; gap: 8px; padding: 0 12px; color: var(--muted-foreground); font-size: 13px; }
+	.tabs { display: flex; gap: 6px; margin-bottom: 12px; }
+	.tab { padding: 6px 12px; border-radius: 999px; font-size: 12px; font-weight: 600; color: var(--muted-foreground); border: 1px solid var(--border); }
+	.tab.active { background: var(--secondary); color: var(--foreground); border-color: transparent; }
+	.card { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 10px; position: relative; }
+	.card h3 { margin: 0 32px 6px 0; font-size: 15px; line-height: 1.3; font-weight: 650; }
+	.card .meta { color: var(--muted-foreground); font-size: 12px; display: flex; gap: 10px; align-items: center; }
+	.card .pin { position: absolute; top: 12px; right: 12px; color: var(--reader-accent); }
+	.card .pin svg { fill: currentColor; stroke: none; width: 16px; height: 16px; }
+	.progress { margin-top: 10px; height: 4px; border-radius: 4px; background: rgba(150, 170, 255, 0.16); overflow: hidden; }
+	.progress span { display: block; height: 100%; background: linear-gradient(90deg, var(--sc-cobalt), var(--reader-accent)); border-radius: 4px; }
+	.badge { display: inline-flex; align-items: center; height: 18px; padding: 0 6px; border-radius: 5px; font-size: 10px; font-weight: 700; background: var(--secondary); color: var(--secondary-foreground); }
+	.badge.warm { background: var(--badge-warm-bg); color: var(--badge-warm-fg); }
+	.card.processing { background: linear-gradient(100deg, var(--shimmer-start) 30%, var(--shimmer-end) 50%, var(--shimmer-start) 70%); background-size: 300% 100%; animation: shimmer 2.4s linear infinite; }
+	@keyframes shimmer { from { background-position: 100% 0; } to { background-position: -100% 0; } }
+	@media (prefers-reduced-motion: reduce) { .card.processing { animation: none; } }
+
+	/* Reader */
+	.reader { font-family: "PT Serif", Georgia, "Times New Roman", serif; font-size: 17px; line-height: 1.7; padding: 0 22px; }
+	.reader .kicker { font-family: -apple-system, BlinkMacSystemFont, sans-serif; color: var(--muted-foreground); font-size: 12px; margin: 4px 0 6px; }
+	.reader h1 { font-size: 25px; line-height: 1.25; margin: 0 0 14px; font-weight: 700; letter-spacing: -0.005em; }
+	.reader h1 .initial { color: var(--reader-accent); }
+	.reader p { margin: 0 0 14px; }
+	.reader a { color: var(--reader-accent); text-decoration: underline; text-underline-offset: 3px; text-decoration-thickness: 1px; }
+	.w-diff { text-decoration: underline dotted var(--underline-difficult); text-decoration-thickness: 1.5px; text-underline-offset: 5px; }
+	.w-phrase { text-decoration: underline solid var(--underline-phrase); text-decoration-thickness: 1.5px; text-underline-offset: 5px; }
+	.w-vocab { text-decoration: underline dotted var(--underline-vocab); text-underline-offset: 5px; }
+	.w-active { background: var(--token-active-bg); color: var(--reader-accent); border-radius: 4px; padding: 1px 3px; margin: 0 -3px; box-shadow: inset 0 -2px 0 var(--reader-accent); }
+	.reader blockquote { margin: 0 0 14px; padding: 2px 0 2px 14px; border-left: 3px solid var(--quote-rail); color: var(--muted-foreground); font-style: italic; }
+	.reader-progress { height: 3px; background: rgba(150, 170, 255, 0.14); flex: none; }
+	.reader-progress span { display: block; height: 100%; width: 38%; background: var(--reader-accent); }
+	.fab { position: absolute; right: 18px; bottom: 18px; width: 52px; height: 52px; border-radius: 16px; background: var(--primary); color: var(--primary-foreground); display: grid; place-items: center; box-shadow: 0 12px 24px -10px rgba(42, 10, 46, 0.8); }
+
+	/* Word popover as a cloud card */
+	.popover {
+		position: absolute;
+		left: 26px;
+		right: 26px;
+		background: var(--popover);
+		color: var(--popover-foreground);
+		border-radius: 16px;
+		padding: 14px 16px;
+		font-family: -apple-system, BlinkMacSystemFont, sans-serif;
+		font-size: 14px;
+		box-shadow: 0 22px 40px -14px rgba(42, 10, 46, 0.75), 0 0 0 1px rgba(27, 35, 120, 0.06);
+		z-index: 3;
+	}
+	.popover::before {
+		content: "";
+		position: absolute;
+		top: -7px;
+		left: var(--arrow, 40%);
+		width: 14px;
+		height: 14px;
+		background: var(--popover);
+		transform: rotate(45deg);
+		border-radius: 3px;
+	}
+	.popover .row { display: flex; justify-content: space-between; align-items: center; gap: 8px; }
+	.popover .word { font-weight: 700; font-size: 16px; }
+	.popover .lemma { color: var(--popover-muted); font-size: 12px; font-style: italic; margin-top: 2px; }
+	.popover .tr { margin: 8px 0 10px; line-height: 1.5; }
+	.popover .badge { background: #dfe5ff; color: var(--popover-foreground); }
+	.popover .badge.warm { background: var(--badge-warm-bg); color: var(--badge-warm-fg); }
+	.popover .actions { display: flex; gap: 8px; margin-top: 4px; }
+	.popover .btn { height: 34px; font-size: 13px; padding: 0 12px; }
+	.popover .btn-primary { box-shadow: none; }
+	.popover .btn-outline { background: transparent; color: var(--popover-foreground); border: 1px solid rgba(27, 35, 120, 0.2); }
+
+	/* Sentence menu */
+	.menu { position: absolute; left: 40px; width: 220px; background: var(--card-high); border: 1px solid var(--border); border-radius: 12px; padding: 6px; z-index: 3; box-shadow: 0 20px 40px -16px rgba(42, 10, 46, 0.9); font-family: -apple-system, BlinkMacSystemFont, sans-serif; font-size: 14px; }
+	.menu div { display: flex; align-items: center; gap: 10px; padding: 9px 10px; border-radius: 8px; }
+	.menu div:first-child { background: var(--secondary); }
+	.menu svg.i { width: 17px; height: 17px; color: var(--muted-foreground); }
+	.sentence-hl { background: rgba(63, 95, 240, 0.35); border-radius: 3px; box-decoration-break: clone; -webkit-box-decoration-break: clone; padding: 0 2px; }
+
+	/* Bottom sheet */
+	.scrim { position: absolute; inset: 0; background: var(--scrim); z-index: 2; }
+	.sheet { position: absolute; left: 0; right: 0; bottom: 0; background: var(--card); border-radius: 22px 22px 0 0; z-index: 3; padding: 10px 18px 22px; border-top: 1px solid var(--border); }
+	.sheet .handle { width: 36px; height: 4px; border-radius: 4px; background: var(--muted-foreground); opacity: 0.5; margin: 0 auto 14px; }
+	.sheet h4 { margin: 0 0 4px; font-size: 16px; }
+	.sheet .src { font-family: "PT Serif", Georgia, serif; font-size: 15px; line-height: 1.55; margin: 8px 0; }
+	.sheet .tr { color: var(--muted-foreground); line-height: 1.55; margin: 0 0 14px; }
+	.chat-bubble { background: var(--secondary); border-radius: 14px 14px 14px 4px; padding: 10px 12px; line-height: 1.5; font-size: 13px; margin-bottom: 10px; }
+	.chat-bubble.me { background: var(--primary); color: var(--primary-foreground); border-radius: 14px 14px 4px 14px; margin-left: 40px; }
+	.input { height: 42px; border: 1px solid var(--input); border-radius: 12px; display: flex; align-items: center; padding: 0 12px; color: var(--muted-foreground); justify-content: space-between; }
+	.input:focus-within, .input.focus { border-color: var(--ring); box-shadow: 0 0 0 3px rgba(79, 230, 234, 0.2); }
+
+	/* Settings */
+	.section { background: var(--card); border: 1px solid var(--border); border-radius: 14px; padding: 14px; margin-bottom: 12px; }
+	.section h3 { margin: 0 0 2px; font-size: 15px; }
+	.section .hint { color: var(--muted-foreground); font-size: 12px; margin: 0 0 12px; line-height: 1.4; }
+	.themes { display: grid; grid-template-columns: repeat(4, 1fr); gap: 8px; }
+	.theme-opt { border: 1px solid var(--border); border-radius: 12px; padding: 6px; text-align: center; font-size: 11px; font-weight: 600; color: var(--muted-foreground); }
+	.theme-opt .pv { height: 44px; border-radius: 8px; margin-bottom: 6px; display: flex; flex-direction: column; justify-content: center; gap: 4px; padding: 0 8px; }
+	.theme-opt .pv i { display: block; height: 3px; border-radius: 3px; }
+	.theme-opt.sel { border: 2px solid var(--reader-accent); color: var(--foreground); padding: 5px; }
+	.field { display: flex; justify-content: space-between; align-items: center; padding: 10px 0; border-top: 1px solid var(--border); }
+	.field:first-of-type { border-top: 0; }
+	.field .lbl { font-size: 14px; }
+	.field .lbl small { display: block; color: var(--muted-foreground); font-size: 11px; margin-top: 2px; }
+	.select { height: 32px; border: 1px solid var(--input); border-radius: 8px; padding: 0 10px; display: flex; align-items: center; gap: 8px; font-size: 13px; }
+	.switch { width: 42px; height: 24px; border-radius: 999px; background: var(--reader-accent); position: relative; flex: none; }
+	.switch::after { content: ""; position: absolute; top: 3px; right: 3px; width: 18px; height: 18px; border-radius: 50%; background: var(--sc-night); }
+	.switch.off { background: var(--secondary); }
+	.switch.off::after { right: auto; left: 3px; background: var(--muted-foreground); }
+	.slider { position: relative; height: 4px; background: var(--secondary); border-radius: 4px; margin: 14px 4px 6px; }
+	.slider span { position: absolute; left: 0; top: 0; height: 100%; width: 55%; background: var(--reader-accent); border-radius: 4px; }
+	.slider b { position: absolute; left: 55%; top: 50%; width: 18px; height: 18px; border-radius: 50%; background: var(--sc-cloud); transform: translate(-50%, -50%); box-shadow: 0 0 0 4px rgba(79, 230, 234, 0.25); }
+	.preview { border-radius: 10px; background: var(--background); border: 1px solid var(--border); padding: 12px; font-family: "PT Serif", Georgia, serif; font-size: 15px; line-height: 1.6; }
+	.destructive-row { color: var(--destructive); font-weight: 600; font-size: 14px; display: flex; gap: 8px; align-items: center; }
+
+	.bottom-nav { flex: none; display: flex; justify-content: space-around; padding: 8px 0 4px; background: var(--card); border-top: 1px solid var(--border); }
+	.bottom-nav div { display: flex; flex-direction: column; align-items: center; gap: 3px; font-size: 11px; color: var(--muted-foreground); font-weight: 600; }
+	.bottom-nav .pill { width: 56px; height: 28px; border-radius: 999px; display: grid; place-items: center; }
+	.bottom-nav .on { color: var(--foreground); }
+	.bottom-nav .on .pill { background: var(--secondary); color: var(--reader-accent); }
+
+	.toolbar { position: sticky; top: 0; z-index: 2; display: flex; justify-content: center; gap: 8px; margin-bottom: 26px; }
+	.toolbar label { background: var(--sc-cloud); color: var(--sc-ultramarine); font-size: 13px; font-weight: 600; padding: 6px 12px; border-radius: 999px; cursor: pointer; display: flex; gap: 6px; align-items: center; }
+</style>
+</head>
+<body>
+<div class="castle" aria-hidden="true"></div>
+
+<svg width="0" height="0" style="position:absolute">
+	<symbol id="i-book" viewBox="0 0 24 24"><path d="M2 4h6a4 4 0 0 1 4 4v13a3 3 0 0 0-3-3H2z"/><path d="M22 4h-6a4 4 0 0 0-4 4v13a3 3 0 0 1 3-3h7z"/></symbol>
+	<symbol id="i-search" viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></symbol>
+	<symbol id="i-plus" viewBox="0 0 24 24"><path d="M12 5v14M5 12h14"/></symbol>
+	<symbol id="i-sync" viewBox="0 0 24 24"><path d="M21 12a9 9 0 0 1-15.5 6.3L3 16"/><path d="M3 12a9 9 0 0 1 15.5-6.3L21 8"/><path d="M21 3v5h-5M3 21v-5h5"/></symbol>
+	<symbol id="i-back" viewBox="0 0 24 24"><path d="M15 18l-6-6 6-6"/></symbol>
+	<symbol id="i-more" viewBox="0 0 24 24"><circle cx="12" cy="5" r="1"/><circle cx="12" cy="12" r="1"/><circle cx="12" cy="19" r="1"/></symbol>
+	<symbol id="i-pin" viewBox="0 0 24 24"><path d="M16 3l5 5-3 1-4 4 1 5-2 2-4-4-5 5-1-1 5-5-4-4 2-2 5 1 4-4z"/></symbol>
+	<symbol id="i-link" viewBox="0 0 24 24"><path d="M14 3h7v7M10 14 21 3M19 14v5a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/></symbol>
+	<symbol id="i-play" viewBox="0 0 24 24"><path d="M11 5 6 9H2v6h4l5 4zM15.5 8.5a5 5 0 0 1 0 7M19 5a10 10 0 0 1 0 14"/></symbol>
+	<symbol id="i-star" viewBox="0 0 24 24"><path d="m12 3 2.8 5.7 6.2.9-4.5 4.4 1 6.2L12 17.3 6.5 20.2l1-6.2L3 9.6l6.2-.9z"/></symbol>
+	<symbol id="i-copy" viewBox="0 0 24 24"><rect x="9" y="9" width="12" height="12" rx="2"/><path d="M5 15H4a1 1 0 0 1-1-1V4a1 1 0 0 1 1-1h10a1 1 0 0 1 1 1v1"/></symbol>
+	<symbol id="i-lang" viewBox="0 0 24 24"><path d="M4 5h8M8 3v2M6 5c0 5 4 9 7 10M11 5c-1 5-4 8-7 10M13 21l4-10 4 10M14.5 18h5"/></symbol>
+	<symbol id="i-chat" viewBox="0 0 24 24"><path d="M21 12a8 8 0 0 1-11.6 7.1L3 21l1.9-6.4A8 8 0 1 1 21 12z"/></symbol>
+	<symbol id="i-bookmark" viewBox="0 0 24 24"><path d="M6 3h12v18l-6-4-6 4z"/></symbol>
+	<symbol id="i-gear" viewBox="0 0 24 24"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.7 1.7 0 0 0 .3 1.8l.1.1a2 2 0 1 1-2.8 2.8l-.1-.1a1.7 1.7 0 0 0-1.8-.3 1.7 1.7 0 0 0-1 1.5V21a2 2 0 1 1-4 0v-.1a1.7 1.7 0 0 0-1.1-1.5 1.7 1.7 0 0 0-1.8.3l-.1.1a2 2 0 1 1-2.8-2.8l.1-.1a1.7 1.7 0 0 0 .3-1.8 1.7 1.7 0 0 0-1.5-1H3a2 2 0 1 1 0-4h.1a1.7 1.7 0 0 0 1.5-1.1 1.7 1.7 0 0 0-.3-1.8l-.1-.1a2 2 0 1 1 2.8-2.8l.1.1a1.7 1.7 0 0 0 1.8.3H9a1.7 1.7 0 0 0 1-1.5V3a2 2 0 1 1 4 0v.1a1.7 1.7 0 0 0 1 1.5 1.7 1.7 0 0 0 1.8-.3l.1-.1a2 2 0 1 1 2.8 2.8l-.1.1a1.7 1.7 0 0 0-.3 1.8V9a1.7 1.7 0 0 0 1.5 1H21a2 2 0 1 1 0 4h-.1a1.7 1.7 0 0 0-1.5 1z"/></symbol>
+	<symbol id="i-words" viewBox="0 0 24 24"><path d="M4 6h16M4 12h10M4 18h7"/></symbol>
+	<symbol id="i-send" viewBox="0 0 24 24"><path d="M22 2 11 13M22 2l-7 20-4-9-9-4z"/></symbol>
+	<symbol id="i-trash" viewBox="0 0 24 24"><path d="M3 6h18M8 6V4h8v2M6 6l1 15h10l1-15"/></symbol>
+	<symbol id="i-chev" viewBox="0 0 24 24"><path d="m6 9 6 6 6-6"/></symbol>
+</svg>
+
+<main>
+	<section class="intro">
+		<h1>Sky Castle</h1>
+		<p>Dark reading theme built from cobalt stone, cyan sky, cream clouds and plum shadows. Static preview of the main screens, not wired into the app.</p>
+		<div class="swatches" id="swatches"></div>
+		<div class="contrast" id="contrast"></div>
+	</section>
+
+	<div class="toolbar">
+		<label><input type="checkbox" id="grain" checked> Painted grain</label>
+	</div>
+
+	<div class="phones">
+
+		<!-- Library -->
+		<div class="phone-wrap">
+			<div class="phone"><div class="screen theme-sky-castle">
+				<div class="statusbar"><span>9:41</span><span class="icons">&#9679;&#9679;&#9679; 87%</span></div>
+				<div class="appbar">
+					<svg class="i" style="color:var(--reader-accent)"><use href="#i-book"/></svg>
+					<h2>Library<span class="sub">Synced</span></h2>
+					<div class="icon-btn"><svg class="i"><use href="#i-sync"/></svg></div>
+				</div>
+				<div class="content">
+					<div class="lib-actions">
+						<div class="search"><svg class="i" style="width:16px;height:16px"><use href="#i-search"/></svg>Search articles</div>
+						<button class="btn btn-primary"><svg class="i" style="width:16px;height:16px"><use href="#i-plus"/></svg>Add</button>
+					</div>
+					<div class="tabs"><span class="tab active">All</span><span class="tab">Unread</span><span class="tab">Pinned</span><span class="tab">Done</span></div>
+
+					<div class="card">
+						<h3>The Castle in the Clouds: Notes on Wind Architecture</h3>
+						<div class="meta">aeolus.press <svg class="i" style="width:12px;height:12px"><use href="#i-link"/></svg> Nov 28, 2026</div>
+						<span class="pin"><svg><use href="#i-pin"/></svg></span>
+						<div class="progress"><span style="width:38%"></span></div>
+					</div>
+					<div class="card">
+						<h3>Ask for no, don't ask for yes</h3>
+						<div class="meta">www.mooreds.com <span class="badge">B2</span> Nov 27, 2026</div>
+						<span class="pin"><svg><use href="#i-pin"/></svg></span>
+						<div class="progress"><span style="width:82%"></span></div>
+					</div>
+					<div class="card processing">
+						<h3>The Man Under the City</h3>
+						<div class="meta">longreads.org <span class="badge warm">Processing</span></div>
+					</div>
+					<div class="card">
+						<h3>transcribe.cpp</h3>
+						<div class="meta">workshop.cjpais.com <span class="badge">C1</span> Nov 19, 2026</div>
+					</div>
+					<div class="card">
+						<h3>My champion: a short history of the tower defense genre</h3>
+						<div class="meta">gamesmith.dev Nov 12, 2026</div>
+					</div>
+				</div>
+				<div class="bottom-nav">
+					<div class="on"><span class="pill"><svg class="i"><use href="#i-book"/></svg></span>Library</div>
+					<div><span class="pill"><svg class="i"><use href="#i-words"/></svg></span>Words</div>
+					<div><span class="pill"><svg class="i"><use href="#i-gear"/></svg></span>Settings</div>
+				</div>
+				<div class="navbar"><span></span></div>
+			</div></div>
+			<span class="phone-label">Library</span>
+		</div>
+
+		<!-- Reader -->
+		<div class="phone-wrap">
+			<div class="phone"><div class="screen theme-sky-castle">
+				<div class="statusbar"><span>9:41</span><span class="icons">&#9679;&#9679;&#9679; 87%</span></div>
+				<div class="appbar">
+					<div class="icon-btn"><svg class="i"><use href="#i-back"/></svg></div>
+					<span style="flex:1;font-size:13px;color:var(--muted-foreground)">aeolus.press</span>
+					<div class="icon-btn"><svg class="i"><use href="#i-bookmark"/></svg></div>
+					<div class="icon-btn"><svg class="i"><use href="#i-more"/></svg></div>
+				</div>
+				<div class="reader-progress"><span></span></div>
+				<div class="content reader" style="padding-top:12px">
+					<div class="kicker">8 min read &middot; B2</div>
+					<h1><span class="initial">T</span>he Castle in the Clouds</h1>
+					<p>Long before anyone drew it, the tower was a rumour carried by <span class="w-diff">shepherds</span> who claimed to see a <span class="w-phrase">blue spire piercing the overcast</span> on the clearest mornings.</p>
+					<p>Its walls, they said, were cut from a stone so <span class="w-diff">luminous</span> that the sky seemed to <span class="w-vocab">bruise</span> around it at dusk. Travellers who went looking <span class="w-phrase">came back empty-handed</span>, or not at all.</p>
+					<blockquote>"It does not stand on the mountain. The mountain leans on it."</blockquote>
+					<p>Modern surveys, summarised in <a href="#">the Aeolus atlas</a>, point to a much plainer <span class="w-diff">explanation</span>: a basalt column worn into terraces by centuries of wind.</p>
+					<div class="fab"><svg class="i"><use href="#i-chat"/></svg></div>
+				</div>
+				<div class="navbar"><span></span></div>
+			</div></div>
+			<span class="phone-label">Reader</span>
+		</div>
+
+		<!-- Word popover + sentence menu -->
+		<div class="phone-wrap">
+			<div class="phone"><div class="screen theme-sky-castle">
+				<div class="statusbar"><span>9:41</span><span class="icons">&#9679;&#9679;&#9679; 87%</span></div>
+				<div class="appbar">
+					<div class="icon-btn"><svg class="i"><use href="#i-back"/></svg></div>
+					<span style="flex:1;font-size:13px;color:var(--muted-foreground)">aeolus.press</span>
+					<div class="icon-btn"><svg class="i"><use href="#i-bookmark"/></svg></div>
+					<div class="icon-btn"><svg class="i"><use href="#i-more"/></svg></div>
+				</div>
+				<div class="reader-progress"><span style="width:52%"></span></div>
+				<div class="content reader" style="padding-top:12px">
+					<p>Its walls, they said, were cut from a stone so <span class="w-active">luminous</span> that the sky seemed to <span class="w-vocab">bruise</span> around it at dusk.</p>
+					<div class="popover" style="top:96px;--arrow:62%">
+						<div class="row">
+							<span class="word">luminous</span>
+							<span style="display:flex;gap:6px"><span class="badge">C1</span><span class="badge warm">literary</span></span>
+						</div>
+						<div class="lemma">adjective</div>
+						<div class="tr" lang="ru">светящийся, излучающий свет; ясный, яркий</div>
+						<div class="actions">
+							<button class="btn btn-primary"><svg class="i" style="width:15px;height:15px"><use href="#i-star"/></svg>Save word</button>
+							<button class="btn btn-outline"><svg class="i" style="width:15px;height:15px"><use href="#i-play"/></svg>Listen</button>
+						</div>
+					</div>
+					<p style="margin-top:210px"><span class="sentence-hl">Travellers who went looking came back empty-handed, or not at all.</span></p>
+					<div class="menu" style="top:392px">
+						<div><svg class="i"><use href="#i-bookmark"/></svg>Save phrase&hellip;</div>
+						<div><svg class="i"><use href="#i-copy"/></svg>Copy sentence</div>
+						<div><svg class="i"><use href="#i-lang"/></svg>Translate sentence</div>
+						<div><svg class="i"><use href="#i-chat"/></svg>Ask about sentence&hellip;</div>
+					</div>
+				</div>
+				<div class="navbar"><span></span></div>
+			</div></div>
+			<span class="phone-label">Word popover &amp; sentence menu</span>
+		</div>
+
+		<!-- Sentence sheet -->
+		<div class="phone-wrap">
+			<div class="phone"><div class="screen theme-sky-castle">
+				<div class="statusbar"><span>9:41</span><span class="icons">&#9679;&#9679;&#9679; 87%</span></div>
+				<div class="appbar">
+					<div class="icon-btn"><svg class="i"><use href="#i-back"/></svg></div>
+					<span style="flex:1;font-size:13px;color:var(--muted-foreground)">aeolus.press</span>
+				</div>
+				<div class="content reader" style="padding-top:12px">
+					<p>Modern surveys, summarised in <a href="#">the Aeolus atlas</a>, point to a much plainer <span class="w-diff">explanation</span>: a basalt column worn into terraces by centuries of wind.</p>
+					<p>Its walls, they said, were cut from a stone so luminous that the sky seemed to bruise around it at dusk.</p>
+				</div>
+				<div class="scrim"></div>
+				<div class="sheet">
+					<div class="handle"></div>
+					<h4>Ask about sentence</h4>
+					<div class="src">Travellers who went looking came back empty-handed, or not at all.</div>
+					<p class="tr" lang="ru">Путешественники, отправлявшиеся на поиски, возвращались ни с чем или не возвращались вовсе.</p>
+					<div class="chat-bubble me">Why "or not at all" at the end?</div>
+					<div class="chat-bubble">It is an ellipsis of "or did not come back at all". The short tail adds a dark twist after the neutral first half.</div>
+					<div class="input focus"><span>Ask a follow-up</span><svg class="i" style="color:var(--reader-accent)"><use href="#i-send"/></svg></div>
+				</div>
+			</div></div>
+			<span class="phone-label">Sentence sheet</span>
+		</div>
+
+		<!-- Settings -->
+		<div class="phone-wrap">
+			<div class="phone"><div class="screen theme-sky-castle">
+				<div class="statusbar"><span>9:41</span><span class="icons">&#9679;&#9679;&#9679; 87%</span></div>
+				<div class="appbar"><h2>Settings</h2></div>
+				<div class="content">
+					<div class="section">
+						<h3>Appearance</h3>
+						<p class="hint">Tune how the article reader looks. Synced across your devices.</p>
+						<div class="themes">
+							<div class="theme-opt"><div class="pv" style="background:#faf9f6"><i style="background:#242220;width:80%"></i><i style="background:#0067a5;width:50%"></i></div>Light</div>
+							<div class="theme-opt"><div class="pv" style="background:#f0e8d8"><i style="background:#433528;width:80%"></i><i style="background:#0067a5;width:50%"></i></div>Sepia</div>
+							<div class="theme-opt"><div class="pv" style="background:#121212"><i style="background:#fafafa;width:80%"></i><i style="background:#52a5e0;width:50%"></i></div>Dark</div>
+							<div class="theme-opt sel"><div class="pv" style="background:linear-gradient(160deg,#111856 55%,#3f5ff0)"><i style="background:#fbf3df;width:80%"></i><i style="background:#4fe6ea;width:50%"></i></div>Sky Castle</div>
+						</div>
+						<div style="margin-top:14px">
+							<div class="field"><span class="lbl">Font size<small>Text size used in the article reader.</small></span><span style="color:var(--muted-foreground);font-size:13px">18 px</span></div>
+							<div class="slider"><span></span><b></b></div>
+							<div class="field"><span class="lbl">Reader font</span><span class="select">PT Serif <svg class="i" style="width:14px;height:14px"><use href="#i-chev"/></svg></span></div>
+							<div class="field"><span class="lbl">Show word underlines</span><span class="switch"></span></div>
+							<div class="field"><span class="lbl">Reduce motion</span><span class="switch off"></span></div>
+						</div>
+					</div>
+					<div class="section">
+						<h3>Preview</h3>
+						<div class="preview">A <span class="w-phrase">blue spire</span> piercing the <span class="w-diff">overcast</span>, and the <a href="#" style="color:var(--reader-accent)">clouds</a> below.</div>
+					</div>
+					<div class="section">
+						<div class="destructive-row"><svg class="i" style="width:16px;height:16px"><use href="#i-trash"/></svg>Clear local data</div>
+					</div>
+				</div>
+				<div class="bottom-nav">
+					<div><span class="pill"><svg class="i"><use href="#i-book"/></svg></span>Library</div>
+					<div><span class="pill"><svg class="i"><use href="#i-words"/></svg></span>Words</div>
+					<div class="on"><span class="pill"><svg class="i"><use href="#i-gear"/></svg></span>Settings</div>
+				</div>
+				<div class="navbar"><span></span></div>
+			</div></div>
+			<span class="phone-label">Settings</span>
+		</div>
+
+	</div>
+</main>
+
+<script>
+	const swatches = [
+		["Background", "#111856", "Night navy"],
+		["Card", "#18237a", "Ultramarine dusk"],
+		["Secondary", "#24339f", "Tower shade"],
+		["Primary", "#3f5ff0", "Cobalt stone"],
+		["Reader accent", "#4fe6ea", "Sky cyan"],
+		["Foreground", "#fbf3df", "Cloud cream"],
+		["Muted text", "#aab9f2", "Haze"],
+		["Popover", "#fff7e3", "Cloud"],
+		["Popover ink", "#1b2378", "Deep cobalt"],
+		["Plum", "#2a0a2e", "Shadow / scrim"],
+		["Warm badge", "#ffe6a8", "Sun on cloud"],
+		["Destructive", "#ff8a9a", "Coral"]
+	];
+
+	const pairs = [
+		["Body text", "#fbf3df", "#111856"],
+		["Muted text", "#aab9f2", "#111856"],
+		["Accent ink", "#4fe6ea", "#111856"],
+		["Text on card", "#fbf3df", "#18237a"],
+		["Muted on card", "#aab9f2", "#18237a"],
+		["Button label", "#fff7e3", "#3f5ff0"],
+		["Popover ink", "#1b2378", "#fff7e3"],
+		["Popover muted", "#4b5596", "#fff7e3"],
+		["Active token", "#4fe6ea", "#263496"],
+		["Destructive", "#ff8a9a", "#18237a"]
+	];
+
+	function luminance(hex) {
+		const c = hex.replace("#", "").match(/../g).map((h) => parseInt(h, 16) / 255);
+		const [r, g, b] = c.map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+		return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+	}
+	function ratio(a, b) {
+		const [l1, l2] = [luminance(a), luminance(b)].sort((x, y) => y - x);
+		return (l1 + 0.05) / (l2 + 0.05);
+	}
+
+	document.getElementById("swatches").innerHTML = swatches
+		.map(([role, hex, name]) => `<div class="swatch"><div class="chip" style="background:${hex}"></div><div class="meta"><b>${role}</b>${name}<br><code>${hex}</code></div></div>`)
+		.join("");
+
+	document.getElementById("contrast").innerHTML = pairs
+		.map(([label, fg, bg]) => {
+			const r = ratio(fg, bg);
+			const cls = r >= 4.5 ? "ok" : "low";
+			return `<span class="pair"><span class="sample" style="color:${fg};background:${bg}">Aa</span>${label} <span class="${cls}">${r.toFixed(1)}:1</span></span>`;
+		})
+		.join("");
+
+	document.getElementById("grain").addEventListener("change", (e) => {
+		document.body.classList.toggle("no-grain", !e.target.checked);
+	});
+</script>
+</body>
+</html>

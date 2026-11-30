@@ -65,4 +65,5 @@ private fun ReaderTheme.toThemeVariant(): ThemeVariant = when (this) {
     ReaderTheme.LIGHT -> ThemeVariant.LIGHT
     ReaderTheme.SEPIA -> ThemeVariant.SEPIA
     ReaderTheme.DARK -> ThemeVariant.DARK
+    ReaderTheme.SKY_CASTLE -> ThemeVariant.SKY_CASTLE
 }

@@ -261,7 +261,7 @@ Fullscreen reading hides the top bar and the system bars. The reading area keeps
 
 ## Theme and Typography
 
-`DeepReaderTheme` provides three palettes (Light, Sepia, Dark) as Material 3 color schemes plus a `LocalDeepReaderColors` extension for reader-specific tokens such as the accent color and underline colors. The theme wraps `MaterialTheme` with a shape scale and the Inter type scale.
+`DeepReaderTheme` provides four palettes (Light, Sepia, Dark, Sky Castle) as Material 3 color schemes plus a `LocalDeepReaderColors` extension for reader-specific tokens such as the accent color and underline colors. The theme wraps `MaterialTheme` with a shape scale and the Inter type scale.
 
 Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Baskerville, Merriweather, and Atkinson Hyperlegible. Font size and line height come from the synced reading settings, while theme, typeface, column width, and reading marks are device preferences. When the system animation scale is zero or battery saver is active, `LocalReducedMotion` disables shimmer, smooth scrolling, and expand transitions.
 

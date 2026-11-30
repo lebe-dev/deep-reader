@@ -17,10 +17,16 @@
 	import SunIcon from '@lucide/svelte/icons/sun';
 	import MoonIcon from '@lucide/svelte/icons/moon';
 	import CoffeeIcon from '@lucide/svelte/icons/coffee';
+	import CastleIcon from '@lucide/svelte/icons/castle';
 	import CheckIcon from '@lucide/svelte/icons/check';
 	import ArrowUpIcon from '@lucide/svelte/icons/arrow-up';
 	import { cn } from '$lib/utils';
-	import { READER_THEME_OPTIONS, resolveReaderTheme, applyReaderTheme } from '$lib/reader-theme';
+	import {
+		READER_THEME_OPTIONS,
+		resolveReaderTheme,
+		applyReaderTheme,
+		isDarkReaderTheme
+	} from '$lib/reader-theme';
 	import { readerFullscreen } from '$lib/reader-fullscreen.svelte';
 	import { scrollBehavior } from '$lib/a11y';
 	import { initSync } from '$lib/sync/store.svelte';
@@ -125,12 +131,12 @@
 	// Show the app chrome only for an authenticated user on a non-auth route.
 	const showChrome = $derived(authState.authenticated && !AUTH_ROUTES.includes(page.url.pathname));
 
-	// Active reading theme (light / sepia / dark), derived from mode-watcher.
+	// Active reading theme, derived from mode-watcher.
 	const currentTheme = $derived(resolveReaderTheme(mode.current, theme.current));
 
 	// Keep the native status bar in step with the theme (no-op on web, §12).
 	$effect(() => {
-		void syncStatusBar(currentTheme === 'dark');
+		void syncStatusBar(isDarkReaderTheme(currentTheme));
 	});
 
 	// Minimal-chrome reading: auto-hide the sticky header when scrolling down in
@@ -300,7 +306,9 @@
 									aria-label="Reading theme"
 									title="Reading theme"
 								>
-									{#if currentTheme === 'dark'}
+									{#if currentTheme === 'sky-castle'}
+										<CastleIcon class="size-4" />
+									{:else if currentTheme === 'dark'}
 										<MoonIcon class="size-4" />
 									{:else if currentTheme === 'sepia'}
 										<CoffeeIcon class="size-4" />
@@ -315,6 +323,8 @@
 												<SunIcon class="size-4" />
 											{:else if opt.value === 'sepia'}
 												<CoffeeIcon class="size-4" />
+											{:else if opt.value === 'sky-castle'}
+												<CastleIcon class="size-4" />
 											{:else}
 												<MoonIcon class="size-4" />
 											{/if}

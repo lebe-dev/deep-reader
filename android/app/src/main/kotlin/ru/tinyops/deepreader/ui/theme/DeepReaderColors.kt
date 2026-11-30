@@ -57,6 +57,18 @@ internal val DarkDeepReaderColors = DeepReaderColors(
     surfaceBorder = Color(DeepReaderPalette.DARK_OUTLINE_VARIANT)
 )
 
+internal val SkyCastleDeepReaderColors = DeepReaderColors(
+    readerAccent = Color(DeepReaderPalette.SKY_CASTLE_READER_ACCENT),
+    underlineDifficult = Color(DeepReaderPalette.SKY_CASTLE_UNDERLINE_DIFFICULT),
+    underlinePhrase = Color(DeepReaderPalette.SKY_CASTLE_UNDERLINE_PHRASE),
+    underlineVocab = Color(DeepReaderPalette.SKY_CASTLE_UNDERLINE_VOCAB),
+    tokenActiveBg = Color(DeepReaderPalette.SKY_CASTLE_TOKEN_ACTIVE_BG),
+    processingShimmerStart = Color(DeepReaderPalette.SKY_CASTLE_SHIMMER_START),
+    processingShimmerEnd = Color(DeepReaderPalette.SKY_CASTLE_SHIMMER_END),
+    quoteRail = Color(DeepReaderPalette.SKY_CASTLE_PRIMARY),
+    surfaceBorder = Color(DeepReaderPalette.SKY_CASTLE_OUTLINE_VARIANT)
+)
+
 /**
  * Provides the reader tokens for the active theme. The default matches the
  * light palette so previews and isolated components always resolve.

@@ -36,6 +36,7 @@
     <string name="theme_light">Light</string>
     <string name="theme_sepia">Sepia</string>
     <string name="theme_dark">Dark</string>
+    <string name="theme_sky_castle">Sky Castle</string>
 
     <string name="connect_title">Choose how to use Deep Reader</string>
     <string name="connect_description">Read on this device, or connect to your own Deep Reader server.</string>

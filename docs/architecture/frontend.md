@@ -50,7 +50,7 @@ IndexedDB is a local cache; the server SQLite database is the source of truth.
 
 - **Composite reader widget**: `TokenRenderer.svelte` exposes only annotated tokens (and all tokens during phrase-selection mode) as `role="button"` with a single roving `tabindex="0"`. Arrow keys (`Left`/`Right`) navigate interactive stops, `Enter`/`Space` opens translations, `Shift+F10` / Menu opens sentence actions, and `Escape` closes panels.
 - **Language tagging**: Translated words, phrases, sentences, and vocabulary definitions carry `lang` matching `Settings.target_language` for screen readers, while English summaries remain untagged.
-- **Visual and motion**: Supports light, sepia, and dark reader themes (using `--reader-accent` for dark-mode contrast), adjustable typography including Atkinson Hyperlegible, and `prefers-reduced-motion`.
+- **Visual and motion**: Supports light, sepia, dark, and Sky Castle reader themes (using `--reader-accent` for dark-mode contrast), adjustable typography including Atkinson Hyperlegible, and `prefers-reduced-motion`.
 
 ## iOS Wrapper (CapacitorJS)
 

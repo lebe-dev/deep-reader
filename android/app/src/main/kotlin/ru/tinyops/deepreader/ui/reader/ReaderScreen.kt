@@ -993,12 +993,14 @@ private fun ReaderTheme.labelRes(): Int = when (this) {
     ReaderTheme.LIGHT -> R.string.theme_light
     ReaderTheme.SEPIA -> R.string.theme_sepia
     ReaderTheme.DARK -> R.string.theme_dark
+    ReaderTheme.SKY_CASTLE -> R.string.theme_sky_castle
 }
 
 private fun ReaderTheme.swatchColor(): Color = when (this) {
     ReaderTheme.LIGHT -> Color(DeepReaderPalette.LIGHT_BACKGROUND)
     ReaderTheme.SEPIA -> Color(DeepReaderPalette.SEPIA_BACKGROUND)
     ReaderTheme.DARK -> Color(DeepReaderPalette.DARK_BACKGROUND)
+    ReaderTheme.SKY_CASTLE -> Color(DeepReaderPalette.SKY_CASTLE_BACKGROUND)
 }
 
 private fun openExternal(context: Context, url: String) {

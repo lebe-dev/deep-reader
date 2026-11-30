@@ -23,7 +23,7 @@ import kotlinx.coroutines.flow.map
 import ru.tinyops.deepreader.data.log.LogLevel
 
 /** Reading palette selected on this device. */
-enum class ReaderTheme { LIGHT, SEPIA, DARK }
+enum class ReaderTheme { LIGHT, SEPIA, DARK, SKY_CASTLE }
 
 /** Bundled reader typeface selected on this device. */
 enum class ReaderFont { PT_SERIF, LIBRE_BASKERVILLE, MERRIWEATHER, ATKINSON_HYPERLEGIBLE }

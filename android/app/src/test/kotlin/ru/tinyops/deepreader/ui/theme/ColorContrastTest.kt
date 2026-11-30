@@ -124,6 +124,13 @@ class ColorContrastTest {
         assertEquals(0xFF1E1E1E, DeepReaderPalette.DARK_SURFACE)
         assertEquals(0xFF0067A5, DeepReaderPalette.DARK_PRIMARY)
         assertEquals(0xFF52A5E0, DeepReaderPalette.DARK_READER_ACCENT)
+
+        assertEquals(0xFF111856, DeepReaderPalette.SKY_CASTLE_BACKGROUND)
+        assertEquals(0xFFFBF3DF, DeepReaderPalette.SKY_CASTLE_ON_BACKGROUND)
+        assertEquals(0xFF18237A, DeepReaderPalette.SKY_CASTLE_SURFACE)
+        assertEquals(0xFF3F5FF0, DeepReaderPalette.SKY_CASTLE_PRIMARY)
+        assertEquals(0xFF4FE6EA, DeepReaderPalette.SKY_CASTLE_READER_ACCENT)
+        assertEquals(0xFF263496, DeepReaderPalette.SKY_CASTLE_TOKEN_ACTIVE_BG)
     }
 
     @Test
@@ -149,6 +156,11 @@ class ColorContrastTest {
         assertEquals(Color(DeepReaderPalette.DARK_ON_BACKGROUND), DarkColors.onBackground)
         assertEquals(Color(DeepReaderPalette.DARK_SURFACE), DarkColors.surface)
         assertEquals(Color(DeepReaderPalette.DARK_PRIMARY), DarkColors.primary)
+
+        assertEquals(Color(DeepReaderPalette.SKY_CASTLE_BACKGROUND), SkyCastleColors.background)
+        assertEquals(Color(DeepReaderPalette.SKY_CASTLE_ON_BACKGROUND), SkyCastleColors.onBackground)
+        assertEquals(Color(DeepReaderPalette.SKY_CASTLE_SURFACE), SkyCastleColors.surface)
+        assertEquals(Color(DeepReaderPalette.SKY_CASTLE_PRIMARY), SkyCastleColors.primary)
     }
 
     @Test
@@ -156,17 +168,23 @@ class ColorContrastTest {
         assertEquals(LightColors, ThemeVariant.LIGHT.colorScheme)
         assertEquals(SepiaColors, ThemeVariant.SEPIA.colorScheme)
         assertEquals(DarkColors, ThemeVariant.DARK.colorScheme)
+        assertEquals(SkyCastleColors, ThemeVariant.SKY_CASTLE.colorScheme)
 
         assertEquals(Color(DeepReaderPalette.LIGHT_READER_ACCENT), ThemeVariant.LIGHT.deepReaderColors.readerAccent)
         assertEquals(Color(DeepReaderPalette.SEPIA_READER_ACCENT), ThemeVariant.SEPIA.deepReaderColors.readerAccent)
         assertEquals(Color(DeepReaderPalette.DARK_READER_ACCENT), ThemeVariant.DARK.deepReaderColors.readerAccent)
+        assertEquals(
+            Color(DeepReaderPalette.SKY_CASTLE_READER_ACCENT),
+            ThemeVariant.SKY_CASTLE.deepReaderColors.readerAccent
+        )
     }
 
     @Test
-    fun onlyDarkVariantUsesLightSystemBarIcons() {
+    fun onlyDarkVariantsUseLightSystemBarIcons() {
         assertFalse(ThemeVariant.LIGHT.isDark)
         assertFalse(ThemeVariant.SEPIA.isDark)
         assertTrue(ThemeVariant.DARK.isDark)
+        assertTrue(ThemeVariant.SKY_CASTLE.isDark)
     }
 
     private fun assertBody(theme: ThemeCase, pair: String, foreground: Long, background: Long) {
@@ -318,6 +336,38 @@ class ColorContrastTest {
             tokenActiveBg = DeepReaderPalette.DARK_TOKEN_ACTIVE_BG
         )
 
-        val PALETTES = listOf(LightCase, SepiaCase, DarkCase)
+        val SkyCastleCase = ThemeCase(
+            name = "Sky Castle",
+            background = DeepReaderPalette.SKY_CASTLE_BACKGROUND,
+            onBackground = DeepReaderPalette.SKY_CASTLE_ON_BACKGROUND,
+            surface = DeepReaderPalette.SKY_CASTLE_SURFACE,
+            onSurface = DeepReaderPalette.SKY_CASTLE_ON_SURFACE,
+            surfaceVariant = DeepReaderPalette.SKY_CASTLE_SURFACE_VARIANT,
+            onSurfaceVariant = DeepReaderPalette.SKY_CASTLE_ON_SURFACE_VARIANT,
+            surfaceContainerLow = DeepReaderPalette.SKY_CASTLE_SURFACE_CONTAINER_LOW,
+            surfaceContainerHigh = DeepReaderPalette.SKY_CASTLE_SURFACE_CONTAINER_HIGH,
+            surfaceContainerHighest = DeepReaderPalette.SKY_CASTLE_SURFACE_CONTAINER_HIGHEST,
+            primary = DeepReaderPalette.SKY_CASTLE_PRIMARY,
+            onPrimary = DeepReaderPalette.SKY_CASTLE_ON_PRIMARY,
+            primaryContainer = DeepReaderPalette.SKY_CASTLE_PRIMARY_CONTAINER,
+            onPrimaryContainer = DeepReaderPalette.SKY_CASTLE_ON_PRIMARY_CONTAINER,
+            secondary = DeepReaderPalette.SKY_CASTLE_SECONDARY,
+            onSecondary = DeepReaderPalette.SKY_CASTLE_ON_SECONDARY,
+            secondaryContainer = DeepReaderPalette.SKY_CASTLE_SECONDARY_CONTAINER,
+            onSecondaryContainer = DeepReaderPalette.SKY_CASTLE_ON_SECONDARY_CONTAINER,
+            tertiaryContainer = DeepReaderPalette.SKY_CASTLE_TERTIARY_CONTAINER,
+            onTertiaryContainer = DeepReaderPalette.SKY_CASTLE_ON_TERTIARY_CONTAINER,
+            error = DeepReaderPalette.SKY_CASTLE_ERROR,
+            onError = DeepReaderPalette.SKY_CASTLE_ON_ERROR,
+            errorContainer = DeepReaderPalette.SKY_CASTLE_ERROR_CONTAINER,
+            onErrorContainer = DeepReaderPalette.SKY_CASTLE_ON_ERROR_CONTAINER,
+            outline = DeepReaderPalette.SKY_CASTLE_OUTLINE,
+            inverseSurface = DeepReaderPalette.SKY_CASTLE_INVERSE_SURFACE,
+            inverseOnSurface = DeepReaderPalette.SKY_CASTLE_INVERSE_ON_SURFACE,
+            readerAccent = DeepReaderPalette.SKY_CASTLE_READER_ACCENT,
+            tokenActiveBg = DeepReaderPalette.SKY_CASTLE_TOKEN_ACTIVE_BG
+        )
+
+        val PALETTES = listOf(LightCase, SepiaCase, DarkCase, SkyCastleCase)
     }
 }
