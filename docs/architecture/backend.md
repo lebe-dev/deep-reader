@@ -22,7 +22,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 | `internal/lemma` | Pure-Go English lemmatizer (`golem` v4 + embedded dictionary) and background backfill |
 | `internal/normalize` | Text normalization helpers |
 | `internal/enrich` | Fixed-size worker pool driving fetch, chunked enrichment, top-up, and retries |
-| `internal/llm` | OpenAI-compatible Chat Completions client with dynamic provider resolution and format/temperature fallback |
+| `internal/llm` | OpenAI-compatible Chat Completions client with dynamic provider resolution and format, temperature, and reasoning-effort fallback |
 | `internal/vocab` | Canonical vocabulary entry keys |
 | `internal/publish` | Standalone HTML + Open Graph page renderer, file store, and TTL sweeper |
 | `internal/obs` | Structured `slog` handler forwarding `ERROR`+ events to Sentry |
@@ -81,7 +81,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 Main tables:
 - `app_user`, `sessions`, `webauthn_credentials` - Single-user account, active bearer token hashes, and registered passkeys.
 - `settings` - User preferences (CEFR level, target language, prompts, chunk token size, reader appearance, bot-wall signatures, markdown warn threshold).
-- `llm_providers` - Connection profiles (base URL, encrypted/stored API key, model, `force_json_object` flag, active indicator).
+- `llm_providers` - Connection profiles (base URL, encrypted/stored API key, model, `force_json_object` flag, reasoning level, active indicator).
 - `articles`, `enrichments` - Article metadata, pipeline status, progress stage, raw error/response diagnostics, tokenized content, and enrichment payloads.
 - `progress`, `thread_collapse`, `article_chats` - Per-article reading progress, folded comment branch state, and Q&A conversation threads (LWW by timestamp).
 - `lookup_events`, `vocab_entries` - Append-only lookup history and materialized vocabulary entries with soft-delete tombstones.
@@ -91,4 +91,4 @@ Main tables:
 ## Extraction and Model Client
 
 - **Extractor chain**: `comments.NewRouter` intercepts supported discussion URLs (Hacker News) and renders nested comment trees as Markdown. All other URLs pass to `markdown.NewChain` (when enabled, uses `markdown.new` within the daily limit and falls back to `extract.Extractor`) or directly to `extract.Extractor` (`go-readability` with SSRF protection).
-- **Model client (`internal/llm`)**: Resolves connection credentials per call from the active `llm_providers` profile via `ports.LLMProviderResolver` (falling back to environment config only when no resolver is configured). Supports both structured JSON completions (`json_schema` with a one-shot fallback to `json_object`) and Server-Sent Events streaming completions (`StartChatStream`) for reader Q&A, tracking `(base_url, model)` pairs that reject custom `temperature` values so subsequent requests omit it.
+- **Model client (`internal/llm`)**: Resolves connection credentials per call from the active `llm_providers` profile via `ports.LLMProviderResolver` (falling back to environment config only when no resolver is configured). Supports both structured JSON completions (`json_schema` with a one-shot fallback to `json_object`) and Server-Sent Events streaming completions (`StartChatStream`) for reader Q&A, tracking `(base_url, model)` pairs that reject custom `temperature` or `reasoning_effort` values so subsequent requests omit them.

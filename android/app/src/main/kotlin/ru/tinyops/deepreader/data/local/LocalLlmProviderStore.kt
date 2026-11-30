@@ -5,6 +5,7 @@ import javax.inject.Singleton
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.map
 import ru.tinyops.deepreader.core.ingest.UlidGenerator
+import ru.tinyops.deepreader.core.model.DEFAULT_REASONING_EFFORT
 import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.LlmProviderUpdateRequest
@@ -70,6 +71,7 @@ class LocalLlmProviderStore @Inject constructor(
             model = request.model.trim(),
             isActive = dao.count() == 0,
             forceJsonObject = request.forceJsonObject,
+            reasoningEffort = request.reasoningEffort.trim().ifEmpty { DEFAULT_REASONING_EFFORT },
             hasKey = key.isNotBlank(),
             keyPreview = maskApiKey(key),
             createdAt = timestamp,
@@ -102,6 +104,7 @@ class LocalLlmProviderStore @Inject constructor(
             baseUrl = request.baseUrl.trim(),
             model = request.model.trim(),
             forceJsonObject = request.forceJsonObject,
+            reasoningEffort = request.reasoningEffort.trim().ifEmpty { DEFAULT_REASONING_EFFORT },
             hasKey = key.isNotBlank(),
             keyPreview = maskApiKey(key),
             updatedAt = nowIsoTimestamp()
@@ -133,6 +136,7 @@ private fun LocalProviderEntity.toModel(): LlmProvider = LlmProvider(
     model = model,
     isActive = isActive,
     forceJsonObject = forceJsonObject,
+    reasoningEffort = reasoningEffort,
     hasKey = hasKey,
     keyPreview = keyPreview,
     createdAt = createdAt,

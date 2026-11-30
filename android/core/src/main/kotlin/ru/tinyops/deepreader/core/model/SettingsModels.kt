@@ -62,6 +62,7 @@ data class LlmProvider(
     val model: String,
     @SerialName("is_active") val isActive: Boolean,
     @SerialName("force_json_object") val forceJsonObject: Boolean,
+    @SerialName("reasoning_effort") val reasoningEffort: String = DEFAULT_REASONING_EFFORT,
     @SerialName("has_key") val hasKey: Boolean,
     @SerialName("key_preview") val keyPreview: String,
     @SerialName("created_at") val createdAt: String,
@@ -79,6 +80,7 @@ data class LlmProviderCreateRequest(
     @SerialName("base_url") val baseUrl: String,
     val model: String,
     @SerialName("force_json_object") val forceJsonObject: Boolean,
+    @SerialName("reasoning_effort") val reasoningEffort: String = DEFAULT_REASONING_EFFORT,
     @SerialName("api_key") val apiKey: String? = null
 )
 
@@ -94,8 +96,12 @@ data class LlmProviderUpdateRequest(
     @SerialName("base_url") val baseUrl: String,
     val model: String,
     @SerialName("force_json_object") val forceJsonObject: Boolean,
+    @SerialName("reasoning_effort") val reasoningEffort: String = DEFAULT_REASONING_EFFORT,
     @SerialName("api_key") val apiKey: String? = null
 )
+
+/** The reasoning level used when a provider does not choose one. */
+const val DEFAULT_REASONING_EFFORT: String = "medium"
 
 /** Non-secret deployment configuration returned on bootstrap. */
 @Serializable

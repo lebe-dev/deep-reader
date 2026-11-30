@@ -89,9 +89,9 @@ sealed class ChatError(message: String, cause: Throwable? = null) : Exception(me
  *
  * The client reproduces the compatibility layer of the server-side client: one
  * retry with `json_object` when the provider rejects a `json_schema` response
- * format, and one retry without `temperature` when the model accepts only its
- * default value. The temperature decision is remembered in memory per base URL
- * and model, so later calls omit the field up front.
+ * format, and one retry without `temperature` or `reasoning_effort` when the
+ * model rejects that optional field. Those decisions are remembered in memory
+ * per base URL and model, so later calls omit the field up front.
  */
 @Suppress("TooManyFunctions")
 @Singleton
@@ -108,6 +108,7 @@ class ChatCompletionsClient @Inject constructor(
         .build()
     private val clients = ConcurrentHashMap<Int, OkHttpClient>()
     private val noTemperatureModels = ConcurrentHashMap.newKeySet<String>()
+    private val noReasoningModels = ConcurrentHashMap.newKeySet<String>()
 
     /**
      * Annotates the uncovered token ranges of one article.
@@ -230,7 +231,7 @@ class ChatCompletionsClient @Inject constructor(
             stream = true,
             temperature = CHAT_TEMPERATURE.takeUnless { isTemperatureUnsupported(connection, model) }
         )
-        return streamWithTemperatureRetry(connection, request, onDelta)
+        return streamWithFieldRetries(connection, request, onDelta)
     }
 
     // ---------------------------------------------------------------------
@@ -265,29 +266,55 @@ class ChatCompletionsClient @Inject constructor(
     }
 
     /**
-     * Sends one request, recovering once from a provider that rejects the
-     * temperature value, and memoizing that decision for the connection.
+     * Sends one request, recovering from a provider that rejects an optional
+     * field, and memoizing each decision for the connection.
+     *
+     * reasoning_effort may be rejected when the model does not support
+     * reasoning or names its levels differently; temperature may be rejected
+     * when the model accepts only its built-in default.
      */
     private suspend fun chat(
         connection: ProviderConnection,
         request: ChatRequestDto,
         timeoutSeconds: Int
     ): ChatCompletion {
-        val prepared = if (request.temperature != null && isTemperatureUnsupported(connection, request.model)) {
-            request.copy(temperature = null)
-        } else {
-            request
+        val requestedReasoning = request.reasoningEffort
+            ?: connection.reasoningEffort.takeIf { it.isNotBlank() }
+        var prepared = request.copy(
+            reasoningEffort = requestedReasoning?.takeUnless {
+                isReasoningUnsupported(connection, request.model)
+            },
+            temperature = request.temperature.takeUnless {
+                isTemperatureUnsupported(connection, request.model)
+            }
+        )
+        while (true) {
+            try {
+                return post(connection, prepared, timeoutSeconds)
+            } catch (error: ChatError.ApiError) {
+                prepared = withoutRejectedField(connection, prepared, error) ?: throw error
+            }
         }
-        if (prepared.temperature == null) {
-            return post(connection, prepared, timeoutSeconds)
+    }
+
+    /**
+     * Drops the optional request field the provider rejected and returns the
+     * retry request, or null when the rejection is not about one of them.
+     */
+    private fun withoutRejectedField(
+        connection: ProviderConnection,
+        request: ChatRequestDto,
+        error: ChatError.ApiError
+    ): ChatRequestDto? {
+        if (request.reasoningEffort != null && isReasoningRejection(error)) {
+            markReasoningUnsupported(connection, request.model)
+            return request.copy(reasoningEffort = null)
         }
-        return try {
-            post(connection, prepared, timeoutSeconds)
-        } catch (error: ChatError.ApiError) {
-            if (!isTemperatureRejection(error)) throw error
-            markTemperatureUnsupported(connection, prepared.model)
-            post(connection, prepared.copy(temperature = null), timeoutSeconds)
+        if (request.temperature != null && isTemperatureRejection(error)) {
+            markTemperatureUnsupported(connection, request.model)
+            return request.copy(temperature = null)
         }
+        return null
     }
 
     private fun schemaObjectRetry(
@@ -386,7 +413,8 @@ class ChatCompletionsClient @Inject constructor(
             baseUrl = baseUrl,
             model = profile.provider.model.trim(),
             apiKey = profile.apiKey,
-            forceJsonObject = profile.provider.forceJsonObject
+            forceJsonObject = profile.provider.forceJsonObject,
+            reasoningEffort = profile.provider.reasoningEffort
         )
     }
 
@@ -430,33 +458,62 @@ class ChatCompletionsClient @Inject constructor(
     }
 
     private fun isTemperatureUnsupported(connection: ProviderConnection, model: String): Boolean =
-        noTemperatureModels.contains(temperatureKey(connection, model))
+        noTemperatureModels.contains(capabilityKey(connection, model))
 
     private fun markTemperatureUnsupported(connection: ProviderConnection, model: String) {
-        noTemperatureModels.add(temperatureKey(connection, model))
+        noTemperatureModels.add(capabilityKey(connection, model))
     }
 
-    private fun temperatureKey(connection: ProviderConnection, model: String): String =
+    private fun isReasoningUnsupported(connection: ProviderConnection, model: String): Boolean =
+        noReasoningModels.contains(capabilityKey(connection, model))
+
+    private fun markReasoningUnsupported(connection: ProviderConnection, model: String) {
+        noReasoningModels.add(capabilityKey(connection, model))
+    }
+
+    private fun capabilityKey(connection: ProviderConnection, model: String): String =
         connection.baseUrl + "\u0000" + model
 
-    private suspend fun streamWithTemperatureRetry(
+    /** Detects a 4xx body that rejects the reasoning_effort value itself. */
+    private fun isReasoningRejection(error: ChatError.ApiError): Boolean {
+        if (error.statusCode != 400 && error.statusCode != 422) return false
+        val body = error.body.lowercase()
+        if (!body.contains("reasoning")) return false
+        return body.contains("unsupported") ||
+            body.contains("not support") ||
+            body.contains("invalid") ||
+            body.contains("unknown") ||
+            body.contains("unrecognized") ||
+            body.contains("not recognized") ||
+            body.contains("not permitted")
+    }
+
+    private suspend fun streamWithFieldRetries(
         connection: ProviderConnection,
         request: ChatRequestDto,
         onDelta: suspend (String) -> Unit
     ): CompletionResult<String> {
-        if (request.temperature == null) {
-            return executeStream(connection, request, onDelta)
-        }
-        var emittedAny = false
-        return try {
-            executeStream(connection, request) { delta ->
-                emittedAny = true
-                onDelta(delta)
+        val requestedReasoning = request.reasoningEffort
+            ?: connection.reasoningEffort.takeIf { it.isNotBlank() }
+        var prepared = request.copy(
+            reasoningEffort = requestedReasoning.takeUnless {
+                isReasoningUnsupported(connection, request.model)
+            },
+            temperature = request.temperature.takeUnless {
+                isTemperatureUnsupported(connection, request.model)
             }
-        } catch (error: ChatError.ApiError) {
-            if (emittedAny || !isTemperatureRejection(error)) throw error
-            markTemperatureUnsupported(connection, request.model)
-            executeStream(connection, request.copy(temperature = null), onDelta)
+        )
+        while (true) {
+            var emittedAny = false
+            try {
+                return executeStream(connection, prepared) { delta ->
+                    emittedAny = true
+                    onDelta(delta)
+                }
+            } catch (error: ChatError.ApiError) {
+                if (emittedAny) throw error
+                prepared = withoutRejectedField(connection, prepared, error) ?: throw error
+            }
         }
     }
 
@@ -584,7 +641,8 @@ private data class ProviderConnection(
     val baseUrl: String,
     val model: String,
     val apiKey: String?,
-    val forceJsonObject: Boolean
+    val forceJsonObject: Boolean,
+    val reasoningEffort: String
 ) {
     fun chatCompletionsUrl(): String = "$baseUrl/chat/completions"
 }

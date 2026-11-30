@@ -176,7 +176,7 @@ class Migration3To4Test {
         DeepReaderDatabase::class.java,
         file.absolutePath
     )
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
         .allowMainThreadQueries()
         .build()
 
@@ -286,6 +286,6 @@ class Migration3To4Test {
         const val DATABASE_CLASS = "ru.tinyops.deepreader.data.db.DeepReaderDatabase"
         const val TIMESTAMP = "2026-01-02T00:00:00Z"
         const val HASH = "hash-a1"
-        const val CURRENT_VERSION = 6
+        const val CURRENT_VERSION = 7
     }
 }

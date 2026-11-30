@@ -42,8 +42,12 @@ type Client struct {
 	// noTemperature remembers which base URL + model pairs rejected a custom
 	// temperature (see isTemperatureUnsupported), so later calls omit the field
 	// up front instead of paying a doomed round-trip on every chunk. Keyed by
-	// temperatureKey; values are unused.
+	// capabilityKey; values are unused.
 	noTemperature sync.Map
+	// noReasoning remembers which base URL + model pairs rejected the reasoning
+	// level, so later calls omit reasoning_effort up front. Keyed by
+	// capabilityKey; values are unused.
+	noReasoning sync.Map
 }
 
 // Option customises Client construction.
@@ -80,6 +84,9 @@ type conn struct {
 	// json_object response format directly, skipping json_schema and its one-shot
 	// fallback (see schemaResponseFormat / complete).
 	forceJSONObject bool
+	// reasoningEffort, set from the active profile, is sent as reasoning_effort
+	// on every call. Empty means no reasoning level is requested.
+	reasoningEffort string
 }
 
 // resolveConn returns the connection for a single call together with a flag
@@ -100,7 +107,13 @@ func (c *Client) resolveConn(ctx context.Context) (conn, bool) {
 		if err != nil || p.BaseURL == "" {
 			return conn{}, false
 		}
-		return conn{baseURL: strings.TrimRight(p.BaseURL, "/"), apiKey: p.APIKey, model: p.Model, forceJSONObject: p.ForceJSONObject}, true
+		return conn{
+			baseURL:         strings.TrimRight(p.BaseURL, "/"),
+			apiKey:          p.APIKey,
+			model:           p.Model,
+			forceJSONObject: p.ForceJSONObject,
+			reasoningEffort: model.NormalizeReasoningEffort(p.ReasoningEffort),
+		}, true
 	}
 	return conn{baseURL: c.baseURL, apiKey: c.apiKey, model: c.model}, false
 }
@@ -173,6 +186,9 @@ type chatRequest struct {
 	// non-default value with a 400. See postChat for the one-shot recovery and
 	// temperature() for how callers set a value.
 	Temperature *float64 `json:"temperature,omitempty"`
+	// ReasoningEffort is the provider reasoning level. Providers name their
+	// levels differently, so it is passed through as-is; empty omits the field.
+	ReasoningEffort string `json:"reasoning_effort,omitempty"`
 }
 
 // temperature returns a pointer to v for chatRequest.Temperature, so the field
@@ -903,36 +919,60 @@ func (c *Client) do(ctx context.Context, cn conn, req chatRequest) (*model.Enric
 	return &enrichment, usage, nil
 }
 
-// postChat sends the chat request, recovering once from a provider that rejects
-// the temperature value itself, and returns the first choice's raw message
-// content together with provider usage. Decoding the content into a concrete
-// shape is the caller's responsibility.
+// postChat sends the chat request, recovering from a provider that rejects an
+// optional parameter, and returns the first choice's raw message content
+// together with provider usage. Decoding the content into a concrete shape is
+// the caller's responsibility.
 //
-// Some models — OpenAI's reasoning families, for one — only accept their fixed
-// default temperature and answer any other value with a 400 ("Unsupported value:
-// 'temperature' does not support 0.2 with this model. Only the default (1) value
-// is supported."). The field is optional in the Chat Completions API, so the
-// request is re-sent without it and the model is remembered as temperature-less
-// for the rest of the process: a later call then omits it up front instead of
-// failing first, which matters because enrichment fans out into many chunk calls.
+// Two optional fields can be rejected:
+//   - reasoning_effort: a model may only support a subset of the level names, or
+//     none at all. The field is dropped and the model is remembered as
+//     level-less for the rest of the process.
+//   - temperature: OpenAI's reasoning families, for one, only accept their fixed
+//     default and answer any other value with a 400. The field is dropped and
+//     the model is remembered as temperature-less.
+//
+// Remembering the decision matters because enrichment fans out into many chunk
+// calls: a later call omits the field up front instead of failing first.
 func (c *Client) postChat(ctx context.Context, cn conn, req chatRequest) (string, ports.Usage, error) {
+	if cn.reasoningEffort != "" {
+		if c.reasoningUnsupported(cn, req.Model) {
+			req.ReasoningEffort = ""
+		} else {
+			req.ReasoningEffort = cn.reasoningEffort
+		}
+	}
 	if req.Temperature != nil && c.temperatureUnsupported(cn, req.Model) {
 		req.Temperature = nil
 	}
 
-	content, usage, err := c.postChatOnce(ctx, cn, req)
-	if err == nil || req.Temperature == nil || !isTemperatureUnsupported(err) {
+	for {
+		content, usage, err := c.postChatOnce(ctx, cn, req)
+		if err == nil {
+			return content, usage, nil
+		}
+		if req.ReasoningEffort != "" && isReasoningUnsupported(err) {
+			slog.Warn("llm: model rejected reasoning effort, retrying without it",
+				"model", req.Model,
+				"reasoning_effort", req.ReasoningEffort,
+				"err", err,
+			)
+			c.markReasoningUnsupported(cn, req.Model)
+			req.ReasoningEffort = ""
+			continue
+		}
+		if req.Temperature != nil && isTemperatureUnsupported(err) {
+			slog.Warn("llm: model rejected temperature, retrying without it",
+				"model", req.Model,
+				"temperature", *req.Temperature,
+				"err", err,
+			)
+			c.markTemperatureUnsupported(cn, req.Model)
+			req.Temperature = nil
+			continue
+		}
 		return content, usage, err
 	}
-
-	slog.Warn("llm: model rejected temperature, retrying without it",
-		"model", req.Model,
-		"temperature", *req.Temperature,
-		"err", err,
-	)
-	c.markTemperatureUnsupported(cn, req.Model)
-	req.Temperature = nil
-	return c.postChatOnce(ctx, cn, req)
 }
 
 // postChatOnce performs a single HTTP exchange for the chat request.
@@ -1109,22 +1149,61 @@ func isTemperatureUnsupported(err error) bool {
 		strings.Contains(lower, "invalid")
 }
 
-// temperatureKey identifies the provider connection a temperature capability
-// belongs to. Keyed on base URL and model rather than the profile ID so an
-// edited profile (and a switched model) starts a fresh decision.
-func temperatureKey(cn conn, modelID string) string {
+// capabilityKey identifies the provider connection a capability belongs to.
+// Keyed on base URL and model rather than the profile ID so an edited profile
+// (and a switched model) starts a fresh decision.
+func capabilityKey(cn conn, modelID string) string {
 	return cn.baseURL + "\x00" + modelID
 }
 
 // temperatureUnsupported reports whether a previous call to this base URL and
 // model was rejected for its temperature value.
 func (c *Client) temperatureUnsupported(cn conn, modelID string) bool {
-	_, ok := c.noTemperature.Load(temperatureKey(cn, modelID))
+	_, ok := c.noTemperature.Load(capabilityKey(cn, modelID))
 	return ok
 }
 
 // markTemperatureUnsupported records that the connection's model only accepts
 // its default temperature, so subsequent requests omit the field.
 func (c *Client) markTemperatureUnsupported(cn conn, modelID string) {
-	c.noTemperature.Store(temperatureKey(cn, modelID), struct{}{})
+	c.noTemperature.Store(capabilityKey(cn, modelID), struct{}{})
+}
+
+// isReasoningUnsupported heuristically detects a provider rejecting the
+// reasoning_effort value: the model may not support reasoning at all, or may
+// name its levels differently. The 4xx body must name the parameter together
+// with a rejection, so a generic bad request that merely mentions reasoning
+// inside the prompt cannot be mistaken for it.
+func isReasoningUnsupported(err error) bool {
+	apiErr, ok := err.(*APIError)
+	if !ok {
+		return false
+	}
+	if apiErr.StatusCode != http.StatusBadRequest && apiErr.StatusCode != http.StatusUnprocessableEntity {
+		return false
+	}
+	lower := strings.ToLower(apiErr.Body)
+	if !strings.Contains(lower, "reasoning") {
+		return false
+	}
+	return strings.Contains(lower, "unsupported") ||
+		strings.Contains(lower, "not support") ||
+		strings.Contains(lower, "invalid") ||
+		strings.Contains(lower, "unknown") ||
+		strings.Contains(lower, "unrecognized") ||
+		strings.Contains(lower, "not recognized") ||
+		strings.Contains(lower, "not permitted")
+}
+
+// reasoningUnsupported reports whether a previous call to this base URL and
+// model was rejected for its reasoning level.
+func (c *Client) reasoningUnsupported(cn conn, modelID string) bool {
+	_, ok := c.noReasoning.Load(capabilityKey(cn, modelID))
+	return ok
+}
+
+// markReasoningUnsupported records that the connection's model rejected the
+// reasoning level, so subsequent requests omit reasoning_effort.
+func (c *Client) markReasoningUnsupported(cn conn, modelID string) {
+	c.noReasoning.Store(capabilityKey(cn, modelID), struct{}{})
 }

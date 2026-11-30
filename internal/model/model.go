@@ -496,8 +496,27 @@ type LLMProvider struct {
 	// Enable it for providers that always reject json_schema (e.g. an OpenRouter
 	// model whose data-policy/guardrail leaves no structured-outputs endpoint).
 	ForceJSONObject bool
+	// ReasoningEffort is the provider's reasoning level sent as reasoning_effort
+	// on every call (for example "low", "medium", "high"). Providers name their
+	// levels differently, so the value is free-form and not validated against a
+	// fixed list. Empty means DefaultReasoningEffort.
+	ReasoningEffort string
 	CreatedAt       time.Time
 	UpdatedAt       time.Time
+}
+
+// DefaultReasoningEffort is the reasoning level used when a profile does not
+// choose one.
+const DefaultReasoningEffort = "medium"
+
+// NormalizeReasoningEffort returns the trimmed level, substituting
+// DefaultReasoningEffort for a blank value.
+func NormalizeReasoningEffort(value string) string {
+	value = strings.TrimSpace(value)
+	if value == "" {
+		return DefaultReasoningEffort
+	}
+	return value
 }
 
 // LLMProviderView is the client-facing projection of an LLMProvider. It carries
@@ -510,6 +529,7 @@ type LLMProviderView struct {
 	Model           string    `json:"model"`
 	IsActive        bool      `json:"is_active"`
 	ForceJSONObject bool      `json:"force_json_object"`
+	ReasoningEffort string    `json:"reasoning_effort"`
 	HasKey          bool      `json:"has_key"`
 	KeyPreview      string    `json:"key_preview"`
 	CreatedAt       time.Time `json:"created_at"`
@@ -525,6 +545,7 @@ func (p LLMProvider) View() LLMProviderView {
 		Model:           p.Model,
 		IsActive:        p.IsActive,
 		ForceJSONObject: p.ForceJSONObject,
+		ReasoningEffort: NormalizeReasoningEffort(p.ReasoningEffort),
 		HasKey:          p.APIKey != "",
 		KeyPreview:      MaskSecret(p.APIKey),
 		CreatedAt:       p.CreatedAt,
@@ -541,6 +562,7 @@ type LLMProviderInput struct {
 	BaseURL         string  `json:"base_url"`
 	Model           string  `json:"model"`
 	ForceJSONObject bool    `json:"force_json_object"`
+	ReasoningEffort string  `json:"reasoning_effort"`
 	APIKey          *string `json:"api_key,omitempty"`
 }
 

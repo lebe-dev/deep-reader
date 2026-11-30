@@ -26,7 +26,7 @@ import androidx.room.TypeConverters
         LocalLookupDedupeEntity::class,
         TranscriptionJobEntity::class
     ],
-    version = 6,
+    version = 7,
     exportSchema = true
 )
 @TypeConverters(StorageTypeConverters::class)

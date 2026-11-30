@@ -112,6 +112,7 @@ class BackupExporter @Inject constructor(
         baseUrl = baseUrl,
         model = model,
         forceJsonObject = forceJsonObject,
+        reasoningEffort = reasoningEffort,
         isActive = isActive
     )
 

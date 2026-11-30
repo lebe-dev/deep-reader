@@ -32,6 +32,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.DEFAULT_REASONING_EFFORT
 import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.Settings
@@ -216,6 +217,39 @@ class ChatCompletionsClientTest {
     }
 
     @Test
+    fun aRejectedReasoningEffortIsRetriedWithoutItAndRemembered() = runTest {
+        createProvider(reasoningEffort = "high")
+        server.enqueue(reasoningRejection())
+        server.enqueue(completion(summaryAnswer("Reasoned")))
+
+        val first = client.summarize("Title", "Body", settings)
+
+        assertEquals("Reasoned", first.value)
+        val withReasoning = nextRequestBody()
+        assertTrue(withReasoning.contains("\"reasoning_effort\":\"high\""))
+        val withoutReasoning = nextRequestBody()
+        assertFalse(withoutReasoning.contains("reasoning_effort"))
+        assertTrue(withoutReasoning.contains("\"type\":\"json_schema\""))
+        assertEquals(2, server.requestCount)
+
+        server.enqueue(completion(summaryAnswer("Second")))
+        client.summarize("Title", "Body", settings)
+
+        assertFalse(nextRequestBody().contains("reasoning_effort"))
+        assertEquals(3, server.requestCount)
+    }
+
+    @Test
+    fun theDefaultReasoningEffortIsSent() = runTest {
+        createProvider()
+        server.enqueue(completion(summaryAnswer("Default")))
+
+        client.summarize("Title", "Body", settings)
+
+        assertTrue(nextRequestBody().contains("\"reasoning_effort\":\"medium\""))
+    }
+
+    @Test
     fun serverErrorsAreRetryable() = runTest {
         createProvider()
         server.enqueue(MockResponse().setResponseCode(500))
@@ -319,6 +353,7 @@ class ChatCompletionsClientTest {
         name: String = "Local",
         model: String = TEST_MODEL,
         forceJsonObject: Boolean = false,
+        reasoningEffort: String = DEFAULT_REASONING_EFFORT,
         apiKey: String? = "sk-test-1234",
         baseUrl: String = server.url("/v1").toString()
     ): LlmProvider = providerStore.create(
@@ -327,6 +362,7 @@ class ChatCompletionsClientTest {
             baseUrl = baseUrl,
             model = model,
             forceJsonObject = forceJsonObject,
+            reasoningEffort = reasoningEffort,
             apiKey = apiKey
         )
     )
@@ -372,6 +408,13 @@ class ChatCompletionsClientTest {
         .setBody(
             """{"error":{"message":"Unsupported value: 'temperature' does not support 0.2 """ +
                 """with this model. Only the default (1) value is supported."}}"""
+        )
+
+    private fun reasoningRejection(): MockResponse = MockResponse()
+        .setResponseCode(400)
+        .setBody(
+            """{"error":{"message":"Unsupported parameter: 'reasoning_effort' is not supported """ +
+                """with this model."}}"""
         )
 
     private companion object {

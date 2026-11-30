@@ -121,3 +121,10 @@ val MIGRATION_5_6: Migration = object : Migration(5, 6) {
         db.execSQL("ALTER TABLE articles_meta ADD COLUMN local_pipeline TEXT NOT NULL DEFAULT ''")
     }
 }
+
+/** Adds the per-provider reasoning level; existing profiles default to medium. */
+val MIGRATION_6_7: Migration = object : Migration(6, 7) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE local_providers ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT 'medium'")
+    }
+}

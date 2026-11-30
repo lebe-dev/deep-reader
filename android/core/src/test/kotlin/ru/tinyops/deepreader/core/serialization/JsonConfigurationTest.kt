@@ -67,6 +67,21 @@ class JsonConfigurationTest {
     }
 
     @Test
+    fun providerUpdateEncodesACustomReasoningEffort() {
+        val encoded = DeepReaderJson.encodeToJsonElement(
+            LlmProviderUpdateRequest(
+                name = "Local",
+                baseUrl = "http://localhost:11434/v1",
+                model = "qwen",
+                forceJsonObject = false,
+                reasoningEffort = "xhigh"
+            )
+        ).jsonObject
+
+        assertEquals("xhigh", encoded["reasoning_effort"]?.jsonPrimitive?.content)
+    }
+
+    @Test
     fun providerUpdateKeepsAnExplicitEmptyKey() {
         val encoded = DeepReaderJson.encodeToJsonElement(
             LlmProviderUpdateRequest(

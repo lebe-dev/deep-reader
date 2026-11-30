@@ -390,6 +390,8 @@ export interface LLMProviderView {
 	is_active: boolean;
 	/** When set, every LLM call uses json_object directly, skipping json_schema. */
 	force_json_object: boolean;
+	/** Reasoning level sent as reasoning_effort on every LLM call. */
+	reasoning_effort: string;
 	has_key: boolean;
 	key_preview: string;
 	created_at: string;
@@ -405,6 +407,7 @@ export interface LLMProviderInput {
 	base_url: string;
 	model: string;
 	force_json_object: boolean;
+	reasoning_effort: string;
 	api_key?: string | null;
 }
 

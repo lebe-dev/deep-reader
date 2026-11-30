@@ -10,6 +10,7 @@
     <string name="settings_llm_action_retry">Retry</string>
     <string name="settings_llm_provider_active">Active</string>
     <string name="settings_llm_provider_model">Model: %1$s</string>
+    <string name="settings_llm_provider_reasoning">Reasoning: %1$s</string>
     <string name="settings_llm_provider_key">Key: %1$s</string>
     <string name="settings_llm_provider_no_key">No key</string>
     <string name="settings_llm_provider_json">json_object</string>
@@ -24,6 +25,9 @@
     <string name="settings_llm_field_name">Name</string>
     <string name="settings_llm_field_base_url">Base URL</string>
     <string name="settings_llm_field_model">Model</string>
+    <string name="settings_llm_field_reasoning">Reasoning effort</string>
+    <string name="settings_llm_reasoning_presets">Presets</string>
+    <string name="settings_llm_reasoning_hint">Sent as reasoning_effort on every request. Pick a preset or type the exact level name your model expects.</string>
     <string name="settings_llm_field_api_key">API key</string>
     <string name="settings_llm_openrouter">OpenRouter</string>
     <string name="settings_llm_api_key_keep">Leave blank to keep the stored key. The key is never shown.</string>
@@ -32,7 +36,7 @@
     <string name="settings_llm_api_key_placeholder">sk-...</string>
     <string name="settings_llm_force_json">Force json_object</string>
     <string name="settings_llm_force_json_hint">Request json_object directly instead of json_schema. Enable for providers that reject structured outputs.</string>
-    <string name="settings_llm_error_required">Name, base URL and model are required.</string>
+    <string name="settings_llm_error_required">Name, base URL, model and reasoning effort are required.</string>
     <string name="settings_llm_error_base_url">Base URL must start with http:// or https://.</string>
     <string name="settings_llm_action_add">Add</string>
     <string name="settings_llm_delete_title">Delete provider?</string>

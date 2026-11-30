@@ -37,7 +37,8 @@ internal data class ChatRequestDto(
     val messages: List<ChatMessageDto>,
     @SerialName("response_format") val responseFormat: ResponseFormatDto? = null,
     val stream: Boolean? = null,
-    val temperature: Double? = null
+    val temperature: Double? = null,
+    @SerialName("reasoning_effort") val reasoningEffort: String? = null
 )
 
 /** One streamed SSE chunk of a Chat Completions response. */

@@ -10,6 +10,8 @@
 	import { toast } from 'svelte-sonner';
 	import * as Card from '$lib/components/ui/card';
 	import * as Dialog from '$lib/components/ui/dialog';
+	import * as Select from '$lib/components/ui/select';
+	import { Select as SelectPrimitive } from 'bits-ui';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
 	import { Label } from '$lib/components/ui/label';
@@ -28,6 +30,12 @@
 	import Loader2Icon from '@lucide/svelte/icons/loader-2';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 
+	// Reasoning levels offered as presets. Providers name their levels
+	// differently, so the form also accepts a free-form value.
+	const REASONING_EFFORTS = ['none', 'minimal', 'low', 'medium', 'high', 'xhigh'];
+	const CUSTOM_REASONING = 'custom';
+	const DEFAULT_REASONING_EFFORT = 'medium';
+
 	// State -------------------------------------------------------------------
 	let providers = $state<LLMProviderView[]>([]);
 	let loading = $state(true);
@@ -37,18 +45,21 @@
 	// Edit/create dialog
 	let formOpen = $state(false);
 	let editing = $state<LLMProviderView | undefined>(undefined);
+	let customReasoning = $state(false);
 	let form = $state<{
 		name: string;
 		base_url: string;
 		model: string;
 		api_key: string;
 		force_json_object: boolean;
+		reasoning_effort: string;
 	}>({
 		name: '',
 		base_url: '',
 		model: '',
 		api_key: '',
-		force_json_object: false
+		force_json_object: false,
+		reasoning_effort: DEFAULT_REASONING_EFFORT
 	});
 	let saving = $state(false);
 
@@ -78,29 +89,59 @@
 
 	function openCreate() {
 		editing = undefined;
-		form = { name: '', base_url: '', model: '', api_key: '', force_json_object: false };
+		customReasoning = false;
+		form = {
+			name: '',
+			base_url: '',
+			model: '',
+			api_key: '',
+			force_json_object: false,
+			reasoning_effort: DEFAULT_REASONING_EFFORT
+		};
 		formOpen = true;
 	}
 
 	function openEdit(p: LLMProviderView) {
 		editing = p;
+		const effort = p.reasoning_effort || DEFAULT_REASONING_EFFORT;
+		customReasoning = !REASONING_EFFORTS.includes(effort);
 		// api_key starts blank: blank = keep the stored secret.
 		form = {
 			name: p.name,
 			base_url: p.base_url,
 			model: p.model,
 			api_key: '',
-			force_json_object: p.force_json_object
+			force_json_object: p.force_json_object,
+			reasoning_effort: effort
 		};
 		formOpen = true;
+	}
+
+	function handleReasoningChange(value: string | undefined) {
+		if (!value) return;
+		if (value === CUSTOM_REASONING) {
+			customReasoning = true;
+			// Clear a preset so the custom field starts empty for typing.
+			if (REASONING_EFFORTS.includes(form.reasoning_effort)) {
+				form.reasoning_effort = '';
+			}
+			return;
+		}
+		customReasoning = false;
+		form.reasoning_effort = value;
 	}
 
 	async function handleSave() {
 		const name = form.name.trim();
 		const base_url = form.base_url.trim();
 		const model = form.model.trim();
+		const reasoning = form.reasoning_effort.trim();
 		if (!name || !base_url || !model) {
 			toast.error('Name, base URL and model are required');
+			return;
+		}
+		if (!reasoning) {
+			toast.error('Reasoning effort is required');
 			return;
 		}
 		if (!/^https?:\/\//.test(base_url)) {
@@ -112,7 +153,8 @@
 			name,
 			base_url,
 			model,
-			force_json_object: form.force_json_object
+			force_json_object: form.force_json_object,
+			reasoning_effort: reasoning
 		};
 		const key = form.api_key.trim();
 		if (editing) {
@@ -223,6 +265,7 @@
 										{:else}
 											· <span class="italic">no key</span>
 										{/if}
+										· reasoning: <code>{p.reasoning_effort}</code>
 										{#if p.force_json_object}
 											· <code>json_object</code>
 										{/if}
@@ -296,6 +339,36 @@
 			<div class="grid gap-1.5">
 				<Label for="prov-model">Model</Label>
 				<Input id="prov-model" bind:value={form.model} placeholder="openai/gpt-4o-mini" />
+			</div>
+			<div class="grid gap-1.5">
+				<Label for="prov-reasoning">Reasoning effort</Label>
+				<Select.Root
+					type="single"
+					value={customReasoning ? CUSTOM_REASONING : form.reasoning_effort}
+					onValueChange={handleReasoningChange}
+				>
+					<Select.Trigger id="prov-reasoning" class="w-full">
+						<SelectPrimitive.Value placeholder="Select level" />
+					</Select.Trigger>
+					<Select.Content>
+						{#each REASONING_EFFORTS as level (level)}
+							<Select.Item value={level} label={level} />
+						{/each}
+						<Select.Item value={CUSTOM_REASONING} label="Custom..." />
+					</Select.Content>
+				</Select.Root>
+				{#if customReasoning}
+					<Input
+						id="prov-reasoning-custom"
+						bind:value={form.reasoning_effort}
+						placeholder="Enter the level name, e.g. medium"
+						aria-label="Custom reasoning effort"
+					/>
+				{/if}
+				<p class="text-muted-foreground text-xs">
+					Sent as <code>reasoning_effort</code> on every request. Pick a preset or type the exact level
+					name your model expects.
+				</p>
 			</div>
 			<div class="grid gap-1.5">
 				<Label for="prov-key">API key</Label>

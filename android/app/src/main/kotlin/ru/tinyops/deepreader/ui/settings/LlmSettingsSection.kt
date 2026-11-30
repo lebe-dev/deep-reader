@@ -3,6 +3,7 @@
 package ru.tinyops.deepreader.ui.settings
 
 import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.fillMaxWidth
@@ -12,6 +13,8 @@ import androidx.compose.foundation.text.KeyboardOptions
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
+import androidx.compose.material3.DropdownMenu
+import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
@@ -192,18 +195,7 @@ private fun ProviderRow(
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
-            Text(
-                text = stringResource(R.string.settings_llm_provider_model, provider.model),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant,
-                maxLines = 1,
-                overflow = TextOverflow.Ellipsis
-            )
-            Text(
-                text = providerKeyLabel(provider),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.onSurfaceVariant
-            )
+            ProviderDetails(provider)
             Row(
                 modifier = Modifier.fillMaxWidth(),
                 horizontalArrangement = Arrangement.End
@@ -230,6 +222,31 @@ private fun ProviderRow(
                 }
             }
         }
+    }
+}
+
+@Composable
+private fun ProviderDetails(provider: LlmProvider) {
+    Column(verticalArrangement = Arrangement.spacedBy(2.dp)) {
+        Text(
+            text = stringResource(R.string.settings_llm_provider_model, provider.model),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = stringResource(R.string.settings_llm_provider_reasoning, provider.reasoningEffort),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            maxLines = 1,
+            overflow = TextOverflow.Ellipsis
+        )
+        Text(
+            text = providerKeyLabel(provider),
+            style = MaterialTheme.typography.bodySmall,
+            color = MaterialTheme.colorScheme.onSurfaceVariant
+        )
     }
 }
 
@@ -512,6 +529,10 @@ private fun ProviderFormFields(form: LlmProviderForm, existing: LlmProvider?, on
             label = { Text(text = stringResource(R.string.settings_llm_field_model)) },
             singleLine = true
         )
+        ReasoningEffortField(
+            value = form.reasoningEffort,
+            onValueChange = { onEvent(LlmSettingsEvent.SetFormReasoningEffort(it)) }
+        )
         OutlinedTextField(
             value = form.apiKey,
             onValueChange = { onEvent(LlmSettingsEvent.SetFormApiKey(it)) },
@@ -537,20 +558,56 @@ private fun ProviderFormFields(form: LlmProviderForm, existing: LlmProvider?, on
             checked = form.forceJsonObject,
             onCheckedChange = { onEvent(LlmSettingsEvent.SetFormForceJsonObject(it)) }
         )
-        form.error?.let { error ->
-            Text(
-                text = stringResource(
-                    when (error) {
-                        LlmProviderFormError.REQUIRED_FIELDS -> R.string.settings_llm_error_required
-                        LlmProviderFormError.INVALID_BASE_URL -> R.string.settings_llm_error_base_url
-                        LlmProviderFormError.OFFLINE -> R.string.settings_llm_notice_offline
-                        LlmProviderFormError.SAVE_FAILED -> R.string.settings_llm_notice_provider_failed
+        form.error?.let { ProviderFormErrorText(it) }
+    }
+}
+
+@Composable
+private fun ProviderFormErrorText(error: LlmProviderFormError) {
+    Text(
+        text = stringResource(
+            when (error) {
+                LlmProviderFormError.REQUIRED_FIELDS -> R.string.settings_llm_error_required
+                LlmProviderFormError.INVALID_BASE_URL -> R.string.settings_llm_error_base_url
+                LlmProviderFormError.OFFLINE -> R.string.settings_llm_notice_offline
+                LlmProviderFormError.SAVE_FAILED -> R.string.settings_llm_notice_provider_failed
+            }
+        ),
+        style = MaterialTheme.typography.bodySmall,
+        color = MaterialTheme.colorScheme.error
+    )
+}
+
+@Composable
+private fun ReasoningEffortField(value: String, onValueChange: (String) -> Unit) {
+    var expanded by remember { mutableStateOf(false) }
+    Column(verticalArrangement = Arrangement.spacedBy(4.dp)) {
+        Box {
+            OutlinedTextField(
+                value = value,
+                onValueChange = onValueChange,
+                modifier = Modifier.fillMaxWidth(),
+                label = { Text(text = stringResource(R.string.settings_llm_field_reasoning)) },
+                singleLine = true,
+                trailingIcon = {
+                    TextButton(onClick = { expanded = true }) {
+                        Text(text = stringResource(R.string.settings_llm_reasoning_presets))
                     }
-                ),
-                style = MaterialTheme.typography.bodySmall,
-                color = MaterialTheme.colorScheme.error
+                }
             )
+            DropdownMenu(expanded = expanded, onDismissRequest = { expanded = false }) {
+                REASONING_EFFORT_PRESETS.forEach { preset ->
+                    DropdownMenuItem(
+                        text = { Text(preset) },
+                        onClick = {
+                            onValueChange(preset)
+                            expanded = false
+                        }
+                    )
+                }
+            }
         }
+        SettingsHint(stringResource(R.string.settings_llm_reasoning_hint))
     }
 }
 
@@ -613,3 +670,6 @@ private fun llmNoticeText(notice: LlmNotice): String {
         }
     )
 }
+
+/** Common reasoning levels offered in the provider form. */
+private val REASONING_EFFORT_PRESETS = listOf("none", "minimal", "low", "medium", "high", "xhigh")

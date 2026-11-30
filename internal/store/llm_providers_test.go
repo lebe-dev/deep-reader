@@ -141,6 +141,37 @@ func TestLLMProviders_UpdateKeepsKeyWhenNil(t *testing.T) {
 	}
 }
 
+func TestLLMProviders_ReasoningEffortRoundTrip(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+
+	// Blank on create means the default level.
+	p, err := s.CreateLLMProvider(ctx, model.LLMProvider{Name: "A", BaseURL: "https://a", Model: "m"})
+	if err != nil {
+		t.Fatalf("create: %v", err)
+	}
+	if p.ReasoningEffort != model.DefaultReasoningEffort {
+		t.Fatalf("reasoning effort = %q, want %q", p.ReasoningEffort, model.DefaultReasoningEffort)
+	}
+
+	// A custom level survives a re-read.
+	if _, err := s.UpdateLLMProvider(ctx, p.ID, model.LLMProviderInput{
+		Name: "A", BaseURL: "https://a", Model: "m", ReasoningEffort: "xhigh",
+	}); err != nil {
+		t.Fatalf("update: %v", err)
+	}
+	got, err := s.GetActiveLLMProvider(ctx)
+	if err != nil {
+		t.Fatalf("GetActive: %v", err)
+	}
+	if got.ReasoningEffort != "xhigh" {
+		t.Fatalf("reasoning effort = %q, want xhigh", got.ReasoningEffort)
+	}
+	if got.View().ReasoningEffort != "xhigh" {
+		t.Fatalf("view reasoning effort = %q, want xhigh", got.View().ReasoningEffort)
+	}
+}
+
 func TestLLMProviders_ForceJSONObjectRoundTrip(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()

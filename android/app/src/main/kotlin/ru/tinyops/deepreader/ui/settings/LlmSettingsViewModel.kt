@@ -10,6 +10,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
+import ru.tinyops.deepreader.core.model.DEFAULT_REASONING_EFFORT
 import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.LlmProviderUpdateRequest
@@ -78,6 +79,7 @@ data class LlmProviderForm(
     val model: String = "",
     val apiKey: String = "",
     val forceJsonObject: Boolean = false,
+    val reasoningEffort: String = DEFAULT_REASONING_EFFORT,
     val saving: Boolean = false,
     val error: LlmProviderFormError? = null
 ) {
@@ -85,7 +87,8 @@ data class LlmProviderForm(
 
     /** Keeps the write-only key out of any accidental log or crash report. */
     override fun toString(): String = "LlmProviderForm(id=$id, name=$name, baseUrl=$baseUrl, model=$model, " +
-        "apiKey=<redacted>, forceJsonObject=$forceJsonObject, saving=$saving, error=$error)"
+        "apiKey=<redacted>, forceJsonObject=$forceJsonObject, reasoningEffort=$reasoningEffort, " +
+        "saving=$saving, error=$error)"
 }
 
 /** Why the provider form cannot be submitted or failed to save. */
@@ -161,6 +164,7 @@ sealed interface LlmSettingsEvent {
     data class SetFormModel(val value: String) : LlmSettingsEvent
     data class SetFormApiKey(val value: String) : LlmSettingsEvent
     data class SetFormForceJsonObject(val value: Boolean) : LlmSettingsEvent
+    data class SetFormReasoningEffort(val value: String) : LlmSettingsEvent
     data object FillOpenRouterBaseUrl : LlmSettingsEvent
     data object SaveProvider : LlmSettingsEvent
     data object DismissProviderForm : LlmSettingsEvent
@@ -224,6 +228,7 @@ class LlmSettingsViewModel @Inject constructor(
             is LlmSettingsEvent.SetFormModel -> updateForm { it.copy(model = event.value) }
             is LlmSettingsEvent.SetFormApiKey -> updateForm { it.copy(apiKey = event.value) }
             is LlmSettingsEvent.SetFormForceJsonObject -> updateForm { it.copy(forceJsonObject = event.value) }
+            is LlmSettingsEvent.SetFormReasoningEffort -> updateForm { it.copy(reasoningEffort = event.value) }
             LlmSettingsEvent.FillOpenRouterBaseUrl -> updateForm { it.copy(baseUrl = OPENROUTER_BASE_URL) }
             LlmSettingsEvent.SaveProvider -> launchAction { saveProvider() }
             LlmSettingsEvent.DismissProviderForm -> _state.update { it.copy(providerForm = null) }
@@ -300,7 +305,8 @@ class LlmSettingsViewModel @Inject constructor(
                     baseUrl = provider.baseUrl,
                     model = provider.model,
                     apiKey = "",
-                    forceJsonObject = provider.forceJsonObject
+                    forceJsonObject = provider.forceJsonObject,
+                    reasoningEffort = provider.reasoningEffort.ifBlank { DEFAULT_REASONING_EFFORT }
                 )
             )
         }
@@ -314,7 +320,8 @@ class LlmSettingsViewModel @Inject constructor(
         val name = form.name.trim()
         val baseUrl = form.baseUrl.trim()
         val model = form.model.trim()
-        if (name.isEmpty() || baseUrl.isEmpty() || model.isEmpty()) {
+        val reasoningEffort = form.reasoningEffort.trim()
+        if (listOf(name, baseUrl, model, reasoningEffort).any { it.isEmpty() }) {
             updateForm { it.copy(error = LlmProviderFormError.REQUIRED_FIELDS) }
             return
         }
@@ -337,6 +344,7 @@ class LlmSettingsViewModel @Inject constructor(
                         baseUrl = baseUrl,
                         model = model,
                         forceJsonObject = form.forceJsonObject,
+                        reasoningEffort = reasoningEffort,
                         apiKey = key.ifEmpty { null }
                     )
                 )
@@ -348,6 +356,7 @@ class LlmSettingsViewModel @Inject constructor(
                         baseUrl = baseUrl,
                         model = model,
                         forceJsonObject = form.forceJsonObject,
+                        reasoningEffort = reasoningEffort,
                         apiKey = key.ifEmpty { null }
                     )
                 )

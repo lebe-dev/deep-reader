@@ -5,6 +5,7 @@ import kotlinx.serialization.Serializable
 import ru.tinyops.deepreader.core.model.ArticleChat
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
+import ru.tinyops.deepreader.core.model.DEFAULT_REASONING_EFFORT
 import ru.tinyops.deepreader.core.model.Progress
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.ThreadCollapse
@@ -79,6 +80,7 @@ data class BackupProviderEntry(
     @SerialName("base_url") val baseUrl: String,
     val model: String,
     @SerialName("force_json_object") val forceJsonObject: Boolean = false,
+    @SerialName("reasoning_effort") val reasoningEffort: String = DEFAULT_REASONING_EFFORT,
     @SerialName("is_active") val isActive: Boolean = false
 )
 

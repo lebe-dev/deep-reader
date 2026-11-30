@@ -248,6 +248,7 @@ class LlmSettingsViewModelTest {
         viewModel.onEvent(LlmSettingsEvent.SetFormModel("llama3"))
         viewModel.onEvent(LlmSettingsEvent.SetFormApiKey("sk-secret"))
         viewModel.onEvent(LlmSettingsEvent.SetFormForceJsonObject(true))
+        viewModel.onEvent(LlmSettingsEvent.SetFormReasoningEffort("high"))
         viewModel.saveProvider()
 
         val request = harness.takeRequest()
@@ -256,6 +257,7 @@ class LlmSettingsViewModelTest {
         val body = request.body.readUtf8()
         assertTrue(body.contains("\"api_key\":\"sk-secret\""))
         assertTrue(body.contains("\"force_json_object\":true"))
+        assertTrue(body.contains("\"reasoning_effort\":\"high\""))
         assertTrue(body.contains("\"base_url\":\"https://openrouter.ai/api/v1\""))
         assertNull(viewModel.state.value.providerForm)
         assertEquals(LlmNotice.ProviderSaved, viewModel.state.value.notice)

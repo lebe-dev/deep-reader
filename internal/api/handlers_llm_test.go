@@ -68,6 +68,25 @@ func TestLLMProviders_CreateValidates(t *testing.T) {
 	}
 }
 
+func TestLLMProviders_CreateCarriesReasoningEffort(t *testing.T) {
+	st := &fakeStore{}
+	s := newTestServer(t, st, &fakeIngestor{})
+
+	resp := doReq(t, s, http.MethodPost, "/api/llm-providers", model.LLMProviderInput{
+		Name: "A", BaseURL: "https://a/v1", Model: "m", ReasoningEffort: "high",
+	}, testToken)
+	if resp.StatusCode != http.StatusCreated {
+		t.Fatalf("create status = %d, want 201", resp.StatusCode)
+	}
+	view := decode[model.LLMProviderView](t, resp)
+	if view.ReasoningEffort != "high" {
+		t.Errorf("reasoning_effort = %q, want high", view.ReasoningEffort)
+	}
+	if st.providers[0].ReasoningEffort != "high" {
+		t.Errorf("stored reasoning_effort = %q, want high", st.providers[0].ReasoningEffort)
+	}
+}
+
 func TestLLMProviders_ActivateAndDeleteUnknown(t *testing.T) {
 	st := &fakeStore{providers: []model.LLMProvider{
 		{ID: "p1", Name: "A", BaseURL: "https://a", Model: "m", IsActive: true},

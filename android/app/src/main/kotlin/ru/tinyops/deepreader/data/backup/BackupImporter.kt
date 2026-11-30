@@ -473,6 +473,7 @@ private fun BackupProviderEntry.toEntity(isActive: Boolean, createdAt: String): 
         model = model,
         isActive = isActive,
         forceJsonObject = forceJsonObject,
+        reasoningEffort = reasoningEffort,
         hasKey = false,
         keyPreview = "",
         createdAt = createdAt,

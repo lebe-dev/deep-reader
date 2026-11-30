@@ -101,7 +101,7 @@ Room (`data/db/`, database `deep_reader.db`, schema version 6) stores:
 | `vocab_entries` | Saved vocabulary with surface forms and context |
 | `outbox` | Queued offline mutations for server mode |
 | `sync_state` | Sync cursor, settings snapshot, markdown budget, server info |
-| `local_providers` | Standalone model provider profiles without their keys |
+| `local_providers` | Standalone model provider profiles without their keys, including the reasoning level |
 | `markdown_usage` | Daily `markdown.new` conversion budget |
 | `pending_translations` | Saved words and phrases waiting for an on-device translation |
 | `local_lookup_dedupe` | Counted lookup spans, so repeated taps are idempotent |
@@ -186,7 +186,7 @@ The adapters live in `data/local/` and use the plain OkHttp client, so no Deep R
 - **`HackerNewsExtractor`** reads the whole thread from the Algolia items API and renders it as Markdown. A thread that cannot be fetched never falls back to a web article extractor.
 - **`ExtractorChain`** uses `markdown.new` while the daily budget lasts, reserving and refunding a unit around the call, and falls back to `ReadabilityExtractor`. A disabled preference or an exhausted budget goes straight to Readability.
 - **`ReadabilityExtractor`** fetches the page with a capped body and redirect chain, resolves the canonical URL, and extracts title, byline, language, and prose with `Readability4J` and `Jsoup`.
-- **`ChatCompletionsClient`** resolves the active profile and key on every call, sends `POST {baseUrl}/chat/completions`, and omits the `Authorization` header for keyless local endpoints. It reproduces the server compatibility layer: a one-shot `json_object` fallback when a provider rejects `json_schema`, a one-shot retry without `temperature` (remembered per base URL and model), a bounded response, a capped error body for the raw-response dialog, and retryable versus permanent error classification. `normalize` and `translate` apply the same fail-open and sanitizing rules as the server.
+- **`ChatCompletionsClient`** resolves the active profile and key on every call, sends `POST {baseUrl}/chat/completions`, and omits the `Authorization` header for keyless local endpoints. It reproduces the server compatibility layer: a one-shot `json_object` fallback when a provider rejects `json_schema`, a one-shot retry without `temperature` or `reasoning_effort` (remembered per base URL and model), a bounded response, a capped error body for the raw-response dialog, and retryable versus permanent error classification. `normalize` and `translate` apply the same fail-open and sanitizing rules as the server.
 
 ## Audio Transcription
 
@@ -269,7 +269,7 @@ Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Basker
 
 `SettingsScreen` is a hub of grouped section rows; each row opens its section as a separate page with a back arrow. The groups follow the operation mode: a standalone install hides the connected server group entirely. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
 
-- **Model**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a test-connection action and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
+- **Model**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a reasoning level per profile, a test-connection action, and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
 - **Processing**: visible in server mode. Two independent choices decide who downloads (extracts) new links and who processes them (normalizes, summarizes, translates). The section also reports the active on-device provider when processing runs here, because the LLM section then manages the local profile list.
 - **Audio**: the Whisper provider (presets, base URL, model, outline model, API key, test connection), transcript language, timestamp links, and the Wi-Fi-only option, plus the installed yt-dlp version with a one-tap update. The section appears in both modes because the audio config is device-scoped.
 - **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles and, when the build carries a Sentry DSN, the error-report consent switch in both. The page hosts the mode switch dialogs.

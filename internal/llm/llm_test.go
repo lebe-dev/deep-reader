@@ -2066,6 +2066,103 @@ func TestEnrich_TemperatureSentByDefault(t *testing.T) {
 	}
 }
 
+// TestEnrich_ReasoningEffortSentFromProfile asserts the active profile's
+// reasoning level is attached to the request, including a custom name.
+func TestEnrich_ReasoningEffortSentFromProfile(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		data, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(data, &body)
+		got = body.ReasoningEffort
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(buildCannedResponse(t))
+	}))
+	defer srv.Close()
+
+	client := llm.New(testConfig(srv.URL), llm.WithProviderResolver(fakeResolver{
+		provider: model.LLMProvider{BaseURL: srv.URL, Model: "m", ReasoningEffort: "xhigh"},
+	}))
+	if _, _, err := client.Enrich(context.Background(), testArticle(), testSettings(), ports.EnrichOptions{}); err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if got != "xhigh" {
+		t.Errorf("reasoning_effort = %q, want xhigh", got)
+	}
+}
+
+// TestEnrich_ReasoningEffortDefaultsToMedium asserts a profile without an
+// explicit level still requests the default.
+func TestEnrich_ReasoningEffortDefaultsToMedium(t *testing.T) {
+	var got string
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		data, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(data, &body)
+		got = body.ReasoningEffort
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(buildCannedResponse(t))
+	}))
+	defer srv.Close()
+
+	client := llm.New(testConfig(srv.URL), llm.WithProviderResolver(fakeResolver{
+		provider: model.LLMProvider{BaseURL: srv.URL, Model: "m"},
+	}))
+	if _, _, err := client.Enrich(context.Background(), testArticle(), testSettings(), ports.EnrichOptions{}); err != nil {
+		t.Fatalf("Enrich: %v", err)
+	}
+	if got != "medium" {
+		t.Errorf("reasoning_effort = %q, want medium", got)
+	}
+}
+
+// TestEnrich_ReasoningRejectedRetriesWithoutIt asserts that a provider which
+// does not recognise reasoning_effort still enriches, and that the rejection is
+// remembered so later chunks omit the field up front.
+func TestEnrich_ReasoningRejectedRetriesWithoutIt(t *testing.T) {
+	var withReasoning, rejected int
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		var body struct {
+			ReasoningEffort string `json:"reasoning_effort"`
+		}
+		data, _ := io.ReadAll(r.Body)
+		_ = json.Unmarshal(data, &body)
+		if body.ReasoningEffort != "" {
+			withReasoning++
+			rejected++
+			w.Header().Set("Content-Type", "application/json")
+			w.WriteHeader(http.StatusBadRequest)
+			_, _ = w.Write([]byte(`{"error":{"message":"Unsupported parameter: 'reasoning_effort' is not supported with this model."}}`))
+			return
+		}
+		w.Header().Set("Content-Type", "application/json")
+		w.WriteHeader(http.StatusOK)
+		_, _ = w.Write(buildCannedResponse(t))
+	}))
+	defer srv.Close()
+
+	client := llm.New(testConfig(srv.URL), llm.WithProviderResolver(fakeResolver{
+		provider: model.LLMProvider{BaseURL: srv.URL, Model: "m", ReasoningEffort: "medium"},
+	}))
+	for i := 0; i < 3; i++ {
+		if _, _, err := client.Enrich(context.Background(), testArticle(), testSettings(), ports.EnrichOptions{}); err != nil {
+			t.Fatalf("Enrich %d: %v", i, err)
+		}
+	}
+	if rejected != 1 {
+		t.Errorf("reasoning rejections = %d, want 1 (remembered after the first)", rejected)
+	}
+	if withReasoning != 1 {
+		t.Errorf("requests carrying reasoning_effort = %d, want 1", withReasoning)
+	}
+}
+
 // TestEnrich_UnrelatedBadRequestIsNotRetried asserts the recovery is narrow: a
 // 400 that is not about temperature (or response_format) fails immediately
 // instead of being re-sent without the field.

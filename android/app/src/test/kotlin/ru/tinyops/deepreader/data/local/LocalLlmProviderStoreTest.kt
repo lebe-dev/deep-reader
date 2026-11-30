@@ -21,6 +21,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.core.model.DEFAULT_REASONING_EFFORT
 import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
 import ru.tinyops.deepreader.core.model.LlmProviderUpdateRequest
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
@@ -152,6 +153,27 @@ class LocalLlmProviderStoreTest {
 
         assertEquals(first.id, store.activeProvider()?.provider?.id)
         assertNull(secrets.getKey(second.id))
+    }
+
+    @Test
+    fun reasoningEffortDefaultsToMediumAndUpdates() = runTest {
+        val created = store.create(createRequest())
+
+        assertEquals(DEFAULT_REASONING_EFFORT, created.reasoningEffort)
+
+        val updated = store.update(
+            created.id,
+            LlmProviderUpdateRequest(
+                name = "Local",
+                baseUrl = "http://localhost:11434/v1",
+                model = "llama3",
+                forceJsonObject = false,
+                reasoningEffort = "xhigh"
+            )
+        )
+
+        assertEquals("xhigh", updated.reasoningEffort)
+        assertEquals("xhigh", store.activeProvider()?.provider?.reasoningEffort)
     }
 
     private fun createRequest(name: String = "Local", apiKey: String? = "sk-key-1234"): LlmProviderCreateRequest =

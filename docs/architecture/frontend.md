@@ -11,7 +11,7 @@ The frontend is a SvelteKit application (`frontend/`) compiled with `adapter-sta
 - `frontend/src/lib/vocab/` - Vocabulary key normalization (`key.ts`), immediate local capture (`capture.ts`), reader token overlay (`overlay.ts`), pending translation queue (`pending.ts`), and reactive store (`store.svelte.ts`).
 - `frontend/src/lib/components/reader/` - Reader UI: `TokenRenderer.svelte`, `WordPopover.svelte`, `SentenceMenu.svelte`, `SentenceSheet.svelte`, `ArticleChatSheet.svelte`, `ImageLightbox.svelte`, and `markdown-blocks.ts` / `chat-markdown.ts` / `reader-utils.ts`.
 - `frontend/src/lib/components/library/` - Library cards, article addition, deletion, publishing, and raw-response inspection dialogs.
-- `frontend/src/lib/components/settings/` - Settings panels for appearance, reading typography, model providers, prompts, passkeys, public pages, storage, and server connection.
+- `frontend/src/lib/components/settings/` - Settings panels for appearance, reading typography, model providers (connection profiles and per-profile reasoning level), prompts, passkeys, public pages, storage, and server connection.
 - `frontend/src/lib/auth/` - Auth session store and WebAuthn/passkey client helpers.
 - `frontend/src/lib/platform/` - Runtime platform abstraction isolating CapacitorJS plugins from the rest of the app.
 - `frontend/src/lib/pwa/` - Service Worker registration, precache helpers, and update banner state.
