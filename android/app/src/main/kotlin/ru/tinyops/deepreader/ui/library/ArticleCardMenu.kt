@@ -11,6 +11,7 @@ import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.HorizontalDivider
@@ -140,6 +141,12 @@ internal fun StatusBadge(status: String, progressStage: String, modifier: Modifi
 
 @Composable
 internal fun FailureBox(article: ArticleMeta, canViewRaw: Boolean, onRetry: () -> Unit, onViewRaw: () -> Unit) {
+    // Actions on the error container take the paired "on" color: the default
+    // TextButton color is the brand primary, which is unreadable on the dark
+    // palette's error container.
+    val actionColors = ButtonDefaults.textButtonColors(
+        contentColor = MaterialTheme.colorScheme.onErrorContainer
+    )
     Surface(
         color = MaterialTheme.colorScheme.errorContainer,
         shape = RoundedCornerShape(10.dp),
@@ -159,13 +166,13 @@ internal fun FailureBox(article: ArticleMeta, canViewRaw: Boolean, onRetry: () -
                 verticalAlignment = Alignment.CenterVertically
             ) {
                 if (canViewRaw) {
-                    TextButton(onClick = onViewRaw) {
+                    TextButton(onClick = onViewRaw, colors = actionColors) {
                         FileTextGlyph(modifier = Modifier.size(14.dp))
                         Spacer(Modifier.width(6.dp))
                         Text(stringResource(R.string.raw_response_title))
                     }
                 }
-                TextButton(onClick = onRetry) {
+                TextButton(onClick = onRetry, colors = actionColors) {
                     RefreshGlyph(modifier = Modifier.size(14.dp))
                     Spacer(Modifier.width(6.dp))
                     Text(stringResource(R.string.article_retry))

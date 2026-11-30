@@ -41,6 +41,7 @@ import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.SettingsLimits
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.ui.components.PromptEditor
+import ru.tinyops.deepreader.ui.components.noticeActionColors
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
 
 /** LLM provider profiles, chunking, and the stage prompt editors. */
@@ -584,7 +585,7 @@ private fun LlmNoticeBanner(notice: LlmNotice, onDismiss: () -> Unit) {
                     MaterialTheme.colorScheme.onSecondaryContainer
                 }
             )
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, colors = noticeActionColors(problem)) {
                 Text(text = stringResource(R.string.settings_notice_dismiss))
             }
         }

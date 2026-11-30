@@ -37,6 +37,7 @@ import ru.tinyops.deepreader.data.prefs.AudioProviderPreset
 import ru.tinyops.deepreader.data.prefs.AudioTranscriptionConfig
 import ru.tinyops.deepreader.data.prefs.sameAudioOrigin
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
+import ru.tinyops.deepreader.ui.components.noticeActionColors
 
 /** Whisper provider, transcript options, and the bundled yt-dlp version. */
 @Composable
@@ -318,7 +319,7 @@ private fun AudioNoticeBanner(notice: AudioNotice, onDismiss: () -> Unit) {
                     MaterialTheme.colorScheme.onSecondaryContainer
                 }
             )
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, colors = noticeActionColors(problem)) {
                 Text(text = stringResource(R.string.settings_notice_dismiss))
             }
         }

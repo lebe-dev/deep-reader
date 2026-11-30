@@ -35,6 +35,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.PasskeyInfo
 import ru.tinyops.deepreader.ui.components.findActivity
+import ru.tinyops.deepreader.ui.components.noticeActionColors
 import ru.tinyops.deepreader.ui.formatUiDate
 
 /** Registered passkeys: list, register through Credential Manager, rename and revoke. */
@@ -323,7 +324,7 @@ private fun SecurityNoticeBanner(notice: SecurityNotice, onDismiss: () -> Unit) 
                     MaterialTheme.colorScheme.onSecondaryContainer
                 }
             )
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, colors = noticeActionColors(problem)) {
                 Text(text = stringResource(R.string.settings_notice_dismiss))
             }
         }

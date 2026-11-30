@@ -13,6 +13,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.unit.dp
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.ui.components.noticeActionColors
 
 /** Feedback line under the hub tabs. */
 @Composable
@@ -39,7 +40,7 @@ internal fun SettingsNoticeBanner(notice: SettingsNotice, onDismiss: () -> Unit)
                     MaterialTheme.colorScheme.onSecondaryContainer
                 }
             )
-            TextButton(onClick = onDismiss) {
+            TextButton(onClick = onDismiss, colors = noticeActionColors(isProblem)) {
                 Text(text = stringResource(R.string.settings_notice_dismiss))
             }
         }
