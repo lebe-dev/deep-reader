@@ -175,11 +175,15 @@
 					size="sm"
 					variant={activeFilter === option.value ? 'secondary' : 'ghost'}
 					class="h-7 gap-1.5 text-xs"
+					aria-label={option.label}
 					aria-pressed={activeFilter === option.value}
+					title={option.label}
 					onclick={() => (filter = option.value)}
 				>
 					{@render filterIcon(option.value)}
-					{option.label}
+					{#if activeFilter === option.value}
+						{option.label}
+					{/if}
 				</Button>
 			{/each}
 		</div>

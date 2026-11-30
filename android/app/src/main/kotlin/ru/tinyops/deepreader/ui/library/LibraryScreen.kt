@@ -344,14 +344,14 @@ private fun FilterGroup(state: LibraryUiState, onSelect: (LibraryFilter) -> Unit
             .fillMaxWidth()
             .semantics { contentDescription = groupLabel },
         optionIcon = { index ->
-            val color = MaterialTheme.colorScheme.onSurfaceVariant
             when (filters[index]) {
-                LibraryFilter.ALL -> BookGlyph(modifier = Modifier.size(16.dp), color = color)
-                LibraryFilter.ARTICLES -> FileTextGlyph(modifier = Modifier.size(16.dp), color = color)
-                LibraryFilter.DISCUSSIONS -> MessagesGlyph(modifier = Modifier.size(16.dp), color = color)
-                LibraryFilter.VIDEOS -> VideoPlayGlyph(modifier = Modifier.size(16.dp), color = color)
+                LibraryFilter.ALL -> BookGlyph(modifier = Modifier.size(16.dp))
+                LibraryFilter.ARTICLES -> FileTextGlyph(modifier = Modifier.size(16.dp))
+                LibraryFilter.DISCUSSIONS -> MessagesGlyph(modifier = Modifier.size(16.dp))
+                LibraryFilter.VIDEOS -> VideoPlayGlyph(modifier = Modifier.size(16.dp))
             }
-        }
+        },
+        labelOnlyWhenSelected = true
     )
 }
 

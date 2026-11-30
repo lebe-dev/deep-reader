@@ -10,6 +10,8 @@ import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
@@ -25,7 +27,8 @@ fun ExpressiveButtonGroup(
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
     enabled: Boolean = true,
-    optionIcon: (@Composable (Int) -> Unit)? = null
+    optionIcon: (@Composable (Int) -> Unit)? = null,
+    labelOnlyWhenSelected: Boolean = false
 ) {
     SingleChoiceSegmentedButtonRow(modifier = modifier) {
         options.forEachIndexed { index, label ->
@@ -35,12 +38,21 @@ fun ExpressiveButtonGroup(
                 onClick = { onSelect(index) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                 enabled = enabled,
+                modifier = if (labelOnlyWhenSelected && !isSelected) {
+                    Modifier.semantics { contentDescription = label }
+                } else {
+                    Modifier
+                },
                 icon = if (optionIcon != null) {
                     { optionIcon(index) }
                 } else {
                     { SegmentedButtonDefaults.Icon(isSelected) }
                 },
-                label = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                label = if (!labelOnlyWhenSelected || isSelected) {
+                    { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
+                } else {
+                    {}
+                }
             )
         }
     }
