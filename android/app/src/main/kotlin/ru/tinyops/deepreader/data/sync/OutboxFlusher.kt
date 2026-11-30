@@ -9,6 +9,7 @@ import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.OutboxEntity
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 
 /**
@@ -101,21 +102,27 @@ internal class OutboxFlusher(
         when (error) {
             is ApiError.OfflineError -> FlushStop.OFFLINE
             is ApiError.UnauthorizedError -> {
+                AppLog.warn(TAG, "Vocabulary sync unauthorized")
                 authStore.clearSession()
                 FlushStop.UNAUTHORIZED
             }
-            is ApiError.RateLimitedError -> FlushStop.RATE_LIMITED
+            is ApiError.RateLimitedError -> {
+                AppLog.warn(TAG, "Vocabulary sync rate limited")
+                FlushStop.RATE_LIMITED
+            }
             is ApiError.ClientError -> {
                 if (decoded.size > 1) {
                     retryLookupsIndividually(decoded)
                 } else {
                     // Losing one invalid lookup is cheap; wedging progress and article writes is not.
+                    AppLog.warn(TAG, "Dropping ${decoded.size} rejected vocabulary event(s)")
                     telemetry.reportLookups(EVENT_LOOKUPS_DROPPED, decoded.size, error)
                     database.outboxDao().deleteByIds(decoded.map { it.first.id })
                     null
                 }
             }
             is ApiError.ServerError -> {
+                AppLog.warn(TAG, "Server rejected ${decoded.size} vocabulary event(s); keeping them", error)
                 telemetry.reportLookups(EVENT_LOOKUPS_RETAINED, decoded.size, error)
                 FlushStop.SERVER_ERROR
             }
@@ -145,22 +152,30 @@ internal class OutboxFlusher(
     private suspend fun onEntryFailure(entry: OutboxEntity, error: ApiError): FlushStop? = when (error) {
         is ApiError.OfflineError -> FlushStop.OFFLINE
         is ApiError.UnauthorizedError -> {
+            AppLog.warn(TAG, "Outbox sync unauthorized")
             authStore.clearSession()
             FlushStop.UNAUTHORIZED
         }
-        is ApiError.RateLimitedError -> FlushStop.RATE_LIMITED
+        is ApiError.RateLimitedError -> {
+            AppLog.warn(TAG, "Outbox sync rate limited")
+            FlushStop.RATE_LIMITED
+        }
         is ApiError.ClientError -> {
+            AppLog.warn(TAG, "Dropping rejected ${entry.kind} write")
             telemetry.reportEntry(EVENT_OUTBOX_DROPPED, entry, error)
             database.outboxDao().deleteById(entry.id)
             null
         }
         is ApiError.ServerError -> {
+            AppLog.warn(TAG, "Server rejected ${entry.kind} write; keeping it", error)
             telemetry.reportEntry(EVENT_OUTBOX_RETAINED, entry, error)
             FlushStop.SERVER_ERROR
         }
     }
 
     private companion object {
+        const val TAG = "Outbox"
+
         /** Matches the server maximum per request. */
         const val LOOKUP_BATCH_SIZE = 200
         const val MAX_DRAIN_PASSES = 5

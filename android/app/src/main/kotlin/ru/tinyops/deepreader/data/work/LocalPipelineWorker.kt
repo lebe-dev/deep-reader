@@ -53,6 +53,7 @@ import ru.tinyops.deepreader.data.local.CompletionResult
 import ru.tinyops.deepreader.data.local.ExtractedArticle
 import ru.tinyops.deepreader.data.local.ExtractionError
 import ru.tinyops.deepreader.data.local.LocalExtractorRouter
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.nowIsoTimestamp
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
@@ -87,13 +88,15 @@ class LocalPipelineWorker @AssistedInject constructor(
     private val scheduler: LocalPipelineScheduler,
     private val notifications: LocalPipelineNotifications
 ) : CoroutineWorker(appContext, params) {
+    @Suppress("TooGenericExceptionCaught")
     override suspend fun doWork(): ListenableWorker.Result = try {
         processPendingArticles()
         ListenableWorker.Result.success()
     } catch (cancellation: CancellationException) {
         throw cancellation
-    } catch (_: Exception) {
+    } catch (error: Exception) {
         // The article states stay resumable, so a retry continues where this run stopped.
+        AppLog.error(TAG, "Pipeline run failed", error)
         ListenableWorker.Result.retry()
     }
 
@@ -115,6 +118,7 @@ class LocalPipelineWorker @AssistedInject constructor(
 
     private suspend fun processArticle(article: ArticleMetaEntity) {
         val current = database.articleMetaDao().getById(article.id) ?: return
+        AppLog.debug(TAG, "Processing article ${article.id} with status ${current.status}")
         when {
             current.status == ArticleStatus.QUEUED || current.status == ArticleStatus.FETCHING ->
                 runFetchStage(current)
@@ -620,6 +624,7 @@ class LocalPipelineWorker @AssistedInject constructor(
 
     private suspend fun failArticle(articleId: String, status: String, error: Throwable) {
         val message = error.message.orEmpty().ifBlank { error.javaClass.simpleName }
+        AppLog.error(TAG, "Article $articleId failed with $status: $message", error)
         val raw = rawResponseOf(error)
         val timestamp = nowIsoTimestamp()
         database.withTransaction {
@@ -739,6 +744,7 @@ class LocalPipelineWorker @AssistedInject constructor(
     )
 
     private companion object {
+        const val TAG = "Pipeline"
         const val BASE_BACKOFF_MILLIS = 2_000L
         const val MAX_BACKOFF_MILLIS = 60_000L
         const val MAX_BACKOFF_SHIFT = 5

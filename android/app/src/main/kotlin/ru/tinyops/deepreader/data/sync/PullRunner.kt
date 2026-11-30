@@ -18,6 +18,7 @@ import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.SyncStateEntity
 import ru.tinyops.deepreader.data.db.toEntity
 import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.nowIsoTimestamp
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 
@@ -60,6 +61,7 @@ internal class PullRunner(
     }
 
     private suspend fun onPullFailure(error: ApiError): SyncResult {
+        AppLog.warn(TAG, "Pull failed: ${error.javaClass.simpleName}", error)
         if (error is ApiError.UnauthorizedError) authStore.clearSession()
         if (error is ApiError.ServerError || error is ApiError.ClientError) {
             telemetry.reportPull(error)
@@ -174,4 +176,8 @@ internal class PullRunner(
         database.outboxDao().getByKind(OutboxKind.REENRICH).mapNotNull { entry ->
             runCatching { entry.decodePayload<OutboxPayload.ReEnrich>().id }.getOrNull()
         }.toSet()
+
+    private companion object {
+        const val TAG = "Sync"
+    }
 }

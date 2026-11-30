@@ -20,6 +20,7 @@ import org.junit.rules.TemporaryFolder
 import org.junit.runner.RunWith
 import org.robolectric.RobolectricTestRunner
 import org.robolectric.annotation.Config
+import ru.tinyops.deepreader.data.log.LogLevel
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -55,6 +56,8 @@ class DevicePrefsStoreTest {
         assertEquals(30, defaults.backgroundSyncIntervalMinutes)
         assertTrue(defaults.prefetchImages)
         assertEquals(false, defaults.prefetchImagesWifiOnly)
+        assertEquals(false, defaults.appLogEnabled)
+        assertEquals(LogLevel.INFO, defaults.appLogLevel)
     }
 
     @Test
@@ -68,6 +71,8 @@ class DevicePrefsStoreTest {
         store.setPrefetchImages(false)
         store.setPrefetchImagesWifiOnly(true)
         store.setSendErrorReports(true)
+        store.setAppLogEnabled(true)
+        store.setAppLogLevel(LogLevel.DEBUG)
 
         scope.cancel()
         store = DevicePrefsStore(newDataStore())
@@ -82,7 +87,9 @@ class DevicePrefsStoreTest {
                 backgroundSyncIntervalMinutes = 120,
                 prefetchImages = false,
                 prefetchImagesWifiOnly = true,
-                sendErrorReports = true
+                sendErrorReports = true,
+                appLogEnabled = true,
+                appLogLevel = LogLevel.DEBUG
             ),
             store.current()
         )

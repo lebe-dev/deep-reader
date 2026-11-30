@@ -12,6 +12,7 @@ enum class SettingsSection {
     SECURITY,
     DEVICE,
     STORAGE,
+    APP_LOG,
     SERVER
 }
 
@@ -33,7 +34,8 @@ internal val SettingsSection.group: SettingsGroup
         SettingsSection.AUDIO -> SettingsGroup.TRANSLATION
 
         SettingsSection.DEVICE,
-        SettingsSection.STORAGE -> SettingsGroup.DEVICE
+        SettingsSection.STORAGE,
+        SettingsSection.APP_LOG -> SettingsGroup.DEVICE
 
         SettingsSection.PUBLIC_PAGES,
         SettingsSection.SECURITY,

@@ -12,6 +12,7 @@ import javax.inject.Inject
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.SyncTriggers
 import ru.tinyops.deepreader.di.ApplicationScope
@@ -40,6 +41,8 @@ class DeepReaderApp : Application(), SingletonImageLoader.Factory, Configuration
 
     override fun onCreate() {
         super.onCreate()
+        AppLog.initialize(this)
+        AppLog.info(TAG, "Application started, version ${BuildConfig.VERSION_NAME}")
         applicationScope.launch(Dispatchers.IO) { telemetryConsent.start() }
         syncTriggers.start(ProcessLifecycleOwner.get())
         applicationScope.launch(Dispatchers.IO) {
@@ -53,4 +56,8 @@ class DeepReaderApp : Application(), SingletonImageLoader.Factory, Configuration
         get() = Configuration.Builder()
             .setWorkerFactory(workerFactory)
             .build()
+
+    private companion object {
+        const val TAG = "App"
+    }
 }

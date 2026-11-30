@@ -1,6 +1,7 @@
 package ru.tinyops.deepreader.ui.settings
 
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import org.junit.Test
 import ru.tinyops.deepreader.data.prefs.AppMode
 
@@ -20,5 +21,10 @@ class SettingsSectionsTest {
             listOf(SettingsSection.PUBLIC_PAGES, SettingsSection.SECURITY, SettingsSection.SERVER),
             settingsSectionsIn(SettingsGroup.SERVER, AppMode.UNCONFIGURED)
         )
+    }
+
+    @Test
+    fun appLogStaysAvailableInStandaloneMode() {
+        assertTrue(SettingsSection.APP_LOG in settingsSectionsIn(SettingsGroup.DEVICE, AppMode.LOCAL))
     }
 }

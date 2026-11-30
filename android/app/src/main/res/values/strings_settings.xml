@@ -28,6 +28,7 @@
     <string name="settings_tab_security">Security</string>
     <string name="settings_tab_device">Device</string>
     <string name="settings_tab_storage">Storage</string>
+    <string name="settings_tab_app_log">App log</string>
     <string name="settings_tab_server">Server</string>
 
     <string name="settings_group_reader">Reading experience</string>
@@ -43,6 +44,7 @@
     <string name="settings_summary_security">Passkeys registered for this account.</string>
     <string name="settings_summary_device">Account, server address, and background sync.</string>
     <string name="settings_summary_storage">Cache usage, offline downloads, and backups.</string>
+    <string name="settings_summary_app_log">Read and share the application log.</string>
     <string name="settings_summary_server">Deployment configuration from the last sync.</string>
 
     <string name="settings_reading_description">Configure your language level and enrichment preferences.</string>
@@ -121,6 +123,22 @@
     <string name="settings_error_reports_title">Diagnostics</string>
     <string name="settings_error_reports">Send error reports to the developer</string>
     <string name="settings_error_reports_hint">Sends anonymized crash and error details so bugs are easier to find and fix. Article text, credentials, and other personal data are never included.</string>
+    <string name="settings_app_log_description">Inspect what the app did recently and share a diagnostic archive when reporting a problem.</string>
+    <string name="settings_app_log_enable">Enable app log</string>
+    <string name="settings_app_log_enable_hint">The app always records its log at debug level. Turn this on to read the entries and share a copy.</string>
+    <string name="settings_app_log_level">Display level</string>
+    <string name="settings_app_log_level_hint">Info shows notices, warnings, and errors. Error shows only errors. Debug shows every entry.</string>
+    <string name="settings_app_log_level_info">Info</string>
+    <string name="settings_app_log_level_error">Error</string>
+    <string name="settings_app_log_level_debug">Debug</string>
+    <string name="settings_app_log_viewer_title">Application log</string>
+    <string name="settings_app_log_viewer_hint">Live entries from this session. The shared archive contains the retained log files.</string>
+    <string name="settings_app_log_empty">No entries yet.</string>
+    <string name="settings_app_log_share">Share log file</string>
+    <string name="settings_app_log_sharing">Preparing the archive...</string>
+    <string name="settings_app_log_share_title">Share app log</string>
+    <string name="settings_app_log_share_hint">Creates a ZIP with app.log and config.json. The configuration includes app, device, settings, and server details without API tokens or the account name.</string>
+    <string name="settings_app_log_share_failed">Could not create the archive. Try again.</string>
     <string name="settings_app_version">App version %1$s</string>
     <string name="settings_switch_server_title">Switch server?</string>
     <string name="settings_switch_server_body">The local library cache and your session will be removed. Pending changes that have not synced yet will be lost.</string>

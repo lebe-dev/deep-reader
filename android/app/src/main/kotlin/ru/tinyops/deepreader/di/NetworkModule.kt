@@ -13,6 +13,7 @@ import okhttp3.OkHttpClient
 import retrofit2.Retrofit
 import retrofit2.converter.kotlinx.serialization.asConverterFactory
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
+import ru.tinyops.deepreader.data.api.AppLogInterceptor
 import ru.tinyops.deepreader.data.api.AuthInterceptor
 import ru.tinyops.deepreader.data.api.AuthStoreSessionProvider
 import ru.tinyops.deepreader.data.api.BaseUrlInterceptor
@@ -69,6 +70,7 @@ object NetworkModule {
         .connectTimeout(CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .writeTimeout(WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .addNetworkInterceptor(AppLogInterceptor)
         .build()
 
     @Provides
@@ -78,6 +80,7 @@ object NetworkModule {
         .connectTimeout(AUDIO_CONNECT_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .writeTimeout(AUDIO_WRITE_TIMEOUT_SECONDS, TimeUnit.SECONDS)
         .readTimeout(AUDIO_READ_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+        .addNetworkInterceptor(AppLogInterceptor)
         .build()
 
     @Provides

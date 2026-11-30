@@ -63,6 +63,17 @@
             android:foregroundServiceType="dataSync"
             tools:node="merge" />
 
+        <!-- Shared application log archives are staged in the cache directory. -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="${applicationId}.fileprovider"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/file_paths" />
+        </provider>
+
         <!-- Telemetry is installed from BuildConfig in DeepReaderApp, never by the SDK provider. -->
         <meta-data
             android:name="io.sentry.auto-init"

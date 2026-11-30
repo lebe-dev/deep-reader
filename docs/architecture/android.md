@@ -79,6 +79,14 @@ Navigation uses typed Compose routes (`ui/navigation/Routes.kt`): Connect, Setup
 
 `AppScaffold` provides a bottom `NavigationBar` on compact widths and a `NavigationRail` on medium and expanded widths. Each page renders its own header; the theme is chosen in the Appearance settings section.
 
+## Application Log
+
+`AppLog` always records at debug level into a bounded in-memory buffer and three rotating files of 1 MB each under `files/logs`. The App log section in Settings only controls whether the entries are visible: the switch is off by default, and the viewer filters the buffer to Info (Info, Warn, Error), Error, or Debug. The same section offers a share action.
+
+The share action writes a ZIP to `cache/app_log` and hands it to Android Share through a cache-scoped `FileProvider`. The archive contains `app.log` filtered to the selected level and `config.json` with the application build, device model and locale, operation mode, sanitized server URL, synced settings, device preferences, and the last server snapshot with database paths, Sentry DSNs, sessions, and account names omitted.
+
+HTTP requests add one debug line per exchange with method, host, path, status, and duration; headers, bodies, and query strings are never recorded. Sync, outbox, and on-device pipeline failures add level-appropriate entries.
+
 ## Data Layer
 
 Room (`data/db/`, database `deep_reader.db`, schema version 4) stores:
@@ -105,7 +113,7 @@ Room upgrades run through the explicit migrations registered in `StorageModule`;
 
 `EncryptedAudioConfigStore` keeps the audio transcription provider settings in a third Tink-encrypted DataStore file outside Room: base URL, model, outline model, API key, language, timestamp toggle, and the Wi-Fi-only option. The config is device-scoped and never synced, so each install points at its own transcription endpoint; `AudioTranscriptionConfig` masks the key for display, omits it from `toString`, and offers OpenRouter and OpenAI presets. Clearing the key keeps the endpoint and preferences, and clearing the article cache leaves the config intact.
 
-`DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, last login name, background sync interval, image prefetch toggles, and the on-device pipeline settings (`localMarkdownNewEnabled`, `localMarkdownBaseUrl`, `localMarkdownDailyLimit`, `localNormalizeEnabled`, `localChunkTokensDefault`, `localMaxRetries`, `localRequestTimeoutSeconds`). Synced settings live in the `sync_state` snapshot instead; before the first sync delivers one, `SettingsRepository` falls back to `SettingsDefaults.defaultSettings()`, so the settings sections stay editable without a server.
+`DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, last login name, background sync interval, image prefetch toggles, the application log switch and level, and the on-device pipeline settings (`localMarkdownNewEnabled`, `localMarkdownBaseUrl`, `localMarkdownDailyLimit`, `localNormalizeEnabled`, `localChunkTokensDefault`, `localMaxRetries`, `localRequestTimeoutSeconds`). Synced settings live in the `sync_state` snapshot instead; before the first sync delivers one, `SettingsRepository` falls back to `SettingsDefaults.defaultSettings()`, so the settings sections stay editable without a server.
 
 ### Mode-aware repositories
 

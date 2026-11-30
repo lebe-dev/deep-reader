@@ -20,6 +20,7 @@ import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import ru.tinyops.deepreader.data.log.LogLevel
 
 /** Reading palette selected on this device. */
 enum class ReaderTheme { LIGHT, SEPIA, DARK }
@@ -47,6 +48,10 @@ data class DevicePrefs(
     val prefetchImagesWifiOnly: Boolean = false,
     /** Explicit consent to send redacted crash reports; off until the user opts in. */
     val sendErrorReports: Boolean = false,
+    /** Whether the settings page shows the application log and offers sharing. */
+    val appLogEnabled: Boolean = false,
+    /** Severity filter of the application log viewer. */
+    val appLogLevel: LogLevel = LogLevel.INFO,
     val localMarkdownNewEnabled: Boolean = true,
     val localMarkdownBaseUrl: String = DEFAULT_LOCAL_MARKDOWN_BASE_URL,
     val localMarkdownDailyLimit: Int = DEFAULT_LOCAL_MARKDOWN_DAILY_LIMIT,
@@ -118,6 +123,16 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         dataStore.edit { it[Keys.SEND_ERROR_REPORTS] = enabled }
     }
 
+    /** Reveals or hides the application log viewer. */
+    suspend fun setAppLogEnabled(enabled: Boolean) {
+        dataStore.edit { it[Keys.APP_LOG_ENABLED] = enabled }
+    }
+
+    /** Remembers the severity filter of the application log viewer. */
+    suspend fun setAppLogLevel(level: LogLevel) {
+        dataStore.edit { it[Keys.APP_LOG_LEVEL] = level.name }
+    }
+
     /** Enables the markdown.new fallback used by the on-device pipeline. */
     suspend fun setLocalMarkdownNewEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.LOCAL_MARKDOWN_NEW_ENABLED] = enabled }
@@ -148,6 +163,7 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         dataStore.edit { it[Keys.LOCAL_REQUEST_TIMEOUT_SECONDS] = seconds }
     }
 
+    @Suppress("CyclomaticComplexMethod")
     private fun Preferences.toDevicePrefs(): DevicePrefs = DevicePrefs(
         readerTheme = this[Keys.READER_THEME].toReaderTheme(),
         readerFont = this[Keys.READER_FONT].toReaderFont(),
@@ -159,6 +175,8 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         prefetchImages = this[Keys.PREFETCH_IMAGES] ?: true,
         prefetchImagesWifiOnly = this[Keys.PREFETCH_IMAGES_WIFI_ONLY] ?: false,
         sendErrorReports = this[Keys.SEND_ERROR_REPORTS] ?: false,
+        appLogEnabled = this[Keys.APP_LOG_ENABLED] ?: false,
+        appLogLevel = this[Keys.APP_LOG_LEVEL].toLogLevel(),
         localMarkdownNewEnabled = this[Keys.LOCAL_MARKDOWN_NEW_ENABLED] ?: true,
         localMarkdownBaseUrl = this[Keys.LOCAL_MARKDOWN_BASE_URL]
             ?: DevicePrefs.DEFAULT_LOCAL_MARKDOWN_BASE_URL,
@@ -182,6 +200,8 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         val PREFETCH_IMAGES = booleanPreferencesKey("prefetch_images")
         val PREFETCH_IMAGES_WIFI_ONLY = booleanPreferencesKey("prefetch_images_wifi_only")
         val SEND_ERROR_REPORTS = booleanPreferencesKey("send_error_reports")
+        val APP_LOG_ENABLED = booleanPreferencesKey("app_log_enabled")
+        val APP_LOG_LEVEL = stringPreferencesKey("app_log_level")
         val LOCAL_MARKDOWN_NEW_ENABLED = booleanPreferencesKey("local_markdown_new_enabled")
         val LOCAL_MARKDOWN_BASE_URL = stringPreferencesKey("local_markdown_base_url")
         val LOCAL_MARKDOWN_DAILY_LIMIT = intPreferencesKey("local_markdown_daily_limit")
@@ -200,6 +220,8 @@ private fun String?.toReaderFont(): ReaderFont =
 
 private fun String?.toReaderWidth(): ReaderWidth =
     ReaderWidth.entries.firstOrNull { it.name == this } ?: ReaderWidth.MEDIUM
+
+private fun String?.toLogLevel(): LogLevel = LogLevel.entries.firstOrNull { it.name == this } ?: LogLevel.INFO
 
 /** Creates the device preferences store at [file]. */
 fun createDevicePreferencesDataStore(

@@ -21,6 +21,7 @@ internal val SettingsSection.labelRes: Int
         SettingsSection.SECURITY -> R.string.settings_tab_security
         SettingsSection.DEVICE -> R.string.settings_tab_device
         SettingsSection.STORAGE -> R.string.settings_tab_storage
+        SettingsSection.APP_LOG -> R.string.settings_tab_app_log
         SettingsSection.SERVER -> R.string.settings_tab_server
     }
 
@@ -36,6 +37,7 @@ internal val SettingsSection.summaryRes: Int
         SettingsSection.SECURITY -> R.string.settings_summary_security
         SettingsSection.DEVICE -> R.string.settings_summary_device
         SettingsSection.STORAGE -> R.string.settings_summary_storage
+        SettingsSection.APP_LOG -> R.string.settings_summary_app_log
         SettingsSection.SERVER -> R.string.settings_summary_server
     }
 

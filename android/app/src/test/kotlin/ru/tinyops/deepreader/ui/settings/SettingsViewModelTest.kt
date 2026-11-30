@@ -529,7 +529,8 @@ class SettingsViewModelTest {
                 SettingsSection.LLM,
                 SettingsSection.AUDIO,
                 SettingsSection.DEVICE,
-                SettingsSection.STORAGE
+                SettingsSection.STORAGE,
+                SettingsSection.APP_LOG
             ),
             settingsSectionsFor(AppMode.LOCAL)
         )

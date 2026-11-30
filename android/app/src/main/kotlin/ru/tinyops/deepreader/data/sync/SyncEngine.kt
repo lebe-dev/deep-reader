@@ -13,6 +13,7 @@ import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
 
@@ -45,9 +46,11 @@ class SyncEngine @Inject constructor(
     suspend fun sync(): SyncResult = mutex.withLock {
         val state = authStore.snapshot()
         if (state.serverUrl.isNullOrBlank() || !state.isAuthenticated) {
+            AppLog.warn(TAG, "Sync skipped: the session is not signed in")
             return SyncResult.UNAUTHORIZED
         }
         active.value = true
+        AppLog.debug(TAG, "Sync started")
         try {
             val stop = flusher.flush()
             val result = if (stop != FlushStop.DRAINED) stop.toSyncResult() else puller.pull()
@@ -57,6 +60,7 @@ class SyncEngine @Inject constructor(
                 // Re-drain writes queued during pull so coalesced WorkManager runs never miss them.
                 syncWorkScheduler.scheduleOutboxDrain()
             }
+            AppLog.info(TAG, "Sync finished: $result")
             result
         } finally {
             active.value = false
@@ -83,4 +87,8 @@ class SyncEngine @Inject constructor(
             val payload = runCatching { OutboxPayloads.decode(entry.payloadJson) }.getOrNull()
             (payload as? OutboxPayload.ReEnrich)?.id == articleId
         }
+
+    private companion object {
+        const val TAG = "Sync"
+    }
 }
