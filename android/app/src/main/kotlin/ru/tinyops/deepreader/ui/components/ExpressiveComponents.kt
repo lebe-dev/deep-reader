@@ -48,10 +48,13 @@ fun ExpressiveButtonGroup(
                 } else {
                     { SegmentedButtonDefaults.Icon(isSelected) }
                 },
+                // The icon is centered against the label slot. An empty slot would
+                // give the content zero height and clip the icon, so the hidden
+                // label keeps an invisible glyph to hold the text line height.
                 label = if (!labelOnlyWhenSelected || isSelected) {
                     { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
                 } else {
-                    {}
+                    { Text(text = "\u200B", maxLines = 1) }
                 }
             )
         }
