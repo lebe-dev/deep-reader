@@ -97,7 +97,7 @@
     <string name="library_add">Add</string>
     <string name="library_filter_all">All</string>
     <string name="library_filter_articles">Articles</string>
-    <string name="library_filter_discussions">Discussions</string>
+    <string name="library_filter_comments">Comments</string>
     <string name="library_filter_group">Filter the library</string>
     <string name="library_empty_title">Your library is empty</string>
     <string name="library_empty_body">Add an article URL to get started.</string>

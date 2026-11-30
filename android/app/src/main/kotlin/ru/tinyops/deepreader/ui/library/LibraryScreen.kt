@@ -330,7 +330,7 @@ private fun FilterGroup(state: LibraryUiState, onSelect: (LibraryFilter) -> Unit
         val labelRes = when (filter) {
             LibraryFilter.ALL -> R.string.library_filter_all
             LibraryFilter.ARTICLES -> R.string.library_filter_articles
-            LibraryFilter.DISCUSSIONS -> R.string.library_filter_discussions
+            LibraryFilter.DISCUSSIONS -> R.string.library_filter_comments
             LibraryFilter.VIDEOS -> R.string.library_filter_video
         }
         stringResource(labelRes)

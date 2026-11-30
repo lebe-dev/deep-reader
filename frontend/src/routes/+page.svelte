@@ -88,7 +88,7 @@
 			{ value: 'all', label: 'All' },
 			{ value: 'articles', label: 'Articles' }
 		];
-		if (hasDiscussions) list.push({ value: 'discussions', label: 'Discussions' });
+		if (hasDiscussions) list.push({ value: 'discussions', label: 'Comments' });
 		if (hasVideos) list.push({ value: 'videos', label: 'Videos' });
 		return list;
 	});
