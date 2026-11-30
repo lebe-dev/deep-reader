@@ -42,8 +42,8 @@ import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import ru.tinyops.deepreader.R
-import ru.tinyops.deepreader.core.library.isAudio
 import ru.tinyops.deepreader.core.library.isDiscussion
+import ru.tinyops.deepreader.core.library.isVideo
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.ui.theme.LocalDeepReaderColors
@@ -255,20 +255,26 @@ private fun ArticleMetaRow(article: ArticleMeta, isEnriched: Boolean, isCachedOf
                 GlobeGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
             }
         }
-        if (isDiscussion(article)) {
-            val discussionDescription = stringResource(R.string.article_comment_thread)
-            Box(modifier = Modifier.semantics { contentDescription = discussionDescription }) {
-                MessagesGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
+        // One icon per content kind, so the card says what it holds without
+        // relying on the domain alone.
+        val kindDescription = stringResource(
+            when {
+                isDiscussion(article) -> R.string.article_comment_thread
+                isVideo(article) -> R.string.article_video_transcript
+                else -> R.string.article_plain_article
             }
-            Spacer(Modifier.width(8.dp))
-        }
-        if (isAudio(article)) {
-            val audioDescription = stringResource(R.string.article_audio_transcript)
-            Box(modifier = Modifier.semantics { contentDescription = audioDescription }) {
-                HeadphonesGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
+        )
+        Box(modifier = Modifier.semantics { contentDescription = kindDescription }) {
+            when {
+                isDiscussion(article) ->
+                    MessagesGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
+                isVideo(article) ->
+                    VideoPlayGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
+                else ->
+                    FileTextGlyph(modifier = Modifier.size(16.dp), color = colors.onSurfaceVariant)
             }
-            Spacer(Modifier.width(8.dp))
         }
+        Spacer(Modifier.width(8.dp))
         if (article.sourceDomain.isNotBlank()) {
             SourceDomain(domain = article.sourceDomain, sourceUrl = article.sourceUrl)
         }

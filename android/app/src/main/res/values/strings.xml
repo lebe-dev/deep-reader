@@ -103,11 +103,12 @@
     <string name="library_empty_filtered">Nothing here yet. Try another filter.</string>
 
     <!-- Library: YouTube transcription -->
-    <string name="library_filter_audio">Audio</string>
+    <string name="library_filter_video">Videos</string>
     <string name="library_transcription_progress">Transcription progress</string>
     <string name="library_transcription_dismiss">Dismiss</string>
     <string name="library_transcription_cancelled">Transcription cancelled</string>
-    <string name="article_audio_transcript">Audio transcript</string>
+    <string name="article_video_transcript">Video transcript</string>
+    <string name="article_plain_article">Article</string>
     <string name="add_youtube_title">Add YouTube video</string>
     <string name="add_youtube_description">Paste a YouTube link. Its audio is transcribed on this device and added to the library.</string>
     <string name="add_youtube_url_label">YouTube link</string>

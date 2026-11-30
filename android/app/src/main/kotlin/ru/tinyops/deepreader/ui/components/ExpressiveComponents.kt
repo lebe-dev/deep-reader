@@ -24,15 +24,22 @@ fun ExpressiveButtonGroup(
     selectedIndex: Int,
     onSelect: (Int) -> Unit,
     modifier: Modifier = Modifier,
-    enabled: Boolean = true
+    enabled: Boolean = true,
+    optionIcon: (@Composable (Int) -> Unit)? = null
 ) {
     SingleChoiceSegmentedButtonRow(modifier = modifier) {
         options.forEachIndexed { index, label ->
+            val isSelected = index == selectedIndex
             SegmentedButton(
-                selected = index == selectedIndex,
+                selected = isSelected,
                 onClick = { onSelect(index) },
                 shape = SegmentedButtonDefaults.itemShape(index = index, count = options.size),
                 enabled = enabled,
+                icon = if (optionIcon != null) {
+                    { optionIcon(index) }
+                } else {
+                    { SegmentedButtonDefaults.Icon(isSelected) }
+                },
                 label = { Text(text = label, maxLines = 1, overflow = TextOverflow.Ellipsis) }
             )
         }

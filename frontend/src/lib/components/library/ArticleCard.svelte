@@ -7,7 +7,7 @@
 	import DeleteDialog from '$lib/components/library/DeleteDialog.svelte';
 	import RawResponseDialog from '$lib/components/library/RawResponseDialog.svelte';
 	import { enqueueRetry, enqueuePin, enqueueSetRead, enqueueResetProgress } from '$lib/sync/engine';
-	import { isAudio, isDiscussion } from '$lib/components/library/library-utils';
+	import { isVideo, isDiscussion } from '$lib/components/library/library-utils';
 	import { toast } from 'svelte-sonner';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
@@ -15,7 +15,7 @@
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import MessagesSquareIcon from '@lucide/svelte/icons/messages-square';
-	import HeadphonesIcon from '@lucide/svelte/icons/headphones';
+	import VideoIcon from '@lucide/svelte/icons/video';
 	import PinIcon from '@lucide/svelte/icons/pin';
 	import EllipsisVerticalIcon from '@lucide/svelte/icons/ellipsis-vertical';
 	import AlignLeftIcon from '@lucide/svelte/icons/align-left';
@@ -158,9 +158,9 @@
 	// so at a glance instead of leaving the domain as the only hint.
 	const discussion = $derived(isDiscussion(article));
 
-	// Audio transcripts look like articles but come from spoken content, so the
-	// card marks them with a headphones icon.
-	const audio = $derived(isAudio(article));
+	// Video transcripts look like articles but come from spoken content, so the
+	// card marks them with a video icon.
+	const video = $derived(isVideo(article));
 </script>
 
 <div
@@ -299,6 +299,8 @@
 				<GlobeIcon class="size-3.5" />
 			</a>
 		{/if}
+		<!-- One icon per content kind, so the card says what it holds without
+		     relying on the domain alone. -->
 		{#if discussion}
 			<span
 				class="text-muted-foreground/80 shrink-0"
@@ -307,14 +309,17 @@
 			>
 				<MessagesSquareIcon class="size-3.5" />
 			</span>
-		{/if}
-		{#if audio}
+		{:else if video}
 			<span
 				class="text-muted-foreground/80 shrink-0"
-				title="Audio transcript"
-				aria-label="Audio transcript"
+				title="Video transcript"
+				aria-label="Video transcript"
 			>
-				<HeadphonesIcon class="size-3.5" />
+				<VideoIcon class="size-3.5" />
+			</span>
+		{:else}
+			<span class="text-muted-foreground/80 shrink-0" title="Article" aria-label="Article">
+				<FileTextIcon class="size-3.5" />
 			</span>
 		{/if}
 		{#if article.source_domain && safeSourceUrl}

@@ -241,40 +241,7 @@ internal fun TrashGlyph(modifier: Modifier = Modifier, color: Color = LocalConte
     }
 }
 
-/** Headphones with two ear cups: a transcribed audio article. */
-@Composable
-internal fun HeadphonesGlyph(modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
-    Canvas(modifier) {
-        val stroke = size.minDimension * 0.1f
-        val inset = size.minDimension * 0.16f
-        drawArc(
-            color = color,
-            startAngle = 180f,
-            sweepAngle = 180f,
-            useCenter = false,
-            topLeft = Offset(inset, inset),
-            size = Size(size.width - inset * 2f, size.height - inset * 2f),
-            style = Stroke(stroke, cap = StrokeCap.Round)
-        )
-        val cupStroke = stroke * 1.8f
-        drawLine(
-            color = color,
-            start = Offset(inset, size.height * 0.5f),
-            end = Offset(inset, size.height * 0.72f),
-            strokeWidth = cupStroke,
-            cap = StrokeCap.Round
-        )
-        drawLine(
-            color = color,
-            start = Offset(size.width - inset, size.height * 0.5f),
-            end = Offset(size.width - inset, size.height * 0.72f),
-            strokeWidth = cupStroke,
-            cap = StrokeCap.Round
-        )
-    }
-}
-
-/** A video frame with a play triangle: adds a YouTube video. */
+/** A video frame with a play triangle: a YouTube video. */
 @Composable
 internal fun VideoPlayGlyph(modifier: Modifier = Modifier, color: Color = LocalContentColor.current) {
     Canvas(modifier) {

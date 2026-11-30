@@ -5,7 +5,7 @@ import {
 	compareLibrary,
 	sortLibrary,
 	isDiscussion,
-	isAudio,
+	isVideo,
 	filterLibrary,
 	type LibraryFilter
 } from './library-utils';
@@ -142,7 +142,7 @@ describe('isDiscussion', () => {
 	it('is true only for a comment thread', () => {
 		expect(isDiscussion(meta({ id: 'thread', source_type: 'comments' }))).toBe(true);
 		expect(isDiscussion(meta({ id: 'article', source_type: 'article' }))).toBe(false);
-		expect(isDiscussion(meta({ id: 'audio', source_type: 'audio' }))).toBe(false);
+		expect(isDiscussion(meta({ id: 'video', source_type: 'audio' }))).toBe(false);
 	});
 
 	it('treats a record without the field as an article', () => {
@@ -151,15 +151,15 @@ describe('isDiscussion', () => {
 	});
 });
 
-describe('isAudio', () => {
-	it('is true only for an audio transcript', () => {
-		expect(isAudio(meta({ id: 'audio', source_type: 'audio' }))).toBe(true);
-		expect(isAudio(meta({ id: 'article', source_type: 'article' }))).toBe(false);
-		expect(isAudio(meta({ id: 'thread', source_type: 'comments' }))).toBe(false);
+describe('isVideo', () => {
+	it('is true only for a video transcript', () => {
+		expect(isVideo(meta({ id: 'video', source_type: 'audio' }))).toBe(true);
+		expect(isVideo(meta({ id: 'article', source_type: 'article' }))).toBe(false);
+		expect(isVideo(meta({ id: 'thread', source_type: 'comments' }))).toBe(false);
 	});
 
 	it('treats a record without the field as an article', () => {
-		expect(isAudio(meta({ id: 'legacy' }))).toBe(false);
+		expect(isVideo(meta({ id: 'legacy' }))).toBe(false);
 	});
 });
 
@@ -168,14 +168,14 @@ describe('filterLibrary', () => {
 		meta({ id: 'legacy' }),
 		meta({ id: 'article', source_type: 'article' }),
 		meta({ id: 'thread', source_type: 'comments' }),
-		meta({ id: 'audio', source_type: 'audio' })
+		meta({ id: 'video', source_type: 'audio' })
 	];
 
 	const cases: Array<{ filter: LibraryFilter; want: string[] }> = [
-		{ filter: 'all', want: ['legacy', 'article', 'thread', 'audio'] },
+		{ filter: 'all', want: ['legacy', 'article', 'thread', 'video'] },
 		{ filter: 'articles', want: ['legacy', 'article'] },
 		{ filter: 'discussions', want: ['thread'] },
-		{ filter: 'audio', want: ['audio'] }
+		{ filter: 'videos', want: ['video'] }
 	];
 
 	for (const { filter, want } of cases) {

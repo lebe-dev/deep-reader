@@ -123,7 +123,7 @@ fun LibraryScreen(
                     .padding(horizontal = 16.dp, vertical = 4.dp)
             )
         }
-        if (state.hasDiscussions || state.hasAudio) {
+        if (state.hasDiscussions || state.hasVideo) {
             FilterGroup(
                 state = state,
                 onSelect = viewModel::selectFilter,
@@ -325,13 +325,13 @@ private fun LibraryHeader(
 
 @Composable
 private fun FilterGroup(state: LibraryUiState, onSelect: (LibraryFilter) -> Unit, modifier: Modifier = Modifier) {
-    val filters = availableLibraryFilters(hasDiscussions = state.hasDiscussions, hasAudio = state.hasAudio)
+    val filters = availableLibraryFilters(hasDiscussions = state.hasDiscussions, hasVideo = state.hasVideo)
     val labels = filters.map { filter ->
         val labelRes = when (filter) {
             LibraryFilter.ALL -> R.string.library_filter_all
             LibraryFilter.ARTICLES -> R.string.library_filter_articles
             LibraryFilter.DISCUSSIONS -> R.string.library_filter_discussions
-            LibraryFilter.AUDIO -> R.string.library_filter_audio
+            LibraryFilter.VIDEOS -> R.string.library_filter_video
         }
         stringResource(labelRes)
     }
@@ -342,7 +342,16 @@ private fun FilterGroup(state: LibraryUiState, onSelect: (LibraryFilter) -> Unit
         onSelect = { index -> onSelect(filters[index]) },
         modifier = modifier
             .fillMaxWidth()
-            .semantics { contentDescription = groupLabel }
+            .semantics { contentDescription = groupLabel },
+        optionIcon = { index ->
+            val color = MaterialTheme.colorScheme.onSurfaceVariant
+            when (filters[index]) {
+                LibraryFilter.ALL -> BookGlyph(modifier = Modifier.size(16.dp), color = color)
+                LibraryFilter.ARTICLES -> FileTextGlyph(modifier = Modifier.size(16.dp), color = color)
+                LibraryFilter.DISCUSSIONS -> MessagesGlyph(modifier = Modifier.size(16.dp), color = color)
+                LibraryFilter.VIDEOS -> VideoPlayGlyph(modifier = Modifier.size(16.dp), color = color)
+            }
+        }
     )
 }
 

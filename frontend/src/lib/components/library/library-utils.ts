@@ -59,7 +59,7 @@ export function sortLibrary(articles: ArticleMeta[], readSet: Set<string>): Arti
  * the switch is only offered once the library actually holds content of more
  * than one kind.
  */
-export type LibraryFilter = 'all' | 'articles' | 'discussions' | 'audio';
+export type LibraryFilter = 'all' | 'articles' | 'discussions' | 'videos';
 
 /**
  * Whether the record is a comment thread rather than an article. The field is
@@ -70,8 +70,11 @@ export function isDiscussion(article: ArticleMeta): boolean {
 	return article.source_type === 'comments';
 }
 
-/** Whether the record is a transcript of spoken audio. */
-export function isAudio(article: ArticleMeta): boolean {
+/**
+ * Whether the record is a video transcript. YouTube transcripts are stored
+ * under the `audio` source type because the server receives them as text.
+ */
+export function isVideo(article: ArticleMeta): boolean {
 	return article.source_type === 'audio';
 }
 
@@ -79,6 +82,6 @@ export function isAudio(article: ArticleMeta): boolean {
 export function filterLibrary(articles: ArticleMeta[], filter: LibraryFilter): ArticleMeta[] {
 	if (filter === 'all') return articles;
 	if (filter === 'discussions') return articles.filter(isDiscussion);
-	if (filter === 'audio') return articles.filter(isAudio);
-	return articles.filter((a) => !isDiscussion(a) && !isAudio(a));
+	if (filter === 'videos') return articles.filter(isVideo);
+	return articles.filter((a) => !isDiscussion(a) && !isVideo(a));
 }

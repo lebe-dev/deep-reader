@@ -56,19 +56,22 @@ enum class LibraryFilter {
     ALL,
     ARTICLES,
     DISCUSSIONS,
-    AUDIO
+    VIDEOS
 }
 
 /** Whether the record is a comment thread rather than an article. */
 fun isDiscussion(article: ArticleMeta): Boolean = article.sourceType == SourceType.COMMENTS
 
-/** Whether the record is a transcribed audio source. */
-fun isAudio(article: ArticleMeta): Boolean = article.sourceType == SourceType.AUDIO
+/**
+ * Whether the record is a video transcript. YouTube transcripts keep the
+ * `audio` source type on the wire because the server receives them as text.
+ */
+fun isVideo(article: ArticleMeta): Boolean = article.sourceType == SourceType.AUDIO
 
 /** Applies the library filter. [LibraryFilter.ALL] returns the input list unchanged. */
 fun filterLibrary(articles: List<ArticleMeta>, filter: LibraryFilter): List<ArticleMeta> = when (filter) {
     LibraryFilter.ALL -> articles
     LibraryFilter.DISCUSSIONS -> articles.filter(::isDiscussion)
-    LibraryFilter.AUDIO -> articles.filter(::isAudio)
-    LibraryFilter.ARTICLES -> articles.filter { !isDiscussion(it) && !isAudio(it) }
+    LibraryFilter.VIDEOS -> articles.filter(::isVideo)
+    LibraryFilter.ARTICLES -> articles.filter { !isDiscussion(it) && !isVideo(it) }
 }

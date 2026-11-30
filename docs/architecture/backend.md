@@ -58,7 +58,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 - `source_type` is optional: empty or `"article"` for pasted prose, `"audio"` for a speech transcript. A transcript is always stored as Markdown, so its chapter headings and timestamp links render; any other value is rejected with `400`.
 - `url` remains optional metadata, a link back to the original page. Deduplication uses a hash of the text, so the same paste returns the existing article.
 
-`internal/model` defines the content kinds as `SourceTypeArticle`, `SourceTypeComments`, and `SourceTypeAudio`, and an empty `source_type` is read as `SourceTypeArticle`. The Android client produces audio transcripts on the device and submits them through this endpoint, or through `POST /api/articles/import` when moving a library onto a server.
+`internal/model` defines the content kinds as `SourceTypeArticle`, `SourceTypeComments`, and `SourceTypeAudio`, and an empty `source_type` is read as `SourceTypeArticle`. The Android client produces video transcripts on the device and submits them as `audio` through this endpoint, or through `POST /api/articles/import` when moving a library onto a server. The clients label these records as video transcripts in their libraries.
 
 ### Article import fast path
 

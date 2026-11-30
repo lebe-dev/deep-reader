@@ -10,7 +10,7 @@
 		sortLibrary,
 		readingProgressPercent,
 		isDiscussion,
-		isAudio,
+		isVideo,
 		filterLibrary,
 		type LibraryFilter
 	} from '$lib/components/library/library-utils';
@@ -20,6 +20,10 @@
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import WifiOffIcon from '@lucide/svelte/icons/wifi-off';
+	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import MessagesSquareIcon from '@lucide/svelte/icons/messages-square';
+	import VideoIcon from '@lucide/svelte/icons/video';
 
 	// ---------------------------------------------------------------------------
 	// Reactive data from IndexedDB via Dexie liveQuery
@@ -69,7 +73,7 @@
 	});
 
 	// ---------------------------------------------------------------------------
-	// Filter: articles vs. comment threads vs. audio transcripts
+	// Filter: articles vs. comment threads vs. video transcripts
 	// ---------------------------------------------------------------------------
 
 	let filter = $state<LibraryFilter>('all');
@@ -77,7 +81,7 @@
 	// A filter tab only appears once the library actually holds that kind of
 	// content; until then it would be a button showing the same list.
 	const hasDiscussions = $derived(articles.some(isDiscussion));
-	const hasAudio = $derived(articles.some(isAudio));
+	const hasVideos = $derived(articles.some(isVideo));
 
 	const filters = $derived.by(() => {
 		const list: Array<{ value: LibraryFilter; label: string }> = [
@@ -85,11 +89,11 @@
 			{ value: 'articles', label: 'Articles' }
 		];
 		if (hasDiscussions) list.push({ value: 'discussions', label: 'Discussions' });
-		if (hasAudio) list.push({ value: 'audio', label: 'Audio' });
+		if (hasVideos) list.push({ value: 'videos', label: 'Videos' });
 		return list;
 	});
 
-	// The active filter can outlive its tab (the last discussion or audio
+	// The active filter can outlive its tab (the last discussion or video
 	// record was deleted), so fall back to 'all' while the tab is gone.
 	const activeFilter = $derived(filters.some((option) => option.value === filter) ? filter : 'all');
 	const visibleArticles = $derived(filterLibrary(articles, activeFilter));
@@ -152,16 +156,29 @@
 		</div>
 	</div>
 
-	{#if (hasDiscussions || hasAudio) && !initialLoading}
+	{#snippet filterIcon(value: LibraryFilter)}
+		{#if value === 'articles'}
+			<FileTextIcon class="size-3.5" />
+		{:else if value === 'discussions'}
+			<MessagesSquareIcon class="size-3.5" />
+		{:else if value === 'videos'}
+			<VideoIcon class="size-3.5" />
+		{:else}
+			<LayoutGridIcon class="size-3.5" />
+		{/if}
+	{/snippet}
+
+	{#if (hasDiscussions || hasVideos) && !initialLoading}
 		<div class="flex items-center gap-1" role="group" aria-label="Filter the library">
 			{#each filters as option (option.value)}
 				<Button
 					size="sm"
 					variant={activeFilter === option.value ? 'secondary' : 'ghost'}
-					class="h-7 text-xs"
+					class="h-7 gap-1.5 text-xs"
 					aria-pressed={activeFilter === option.value}
 					onclick={() => (filter = option.value)}
 				>
+					{@render filterIcon(option.value)}
 					{option.label}
 				</Button>
 			{/each}

@@ -87,6 +87,9 @@
 	import BotIcon from '@lucide/svelte/icons/bot';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import MessageSquareIcon from '@lucide/svelte/icons/message-square';
+	import MessagesSquareIcon from '@lucide/svelte/icons/messages-square';
+	import FileTextIcon from '@lucide/svelte/icons/file-text';
+	import VideoIcon from '@lucide/svelte/icons/video';
 	import PublishDialog from '$lib/components/library/PublishDialog.svelte';
 
 	// ---------------------------------------------------------------------------
@@ -407,6 +410,9 @@
 	// sync refreshes) is what makes the folds appear without re-adding the
 	// article.
 	const threaded = $derived((payload?.source_type ?? meta?.source_type) === 'comments');
+
+	// Video transcripts are stored under the audio source type.
+	const video = $derived((payload?.source_type ?? meta?.source_type) === 'audio');
 
 	/** Read the folded branches of an article from the local cache. */
 	async function loadCollapsed(id: string): Promise<Set<number>> {
@@ -871,6 +877,27 @@
 			</div>
 
 			<div class="text-muted-foreground flex flex-wrap items-center gap-2 text-sm">
+				{#if threaded}
+					<span
+						class="inline-flex shrink-0 items-center"
+						title="Discussion"
+						aria-label="Discussion"
+					>
+						<MessagesSquareIcon class="size-3.5" />
+					</span>
+				{:else if video}
+					<span
+						class="inline-flex shrink-0 items-center"
+						title="Video transcript"
+						aria-label="Video transcript"
+					>
+						<VideoIcon class="size-3.5" />
+					</span>
+				{:else}
+					<span class="inline-flex shrink-0 items-center" title="Article" aria-label="Article">
+						<FileTextIcon class="size-3.5" />
+					</span>
+				{/if}
 				{#if meta?.author}
 					<span>{meta.author}</span>
 					<span aria-hidden="true">·</span>

@@ -18,12 +18,12 @@ The frontend is a SvelteKit application (`frontend/`) compiled with `adapter-sta
 
 ## Library Views
 
-The library groups records by `source_type`: `'article'` (the default, also when the field is absent), `'comments'` for discussion threads, and `'audio'` for speech transcripts.
+The library groups records by `source_type`: `'article'` (the default, also when the field is absent), `'comments'` for discussion threads, and `'audio'` for video transcripts. The last value is what the server stores for a YouTube transcript; the UI presents it as a video.
 
 - A single "Add" button in the library header opens `AddArticleDialog`, which switches between a link to fetch and pasted raw text.
-- An audio transcript card shows a headphones icon labelled "Audio transcript" next to the discussion icon.
-- The `Audio` filter tab appears once the library holds a transcript; the filter group itself stays hidden while the library holds only articles. `Articles` excludes both threads and transcripts, and an active filter falls back to `All` when its last record disappears.
-- The reader needs no audio-specific handling: a transcript arrives as Markdown with chapter headings and `[MM:SS]` links, so it renders through the normal Markdown block parser and the timestamp links open YouTube at that second.
+- Every card carries its content kind next to the source domain: a file icon for an article, a comment icon for a discussion, and a video icon labelled "Video transcript" for a transcript.
+- The `Videos` filter tab appears once the library holds a transcript; the filter group itself stays hidden while the library holds only articles. Each tab has its own icon, `Articles` excludes both threads and transcripts, and an active filter falls back to `All` when its last record disappears.
+- The reader header repeats the content kind as an icon. It needs no video-specific handling: a transcript arrives as Markdown with chapter headings and `[MM:SS]` links, so it renders through the normal Markdown block parser and the timestamp links open YouTube at that second.
 
 ## Offline Storage and Sync
 

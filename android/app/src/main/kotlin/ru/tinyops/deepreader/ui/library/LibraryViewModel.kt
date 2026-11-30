@@ -17,8 +17,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.plus
 import ru.tinyops.deepreader.core.library.LibraryFilter
 import ru.tinyops.deepreader.core.library.filterLibrary
-import ru.tinyops.deepreader.core.library.isAudio
 import ru.tinyops.deepreader.core.library.isDiscussion
+import ru.tinyops.deepreader.core.library.isVideo
 import ru.tinyops.deepreader.core.library.readingProgressPercent
 import ru.tinyops.deepreader.core.library.sortLibrary
 import ru.tinyops.deepreader.core.model.ArticleMeta
@@ -87,10 +87,10 @@ data class LibraryUiState(
     /** Size of the unfiltered library, which separates the empty and filtered-empty states. */
     val totalCount: Int = 0,
     val filter: LibraryFilter = LibraryFilter.ALL,
-    /** The filter group only appears once the library holds a comment thread or an audio transcript. */
+    /** The filter group only appears once the library holds a comment thread or a video transcript. */
     val hasDiscussions: Boolean = false,
-    /** The library holds at least one transcribed audio source. */
-    val hasAudio: Boolean = false,
+    /** The library holds at least one video transcript. */
+    val hasVideo: Boolean = false,
     /** At least one article is still queued, fetching, or enriching. */
     val hasProcessingArticles: Boolean = false,
     /** Transcription jobs in flight or finished with a failure, newest first. */
@@ -474,9 +474,9 @@ internal fun buildLibraryState(
     val positionById = snapshot.progress.associate { it.articleId to it.position }
     val sorted = sortLibrary(snapshot.articles, readIds)
     val hasDiscussions = snapshot.articles.any(::isDiscussion)
-    val hasAudio = snapshot.articles.any(::isAudio)
+    val hasVideo = snapshot.articles.any(::isVideo)
     val hasProcessingArticles = snapshot.articles.any { it.status in ProcessingStatuses }
-    val effectiveFilter = effectiveLibraryFilter(snapshot.chrome.filter, hasDiscussions, hasAudio)
+    val effectiveFilter = effectiveLibraryFilter(snapshot.chrome.filter, hasDiscussions, hasVideo)
     val items = filterLibrary(sorted, effectiveFilter).map { article ->
         val progressPercent = positionById[article.id]?.let { position ->
             readingProgressPercent(position = position, tokenCount = article.tokenCount)
@@ -495,7 +495,9 @@ internal fun buildLibraryState(
     } else {
         emptyList()
     }
-    val visibleTranscriptionJobs = if (effectiveFilter == LibraryFilter.ALL || effectiveFilter == LibraryFilter.AUDIO) {
+    val visibleTranscriptionJobs = if (
+        effectiveFilter == LibraryFilter.ALL || effectiveFilter == LibraryFilter.VIDEOS
+    ) {
         transcriptionJobs
     } else {
         emptyList()
@@ -508,7 +510,7 @@ internal fun buildLibraryState(
         totalCount = snapshot.articles.size,
         filter = effectiveFilter,
         hasDiscussions = hasDiscussions,
-        hasAudio = hasAudio,
+        hasVideo = hasVideo,
         hasProcessingArticles = hasProcessingArticles,
         transcriptionJobs = visibleTranscriptionJobs,
         isAudioConfigured = isAudioConfigured,
@@ -527,24 +529,24 @@ internal fun buildLibraryState(
 
 /**
  * Resets a filter whose content type no longer exists, so removing the last
- * discussion or audio item never leaves the list stuck on an empty tab.
+ * discussion or video item never leaves the list stuck on an empty tab.
  */
 internal fun effectiveLibraryFilter(
     selected: LibraryFilter,
     hasDiscussions: Boolean,
-    hasAudio: Boolean
+    hasVideo: Boolean
 ): LibraryFilter = when (selected) {
     LibraryFilter.DISCUSSIONS -> if (hasDiscussions) selected else LibraryFilter.ALL
-    LibraryFilter.AUDIO -> if (hasAudio) selected else LibraryFilter.ALL
+    LibraryFilter.VIDEOS -> if (hasVideo) selected else LibraryFilter.ALL
     else -> selected
 }
 
 /** The filter tabs offered by the filter group, in display order. */
-internal fun availableLibraryFilters(hasDiscussions: Boolean, hasAudio: Boolean): List<LibraryFilter> = buildList {
+internal fun availableLibraryFilters(hasDiscussions: Boolean, hasVideo: Boolean): List<LibraryFilter> = buildList {
     add(LibraryFilter.ALL)
     add(LibraryFilter.ARTICLES)
     if (hasDiscussions) add(LibraryFilter.DISCUSSIONS)
-    if (hasAudio) add(LibraryFilter.AUDIO)
+    if (hasVideo) add(LibraryFilter.VIDEOS)
 }
 
 /** The server budget in server mode and the Room counter in standalone mode. */

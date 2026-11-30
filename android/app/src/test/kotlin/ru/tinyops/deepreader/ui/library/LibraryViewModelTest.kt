@@ -449,52 +449,52 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun surfacesAudioArticlesAndOffersTheAudioFilter() = runBlocking {
+    fun surfacesVideoArticlesAndOffersTheVideoFilter() = runBlocking {
         insert("article", createdAt = "2026-01-01T00:00:00Z")
         insert("video", createdAt = "2026-01-02T00:00:00Z", sourceType = SourceType.AUDIO)
 
-        val state = awaitState { it.hasAudio && it.items.size == 2 }
+        val state = awaitState { it.hasVideo && it.items.size == 2 }
         assertFalse(state.hasDiscussions)
         assertEquals(
-            listOf(LibraryFilter.ALL, LibraryFilter.ARTICLES, LibraryFilter.AUDIO),
-            availableLibraryFilters(hasDiscussions = false, hasAudio = true)
+            listOf(LibraryFilter.ALL, LibraryFilter.ARTICLES, LibraryFilter.VIDEOS),
+            availableLibraryFilters(hasDiscussions = false, hasVideo = true)
         )
 
-        viewModel.selectFilter(LibraryFilter.AUDIO)
-        val audio = awaitState { it.filter == LibraryFilter.AUDIO }
-        assertEquals(listOf("video"), audio.items.map { it.article.id })
+        viewModel.selectFilter(LibraryFilter.VIDEOS)
+        val videos = awaitState { it.filter == LibraryFilter.VIDEOS }
+        assertEquals(listOf("video"), videos.items.map { it.article.id })
     }
 
     @Test
-    fun resetsTheAudioFilterWhenTheLastAudioArticleIsRemoved() = runBlocking {
+    fun resetsTheVideoFilterWhenTheLastVideoArticleIsRemoved() = runBlocking {
         insert("video", createdAt = "2026-01-02T00:00:00Z", sourceType = SourceType.AUDIO)
-        awaitState { it.hasAudio }
+        awaitState { it.hasVideo }
 
-        viewModel.selectFilter(LibraryFilter.AUDIO)
-        assertEquals(LibraryFilter.AUDIO, awaitState { it.filter == LibraryFilter.AUDIO }.filter)
+        viewModel.selectFilter(LibraryFilter.VIDEOS)
+        assertEquals(LibraryFilter.VIDEOS, awaitState { it.filter == LibraryFilter.VIDEOS }.filter)
 
         viewModel.deleteArticleNow("video")
 
-        val state = awaitState { !it.hasAudio && it.filter == LibraryFilter.ALL }
+        val state = awaitState { !it.hasVideo && it.filter == LibraryFilter.ALL }
         assertTrue(state.items.isEmpty())
     }
 
     @Test
-    fun offersEveryContentTypeFilterWhenBothArePresent() = runBlocking {
+    fun offersEveryContentTypeFilterWhenAllArePresent() = runBlocking {
         insert("article", createdAt = "2026-01-01T00:00:00Z")
         insert("thread", createdAt = "2026-01-02T00:00:00Z", sourceType = SourceType.COMMENTS)
         insert("video", createdAt = "2026-01-03T00:00:00Z", sourceType = SourceType.AUDIO)
 
-        val state = awaitState { it.hasDiscussions && it.hasAudio }
+        val state = awaitState { it.hasDiscussions && it.hasVideo }
 
         assertEquals(
             listOf(
                 LibraryFilter.ALL,
                 LibraryFilter.ARTICLES,
                 LibraryFilter.DISCUSSIONS,
-                LibraryFilter.AUDIO
+                LibraryFilter.VIDEOS
             ),
-            availableLibraryFilters(state.hasDiscussions, state.hasAudio)
+            availableLibraryFilters(state.hasDiscussions, state.hasVideo)
         )
     }
 
@@ -543,7 +543,7 @@ class LibraryViewModelTest {
     }
 
     @Test
-    fun filtersTranscriptionJobsToAllAndAudioTabsOnly() = runBlocking {
+    fun filtersTranscriptionJobsToAllAndVideoTabsOnly() = runBlocking {
         insert("article", createdAt = "2026-01-01T00:00:00Z")
         insert("thread", createdAt = "2026-01-02T00:00:00Z", sourceType = SourceType.COMMENTS)
         insert("video", createdAt = "2026-01-03T00:00:00Z", sourceType = SourceType.AUDIO)
@@ -557,8 +557,8 @@ class LibraryViewModelTest {
         viewModel.selectFilter(LibraryFilter.DISCUSSIONS)
         assertTrue(awaitState { it.filter == LibraryFilter.DISCUSSIONS }.transcriptionJobs.isEmpty())
 
-        viewModel.selectFilter(LibraryFilter.AUDIO)
-        assertEquals(1, awaitState { it.filter == LibraryFilter.AUDIO }.transcriptionJobs.size)
+        viewModel.selectFilter(LibraryFilter.VIDEOS)
+        assertEquals(1, awaitState { it.filter == LibraryFilter.VIDEOS }.transcriptionJobs.size)
     }
 
     @Test

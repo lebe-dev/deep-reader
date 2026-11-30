@@ -156,29 +156,29 @@ class LibraryUtilsTest {
     }
 
     @Test
-    fun treatsOnlyAudioRecordsAsAudio() {
-        assertTrue(isAudio(meta("talk", sourceType = SourceType.AUDIO)))
-        assertFalse(isAudio(meta("article")))
-        assertFalse(isAudio(meta("thread", sourceType = SourceType.COMMENTS)))
+    fun treatsOnlyVideoRecordsAsVideos() {
+        assertTrue(isVideo(meta("video", sourceType = SourceType.AUDIO)))
+        assertFalse(isVideo(meta("article")))
+        assertFalse(isVideo(meta("thread", sourceType = SourceType.COMMENTS)))
     }
 
     @Test
-    fun keepsOnlyAudioForTheAudioFilter() {
+    fun keepsOnlyVideosForTheVideosFilter() {
         val items = listOf(
             meta("legacy"),
             meta("article"),
             meta("thread", sourceType = SourceType.COMMENTS),
-            meta("talk", sourceType = SourceType.AUDIO)
+            meta("video", sourceType = SourceType.AUDIO)
         )
-        assertEquals(listOf("talk"), filterLibrary(items, LibraryFilter.AUDIO).map { it.id })
+        assertEquals(listOf("video"), filterLibrary(items, LibraryFilter.VIDEOS).map { it.id })
     }
 
     @Test
-    fun keepsArticlesOutOfTheAudioFilterAndAudioOutOfTheArticlesFilter() {
-        val items = listOf(meta("article"), meta("talk", sourceType = SourceType.AUDIO))
+    fun keepsArticlesOutOfTheVideosFilterAndVideosOutOfTheArticlesFilter() {
+        val items = listOf(meta("article"), meta("video", sourceType = SourceType.AUDIO))
 
         assertEquals(listOf("article"), filterLibrary(items, LibraryFilter.ARTICLES).map { it.id })
-        assertEquals(listOf("talk"), filterLibrary(items, LibraryFilter.AUDIO).map { it.id })
+        assertEquals(listOf("video"), filterLibrary(items, LibraryFilter.VIDEOS).map { it.id })
     }
 
     @Test

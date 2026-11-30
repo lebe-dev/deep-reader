@@ -22,7 +22,7 @@ flowchart LR
 
 - **Backend**: Single Go binary (`cmd/server`) embedding the compiled frontend (`web/web.go`), using Fiber v3 for HTTP, SQLite (`modernc.org/sqlite` + `goose` migrations) for persistence, and background worker goroutines for content extraction and enrichment.
 - **Frontend**: SvelteKit static SPA (`frontend/`) with client-side IndexedDB caching (`Dexie`), an offline write outbox, delta synchronization, and a custom Service Worker.
-- **Android**: Native Kotlin and Jetpack Compose client (`android/`) that runs standalone on the device or against a Deep Reader server. Room holds the library in both modes; standalone mode ingests and enriches articles with on-device extractors and a direct OpenAI-compatible client, while server mode uses the shared HTTP API with an offline outbox and WorkManager sync. A YouTube link is transcribed on the device into an audio article with chapters and timestamp links.
+- **Android**: Native Kotlin and Jetpack Compose client (`android/`) that runs standalone on the device or against a Deep Reader server. Room holds the library in both modes; standalone mode ingests and enriches articles with on-device extractors and a direct OpenAI-compatible client, while server mode uses the shared HTTP API with an offline outbox and WorkManager sync. A YouTube link is transcribed on the device into a video transcript with chapters and timestamp links.
 - **iOS**: CapacitorJS shell (`frontend/ios/`) wrapping the same static frontend bundle and connecting to a remote Deep Reader server.
 
 ## Documents
