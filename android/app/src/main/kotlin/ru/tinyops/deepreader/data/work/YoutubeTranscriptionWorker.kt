@@ -50,6 +50,7 @@ import ru.tinyops.deepreader.data.sync.NetworkMonitor
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.telemetry.TelemetryArea
 import ru.tinyops.deepreader.telemetry.TelemetrySink
+import ru.tinyops.deepreader.telemetry.sanitizedError
 
 /**
  * Runs queued YouTube transcription jobs from probe to library handoff.
@@ -547,11 +548,6 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
             )
         }
     }
-
-    private fun sanitizedError(error: Throwable, operation: String): Throwable =
-        IllegalStateException("${error.javaClass.simpleName} at $operation").apply {
-            stackTrace = error.stackTrace
-        }
 
     private fun Throwable.isFatal(): Boolean = this is VirtualMachineError || this is ThreadDeath
 

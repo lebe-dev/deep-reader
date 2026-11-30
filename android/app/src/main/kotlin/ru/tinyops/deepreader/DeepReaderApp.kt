@@ -9,6 +9,7 @@ import coil3.PlatformContext
 import coil3.SingletonImageLoader
 import dagger.hilt.android.HiltAndroidApp
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
@@ -39,6 +40,7 @@ class DeepReaderApp : Application(), SingletonImageLoader.Factory, Configuration
     @ApplicationScope
     lateinit var applicationScope: CoroutineScope
 
+    @Suppress("TooGenericExceptionCaught")
     override fun onCreate() {
         super.onCreate()
         AppLog.initialize(this)
@@ -46,7 +48,13 @@ class DeepReaderApp : Application(), SingletonImageLoader.Factory, Configuration
         applicationScope.launch(Dispatchers.IO) { telemetryConsent.start() }
         syncTriggers.start(ProcessLifecycleOwner.get())
         applicationScope.launch(Dispatchers.IO) {
-            runCatching { transcriptionRepository.cleanupOrphanedCacheDirs() }
+            try {
+                transcriptionRepository.cleanupOrphanedCacheDirs()
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                AppLog.warn(TAG, "Transcription cache cleanup failed", error)
+            }
         }
     }
 

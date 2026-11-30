@@ -41,6 +41,7 @@ import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.local.LocalToServerMigrator
 import ru.tinyops.deepreader.data.local.ServerConnectService
 import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
@@ -55,6 +56,7 @@ import ru.tinyops.deepreader.data.repo.TranscriptionRepository
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncResult
 import ru.tinyops.deepreader.data.work.SyncWorkScheduler
+import ru.tinyops.deepreader.telemetry.SentryReporter
 import ru.tinyops.deepreader.telemetry.TelemetryConsent
 import ru.tinyops.deepreader.ui.components.utf8ByteCount
 import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
@@ -226,6 +228,7 @@ class SettingsViewModel @Inject constructor(
     private val backupImporter: BackupImporter,
     private val localProviders: LocalLlmProviderStore,
     private val telemetryConsent: TelemetryConsent,
+    private val telemetry: SentryReporter,
     serverToLocal: ServerToLocalMigrator,
     localToServer: LocalToServerMigrator,
     serverConnect: ServerConnectService
@@ -240,7 +243,8 @@ class SettingsViewModel @Inject constructor(
         database = database,
         serverToLocal = serverToLocal,
         localToServer = localToServer,
-        serverConnect = serverConnect
+        serverConnect = serverConnect,
+        telemetry = telemetry
     )
 
     /** Dialog state of the standalone and server switch flows. */
@@ -598,7 +602,8 @@ class SettingsViewModel @Inject constructor(
         if (articles.refreshPayload(id) is ArticleFetchResult.Ready) PayloadFetch.READY else PayloadFetch.RETRY
     } catch (_: ApiError.OfflineError) {
         PayloadFetch.OFFLINE
-    } catch (_: ApiError) {
+    } catch (error: ApiError) {
+        AppLog.warn(TAG, "Offline download step failed (${error.javaClass.simpleName})")
         PayloadFetch.RETRY
     }
 
@@ -646,11 +651,14 @@ class SettingsViewModel @Inject constructor(
         _state.update { it.copy(task = task) }
         try {
             block()
-        } catch (_: BackupFormatException) {
+        } catch (error: BackupFormatException) {
+            AppLog.warn(TAG, "Backup archive is not readable", error)
             _state.update { it.copy(notice = SettingsNotice.BackupNotReadable) }
-        } catch (_: IOException) {
+        } catch (error: IOException) {
+            AppLog.warn(TAG, "Backup document could not be read or written", error)
             _state.update { it.copy(notice = SettingsNotice.BackupFailed) }
-        } catch (_: SecurityException) {
+        } catch (error: SecurityException) {
+            AppLog.warn(TAG, "Backup document access was denied", error)
             _state.update { it.copy(notice = SettingsNotice.BackupFailed) }
         } finally {
             _state.update { it.copy(task = null, backupProgress = null) }
@@ -787,6 +795,10 @@ class SettingsViewModel @Inject constructor(
                 directory.deleteRecursively()
             }
         }
+    }
+
+    private companion object {
+        const val TAG = "Settings"
     }
 }
 

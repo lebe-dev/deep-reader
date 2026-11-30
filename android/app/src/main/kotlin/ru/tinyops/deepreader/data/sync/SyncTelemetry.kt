@@ -35,11 +35,11 @@ internal class SyncTelemetry(private val reporter: SyncErrorReporter) {
         reporter.capture(AREA_SYNC, error, mapOf("event" to EVENT_PULL) + httpStatus(error))
     }
 
-    fun reportPayloadPrefetch(articleId: String, error: Throwable) {
+    fun reportPayloadPrefetch(error: Throwable) {
         reporter.capture(
             AREA_SYNC,
             error,
-            mapOf("event" to EVENT_PAYLOAD_PREFETCH, "article_id" to articleId) + httpStatus(error)
+            mapOf("event" to EVENT_PAYLOAD_PREFETCH) + httpStatus(error)
         )
     }
 

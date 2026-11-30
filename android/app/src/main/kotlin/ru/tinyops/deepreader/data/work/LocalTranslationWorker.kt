@@ -25,7 +25,11 @@ import ru.tinyops.deepreader.data.db.toEntity
 import ru.tinyops.deepreader.data.db.toModel
 import ru.tinyops.deepreader.data.local.ChatCompletionsClient
 import ru.tinyops.deepreader.data.local.ChatError
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.repo.SettingsRepository
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.reportFailure
 
 /**
  * Resolves the saved words and phrases that are still waiting for a
@@ -44,13 +48,16 @@ class LocalTranslationWorker @AssistedInject constructor(
     private val pendingTranslations: PendingTranslationDao,
     private val vocabDao: VocabDao,
     private val chat: ChatCompletionsClient,
-    private val settingsRepository: SettingsRepository
+    private val settingsRepository: SettingsRepository,
+    private val telemetry: SentryReporter
 ) : CoroutineWorker(appContext, params) {
+    @Suppress("TooGenericExceptionCaught")
     override suspend fun doWork(): ListenableWorker.Result = try {
         if (drain()) ListenableWorker.Result.success() else ListenableWorker.Result.retry()
     } catch (cancellation: CancellationException) {
         throw cancellation
-    } catch (_: Exception) {
+    } catch (error: Exception) {
+        telemetry.reportFailure(TAG, TelemetryArea.VOCAB, EVENT_RUN, error)
         ListenableWorker.Result.retry()
     }
 
@@ -76,12 +83,14 @@ class LocalTranslationWorker @AssistedInject constructor(
         pendingTranslations.deleteById(row.id)
         Outcome.DONE
     } catch (_: ChatError.NoActiveProviderError) {
+        AppLog.debug(TAG, "Translation deferred: no provider is configured")
         Outcome.RETRY
     } catch (error: ChatError) {
         if (error.retryable) {
+            AppLog.debug(TAG, "Translation deferred (${error.javaClass.simpleName})")
             Outcome.RETRY
         } else {
-            recordPermanentFailure(row)
+            recordPermanentFailure(row, error)
             Outcome.DONE
         }
     }
@@ -112,14 +121,25 @@ class LocalTranslationWorker @AssistedInject constructor(
      * Counts a rejected attempt and drops the row once the limit is reached, so
      * one unsupported entry cannot block the queue forever.
      */
-    private suspend fun recordPermanentFailure(row: PendingTranslationEntity) {
+    private suspend fun recordPermanentFailure(row: PendingTranslationEntity, error: ChatError) {
         val attempts = row.attempts + 1
-        if (attempts >= MAX_ATTEMPTS) {
-            pendingTranslations.deleteById(row.id)
-        } else {
+        if (attempts < MAX_ATTEMPTS) {
+            AppLog.warn(TAG, "Translation rejected, retrying (${error.javaClass.simpleName})")
             pendingTranslations.incrementAttempts(row.id)
+            return
         }
+        telemetry.reportFailure(
+            TAG,
+            TelemetryArea.VOCAB,
+            EVENT_DROPPED,
+            error,
+            mapOf(KEY_KIND to row.kind, KEY_ATTEMPTS to attempts) + httpStatusOf(error)
+        )
+        pendingTranslations.deleteById(row.id)
     }
+
+    private fun httpStatusOf(error: ChatError): Map<String, Any> =
+        if (error is ChatError.ApiError) mapOf(KEY_HTTP_STATUS to error.statusCode) else emptyMap()
 
     private fun requestOf(row: PendingTranslationEntity): TranslateRequest = TranslateRequest(
         kind = row.kind.ifBlank { LookupKind.WORD },
@@ -136,7 +156,13 @@ class LocalTranslationWorker @AssistedInject constructor(
     private enum class Outcome { DONE, RETRY }
 
     private companion object {
+        const val TAG = "Translation"
         const val BATCH_SIZE = 20
         const val MAX_ATTEMPTS = 3
+        const val EVENT_RUN = "translation_run"
+        const val EVENT_DROPPED = "translation_dropped"
+        const val KEY_KIND = "kind"
+        const val KEY_ATTEMPTS = "attempts"
+        const val KEY_HTTP_STATUS = "http_status"
     }
 }

@@ -4,6 +4,7 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import dagger.hilt.android.lifecycle.HiltViewModel
 import javax.inject.Inject
+import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.flow.Flow
 import kotlinx.coroutines.flow.MutableSharedFlow
@@ -53,6 +54,9 @@ import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
 import ru.tinyops.deepreader.data.todayUtcDay
 import ru.tinyops.deepreader.data.truncateRawResponse
 import ru.tinyops.deepreader.data.work.LocalPipelineScheduler
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.reportFailure
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetStatus
 import ru.tinyops.deepreader.ui.components.markdownBudgetStatus
@@ -167,7 +171,8 @@ class LibraryViewModel @Inject constructor(
     private val localPipeline: LocalPipelineScheduler,
     private val devicePrefsStore: DevicePrefsStore,
     private val transcriptionRepository: TranscriptionRepository,
-    private val audioConfigStore: EncryptedAudioConfigStore
+    private val audioConfigStore: EncryptedAudioConfigStore,
+    private val telemetry: SentryReporter
 ) : ViewModel() {
     private val filter = MutableStateFlow(LibraryFilter.ALL)
     private val dismissal = MutableStateFlow<BannerDismissal?>(null)
@@ -266,8 +271,17 @@ class LibraryViewModel @Inject constructor(
         viewModelScope.launch { cancelTranscriptionNow(jobId) }
     }
 
+    @Suppress("TooGenericExceptionCaught")
     fun retryTranscription(jobId: String) {
-        viewModelScope.launch { retryTranscriptionNow(jobId) }
+        viewModelScope.launch {
+            try {
+                retryTranscriptionNow(jobId)
+            } catch (cancellation: CancellationException) {
+                throw cancellation
+            } catch (error: Exception) {
+                reportFailure(OPERATION_RETRY_TRANSCRIPTION, error)
+            }
+        }
     }
 
     fun dismissTranscription(jobId: String) {
@@ -382,7 +396,9 @@ class LibraryViewModel @Inject constructor(
     internal suspend fun addYouTubeNow(url: String) {
         val trimmed = url.trim()
         if (trimmed.isEmpty()) return
-        if (transcriptionRepository.enqueue(trimmed).isSuccess) {
+        transcriptionRepository.enqueue(trimmed).onFailure { error ->
+            reportFailure(OPERATION_ENQUEUE_TRANSCRIPTION, error)
+        }.onSuccess {
             _events.tryEmit(LibraryEvent.ScrollToTop)
         }
     }
@@ -418,8 +434,16 @@ class LibraryViewModel @Inject constructor(
 
     private suspend fun markdownUnitsUsed(): Int = database.markdownUsageDao().get(todayUtcDay())?.unitsUsed ?: 0
 
+    /** A failed queue write is invisible on screen, so it must at least reach the log and Sentry. */
+    private fun reportFailure(operation: String, error: Throwable) {
+        telemetry.reportFailure(TAG, TelemetryArea.AUDIO, operation, error)
+    }
+
     private companion object {
+        const val TAG = "Library"
         const val STOP_TIMEOUT_MS = 5_000L
+        const val OPERATION_ENQUEUE_TRANSCRIPTION = "enqueue_transcription"
+        const val OPERATION_RETRY_TRANSCRIPTION = "retry_transcription"
     }
 }
 

@@ -262,6 +262,32 @@ class SentryReporterTest {
     }
 
     @Test
+    fun httpInterceptorCollapsesUlidIdentifiers() {
+        val server = MockWebServer()
+        server.enqueue(MockResponse().setResponseCode(200))
+        server.start()
+        try {
+            val sink = RecordingSink()
+            val reporter = SentryReporter(config(), sink)
+            val client = OkHttpClient.Builder()
+                .addInterceptor(SentryOkHttpInterceptor(reporter))
+                .build()
+            val articleId = "01JZ8K3M5N7P9Q2R4S6T8V0WXB"
+            val request = okhttp3.Request.Builder()
+                .url(server.url("/api/articles/$articleId/progress"))
+                .build()
+
+            client.newCall(request).execute().close()
+
+            val breadcrumb = sink.breadcrumbs.single()
+            assertEquals("GET /api/articles/:id/progress", breadcrumb.message)
+            assertFalse(breadcrumb.message.contains(articleId))
+        } finally {
+            server.shutdown()
+        }
+    }
+
+    @Test
     fun httpInterceptorKeepsTransportFailuresAsBreadcrumbsOnly() {
         val sink = RecordingSink()
         val reporter = SentryReporter(config(), sink)

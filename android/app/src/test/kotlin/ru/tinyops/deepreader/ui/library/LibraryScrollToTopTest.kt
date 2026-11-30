@@ -44,6 +44,9 @@ import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.PassThroughCipher
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
+import ru.tinyops.deepreader.telemetry.NoOpTelemetrySink
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -103,7 +106,8 @@ class LibraryScrollToTopTest {
                 extractor = ScrollNoopExtractor(),
                 audioConfigStore = audioConfigStore
             ),
-            audioConfigStore = audioConfigStore
+            audioConfigStore = audioConfigStore,
+            telemetry = SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink)
         )
     }
 

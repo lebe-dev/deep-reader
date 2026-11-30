@@ -29,7 +29,7 @@ internal object SentrySdkSink : TelemetrySink {
     private const val TAG_AREA = "area"
 
     override fun captureException(error: Throwable, area: TelemetryArea, attributes: Map<String, Any>) {
-        val event = SentryEvent(error)
+        val event = SentryEvent(error).apply { level = SentryLevel.ERROR }
         attachContext(event, area, attributes)
         Sentry.captureEvent(event)
     }

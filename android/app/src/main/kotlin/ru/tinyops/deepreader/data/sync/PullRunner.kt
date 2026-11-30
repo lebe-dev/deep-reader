@@ -165,7 +165,7 @@ internal class PullRunner(
             }
             if (failure is ApiError.RateLimitedError) return SyncResult.RATE_LIMITED
             if (failure != null) {
-                telemetry.reportPayloadPrefetch(id, failure)
+                telemetry.reportPayloadPrefetch(failure)
                 continue
             }
             val result = fetched.getOrNull()

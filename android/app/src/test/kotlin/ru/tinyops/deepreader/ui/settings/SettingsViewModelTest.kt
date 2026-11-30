@@ -78,6 +78,9 @@ import ru.tinyops.deepreader.data.sync.articlePayloadJson
 import ru.tinyops.deepreader.data.sync.configJson
 import ru.tinyops.deepreader.data.sync.settingsJson
 import ru.tinyops.deepreader.di.NetworkModule
+import ru.tinyops.deepreader.telemetry.NoOpTelemetrySink
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
 import ru.tinyops.deepreader.telemetry.TelemetryConsent
 
 @RunWith(RobolectricTestRunner::class)
@@ -159,6 +162,7 @@ class SettingsViewModelTest {
             backupImporter = BackupImporter(database, devicePrefs, BackupLimits()),
             localProviders = localProviders,
             telemetryConsent = telemetryConsent,
+            telemetry = SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink),
             serverToLocal = ServerToLocalMigrator(
                 api = harness.api,
                 database = database,

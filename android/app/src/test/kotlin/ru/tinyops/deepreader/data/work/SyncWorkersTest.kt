@@ -27,6 +27,9 @@ import ru.tinyops.deepreader.data.sync.FakeLocalPipelineScheduler
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.configJson
+import ru.tinyops.deepreader.telemetry.NoOpTelemetrySink
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -121,18 +124,22 @@ private class WorkerFactoryDouble(
     private val engine: SyncEngine,
     private val database: DeepReaderDatabase
 ) : WorkerFactory() {
+    private val telemetry = SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink)
+
     override fun createWorker(
         appContext: Context,
         workerClassName: String,
         workerParameters: WorkerParameters
     ): ListenableWorker? = when (workerClassName) {
-        OutboxDrainWorker::class.java.name -> OutboxDrainWorker(appContext, workerParameters, engine)
+        OutboxDrainWorker::class.java.name ->
+            OutboxDrainWorker(appContext, workerParameters, engine, telemetry)
         PeriodicSyncWorker::class.java.name -> PeriodicSyncWorker(
             appContext,
             workerParameters,
             engine,
             database,
-            FakeLocalPipelineScheduler()
+            FakeLocalPipelineScheduler(),
+            telemetry
         )
         else -> null
     }

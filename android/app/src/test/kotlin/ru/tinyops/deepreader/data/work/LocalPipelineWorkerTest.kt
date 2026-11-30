@@ -76,6 +76,10 @@ import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.PassThroughCipher
 import ru.tinyops.deepreader.di.NetworkModule
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
+import ru.tinyops.deepreader.telemetry.TelemetrySink
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -95,6 +99,7 @@ class LocalPipelineWorkerTest {
     private lateinit var authStore: EncryptedAuthStore
     private lateinit var outboxWriter: OutboxWriter
     private lateinit var api: DeepReaderApi
+    private lateinit var telemetrySink: RecordingTelemetrySink
 
     private val threadServer = MockWebServer()
     private val markdownServer = MockWebServer()
@@ -128,6 +133,7 @@ class LocalPipelineWorkerTest {
         settings = SettingsRepository(database, OutboxWriter(database, FakeSyncWorkScheduler()), auth)
         outboxWriter = OutboxWriter(database, FakeSyncWorkScheduler())
         api = NetworkModule.provideDeepReaderApi(OkHttpClient(), DeepReaderJson)
+        telemetrySink = RecordingTelemetrySink()
 
         val client = OkHttpClient()
         val hackerNews = HackerNewsExtractor(client, DeepReaderJson)
@@ -295,6 +301,9 @@ class LocalPipelineWorkerTest {
         assertEquals(ArticleStatus.ENRICH_FAILED, failed.status)
         assertEquals("not json", failed.rawResponse)
         assertTrue(failed.error.isNotBlank())
+        val report = telemetrySink.captures.single { it.attributes["operation"] == "pipeline_article" }
+        assertEquals(TelemetryArea.WORK, report.area)
+        assertEquals(ArticleStatus.ENRICH_FAILED, report.attributes["status"])
         val partial = requireNotNull(database.articlePayloadDao().getById(ARTICLE_ID))
         assertEquals(1, requireNotNull(partial.enrichment).sentences.size)
         assertEquals(3, chatServer.requestCount)
@@ -468,7 +477,8 @@ class LocalPipelineWorkerTest {
                         notifications,
                         api,
                         authStore,
-                        outboxWriter
+                        outboxWriter,
+                        SentryReporter(TELEMETRY_CONFIG, telemetrySink)
                     )
                 } else {
                     null
@@ -620,11 +630,35 @@ class LocalPipelineWorkerTest {
         override val isPipelineRunning = MutableStateFlow(false)
     }
 
+    private class RecordingTelemetrySink : TelemetrySink {
+        data class Capture(
+            val area: TelemetryArea,
+            val error: Throwable,
+            val attributes: Map<String, Any>
+        )
+
+        val captures = mutableListOf<Capture>()
+
+        override fun captureException(error: Throwable, area: TelemetryArea, attributes: Map<String, Any>) {
+            captures += Capture(area, error, attributes)
+        }
+
+        override fun captureMessage(message: String, area: TelemetryArea, attributes: Map<String, Any>) = Unit
+
+        override fun addBreadcrumb(category: String, message: String, data: Map<String, Any>) = Unit
+    }
+
     private companion object {
         const val ARTICLE_ID = "a1"
         const val THREAD_URL = "https://news.ycombinator.com/item?id=42"
         const val TEST_MODEL = "test-model"
         const val CHUNK_TOKENS = 10
+
+        val TELEMETRY_CONFIG = TelemetryConfig(
+            dsn = "https://public@example.invalid/1",
+            environment = "test",
+            release = "test"
+        )
 
         const val PASTED_TEXT = "A compiler turns source text into a program. " +
             "The last stage emits instructions for the target machine."

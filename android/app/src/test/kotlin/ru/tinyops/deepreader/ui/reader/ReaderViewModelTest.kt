@@ -69,6 +69,9 @@ import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncHarness
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
 import ru.tinyops.deepreader.data.sync.testChatClient
+import ru.tinyops.deepreader.telemetry.NoOpTelemetrySink
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
 import ru.tinyops.deepreader.ui.words.MainDispatcherRule
 
 @RunWith(RobolectricTestRunner::class)
@@ -624,7 +627,8 @@ class ReaderViewModelTest {
             networkMonitor = networkMonitor,
             syncEngine = syncEngine,
             authStore = harness.authStore,
-            localProviders = localProviders
+            localProviders = localProviders,
+            telemetry = SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink)
         )
         backgroundScope.launch { viewModel.state.collect { } }
         backgroundScope.launch { viewModel.overlays.collect { } }

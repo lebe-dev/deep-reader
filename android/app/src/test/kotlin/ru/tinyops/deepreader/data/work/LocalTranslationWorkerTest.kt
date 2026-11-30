@@ -50,6 +50,10 @@ import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.PassThroughCipher
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
+import ru.tinyops.deepreader.telemetry.TelemetrySink
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -63,6 +67,7 @@ class LocalTranslationWorkerTest {
     private lateinit var chat: ChatCompletionsClient
     private lateinit var settings: SettingsRepository
     private lateinit var provider: LlmProvider
+    private lateinit var telemetrySink: RecordingTelemetrySink
 
     private val chatServer = MockWebServer()
 
@@ -86,6 +91,7 @@ class LocalTranslationWorkerTest {
             createEncryptedAuthDataStore(File(tempFolder.root, "auth.bin"), PassThroughCipher, scope)
         )
         settings = SettingsRepository(database, OutboxWriter(database, FakeSyncWorkScheduler()), auth)
+        telemetrySink = RecordingTelemetrySink()
         runBlocking {
             provider = providerStore.create(
                 LlmProviderCreateRequest(
@@ -161,6 +167,10 @@ class LocalTranslationWorkerTest {
         assertEquals("", entry.latestTranslation)
         assertEquals(2, entry.count)
         assertEquals(3, chatServer.requestCount)
+        assertEquals(1, telemetrySink.captures.size)
+        assertEquals(TelemetryArea.VOCAB, telemetrySink.captures.single().area)
+        assertEquals("word", telemetrySink.captures.single().attributes["kind"])
+        assertEquals(3, telemetrySink.captures.single().attributes["attempts"])
     }
 
     private fun worker(): LocalTranslationWorker = TestListenableWorkerBuilder<LocalTranslationWorker>(
@@ -179,7 +189,8 @@ class LocalTranslationWorkerTest {
                         database.pendingTranslationDao(),
                         database.vocabDao(),
                         chat,
-                        settings
+                        settings,
+                        SentryReporter(TELEMETRY_CONFIG, telemetrySink)
                     )
                 } else {
                     null
@@ -250,10 +261,34 @@ class LocalTranslationWorkerTest {
             }.toString()
         )
 
+    private class RecordingTelemetrySink : TelemetrySink {
+        data class Capture(
+            val area: TelemetryArea,
+            val error: Throwable,
+            val attributes: Map<String, Any>
+        )
+
+        val captures = mutableListOf<Capture>()
+
+        override fun captureException(error: Throwable, area: TelemetryArea, attributes: Map<String, Any>) {
+            captures += Capture(area, error, attributes)
+        }
+
+        override fun captureMessage(message: String, area: TelemetryArea, attributes: Map<String, Any>) = Unit
+
+        override fun addBreadcrumb(category: String, message: String, data: Map<String, Any>) = Unit
+    }
+
     private companion object {
         const val ENTRY_KEY = "word:ru:run"
         const val TRANSLATION = "бежать"
         const val CONTEXT = "They were running late for the train."
         const val TEST_MODEL = "test-model"
+
+        val TELEMETRY_CONFIG = TelemetryConfig(
+            dsn = "https://public@example.invalid/1",
+            environment = "test",
+            release = "test"
+        )
     }
 }

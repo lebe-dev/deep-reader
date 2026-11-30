@@ -64,6 +64,9 @@ import ru.tinyops.deepreader.data.sync.SyncStatusMonitor
 import ru.tinyops.deepreader.data.sync.articleMetaEntity
 import ru.tinyops.deepreader.data.sync.articlePayloadEntity
 import ru.tinyops.deepreader.data.sync.configJson
+import ru.tinyops.deepreader.telemetry.NoOpTelemetrySink
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryConfig
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetLevel
 
 @RunWith(RobolectricTestRunner::class)
@@ -130,7 +133,8 @@ class LibraryViewModelTest {
                 extractor = NoopTranscriptionExtractor(),
                 audioConfigStore = audioConfigStore
             ),
-            audioConfigStore = audioConfigStore
+            audioConfigStore = audioConfigStore,
+            telemetry = SentryReporter(TelemetryConfig.disabled(), NoOpTelemetrySink)
         )
     }
 

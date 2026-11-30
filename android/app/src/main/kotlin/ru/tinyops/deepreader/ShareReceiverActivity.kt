@@ -56,6 +56,9 @@ import ru.tinyops.deepreader.data.share.ShareMode
 import ru.tinyops.deepreader.data.share.SharePayload
 import ru.tinyops.deepreader.data.share.SharePayloadParser
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.reportFailure
 import ru.tinyops.deepreader.ui.components.ExpressiveButtonGroup
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.navigation.DeepLink
@@ -89,6 +92,9 @@ class ShareReceiverActivity : ComponentActivity() {
 
     @Inject
     lateinit var networkMonitor: NetworkMonitor
+
+    @Inject
+    lateinit var telemetry: SentryReporter
 
     private var authCheck by mutableStateOf<AuthCheck>(AuthCheck.Checking)
 
@@ -137,6 +143,15 @@ class ShareReceiverActivity : ComponentActivity() {
                     ShareMode.YOUTUBE -> Unit
                 }
             }
+            queued.exceptionOrNull()?.let { error ->
+                telemetry.reportFailure(
+                    TAG,
+                    TelemetryArea.UI,
+                    EVENT_SAVE,
+                    error,
+                    mapOf(KEY_MODE to payload.mode.name.lowercase())
+                )
+            }
             val message = when {
                 queued.isFailure -> R.string.share_save_failed
                 local && networkMonitor.isOnline.value -> R.string.share_saved_local
@@ -153,6 +168,9 @@ class ShareReceiverActivity : ComponentActivity() {
         lifecycleScope.launch {
             val queued = runCatching {
                 transcriptionRepository.enqueue(payload.url, initialTitle = payload.title).getOrThrow()
+            }
+            queued.exceptionOrNull()?.let { error ->
+                telemetry.reportFailure(TAG, TelemetryArea.AUDIO, EVENT_ENQUEUE, error)
             }
             val message = when {
                 queued.isFailure -> R.string.share_youtube_failed
@@ -180,6 +198,13 @@ class ShareReceiverActivity : ComponentActivity() {
                 .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK or Intent.FLAG_ACTIVITY_CLEAR_TOP)
         )
         finish()
+    }
+
+    private companion object {
+        const val TAG = "Share"
+        const val EVENT_SAVE = "share_save"
+        const val EVENT_ENQUEUE = "share_enqueue"
+        const val KEY_MODE = "mode"
     }
 }
 

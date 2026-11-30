@@ -15,6 +15,7 @@ import kotlinx.coroutines.flow.filter
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
@@ -121,6 +122,7 @@ class SyncTriggers @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
+            AppLog.warn(TAG, "Local pipeline scheduling failed", error)
             errorReporter.capture(AREA_LOCAL, error)
         }
     }
@@ -134,6 +136,7 @@ class SyncTriggers @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
+            AppLog.warn(TAG, "Sync trigger failed", error)
             errorReporter.capture(AREA_SYNC, error)
         }
     }
@@ -148,6 +151,7 @@ class SyncTriggers @Inject constructor(
         } catch (error: CancellationException) {
             throw error
         } catch (error: Throwable) {
+            AppLog.warn(TAG, "Local pipeline scheduling failed", error)
             errorReporter.capture(AREA_LOCAL, error)
         }
     }
@@ -164,8 +168,11 @@ class SyncTriggers @Inject constructor(
     }
 
     private companion object {
+        const val TAG = "Sync"
         const val AREA_SYNC = "sync"
-        const val AREA_LOCAL = "local_pipeline"
+
+        /** Scheduling runs the on-device pipeline, so it reports under the `work` area. */
+        const val AREA_LOCAL = "work"
         const val FOREGROUND_SYNC_COOLDOWN_MS = 60_000L
     }
 }

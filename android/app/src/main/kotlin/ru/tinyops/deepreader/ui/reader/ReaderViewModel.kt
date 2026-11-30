@@ -58,6 +58,9 @@ import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.repo.VocabRepository
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
 import ru.tinyops.deepreader.data.sync.SyncEngine
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.reportFailure
 
 /** What the reader is showing while the cached payload is still missing. */
 sealed interface ReaderLoad {
@@ -147,7 +150,8 @@ class ReaderViewModel @Inject constructor(
     private val networkMonitor: NetworkMonitor,
     private val syncEngine: SyncEngine,
     authStore: EncryptedAuthStore,
-    localProviders: LocalLlmProviderStore
+    localProviders: LocalLlmProviderStore,
+    private val telemetry: SentryReporter
 ) : ViewModel() {
     private val articleId: String = checkNotNull(savedStateHandle.get<String>(ARTICLE_ID_ARG))
 
@@ -502,12 +506,19 @@ class ReaderViewModel @Inject constructor(
         } catch (error: ApiError.OfflineError) {
             loadStatus.value = ReaderLoad.Offline
         } catch (error: ApiError) {
+            reportLoadFailure(error)
             loadStatus.value = ReaderLoad.Failed(error.message)
         } catch (error: CancellationException) {
             throw error
         } catch (error: Exception) {
+            reportLoadFailure(error)
             loadStatus.value = ReaderLoad.Failed(error.message)
         }
+    }
+
+    /** Records a load that failed for a reason other than being offline. */
+    private fun reportLoadFailure(error: Throwable) {
+        telemetry.reportFailure(TAG, TelemetryArea.READER, OPERATION_LOAD_ARTICLE, error)
     }
 
     /** Keeps the processing screen live when the cache is readable but stale. */
@@ -891,6 +902,8 @@ class ReaderViewModel @Inject constructor(
         /** Navigation argument holding the article id. */
         const val ARTICLE_ID_ARG = "articleId"
 
+        private const val TAG = "Reader"
+        private const val OPERATION_LOAD_ARTICLE = "load_article"
         private const val STOP_TIMEOUT_MS = 5_000L
         private const val PROGRESS_DEBOUNCE_MS = 2_000L
         private const val POLL_INTERVAL_MS = 4_000L

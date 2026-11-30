@@ -7,8 +7,12 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import kotlin.coroutines.cancellation.CancellationException
 import ru.tinyops.deepreader.data.sync.SyncEngine
 import ru.tinyops.deepreader.data.sync.SyncResult
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.reportFailure
 
 /**
  * Drains the outbox as soon as the network is available.
@@ -21,9 +25,24 @@ import ru.tinyops.deepreader.data.sync.SyncResult
 class OutboxDrainWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
-    private val syncEngine: SyncEngine
+    private val syncEngine: SyncEngine,
+    private val telemetry: SentryReporter
 ) : CoroutineWorker(appContext, params) {
-    override suspend fun doWork(): ListenableWorker.Result = syncEngine.sync().toWorkerResult()
+    @Suppress("TooGenericExceptionCaught")
+    override suspend fun doWork(): ListenableWorker.Result = try {
+        syncEngine.sync().toWorkerResult()
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (error: Exception) {
+        // WorkManager swallows a thrown worker exception, so report it before retrying.
+        telemetry.reportFailure(TAG, TelemetryArea.SYNC, OPERATION, error)
+        ListenableWorker.Result.retry()
+    }
+
+    private companion object {
+        const val TAG = "Sync"
+        const val OPERATION = "outbox_drain"
+    }
 }
 
 /** Maps a sync outcome to the WorkManager result it deserves. */

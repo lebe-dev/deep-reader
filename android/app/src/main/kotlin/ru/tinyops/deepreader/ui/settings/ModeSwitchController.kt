@@ -14,6 +14,10 @@ import ru.tinyops.deepreader.data.local.CandidateSession
 import ru.tinyops.deepreader.data.local.LocalToServerMigrator
 import ru.tinyops.deepreader.data.local.ServerConnectService
 import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
+import ru.tinyops.deepreader.data.log.AppLog
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.reportFailure
 import ru.tinyops.deepreader.ui.connect.ConnectError
 import ru.tinyops.deepreader.ui.connect.normalizeServerUrl
 import ru.tinyops.deepreader.ui.connect.toConnectError
@@ -103,7 +107,8 @@ class ModeSwitchController(
     private val database: DeepReaderDatabase,
     private val serverToLocal: ServerToLocalMigrator,
     private val localToServer: LocalToServerMigrator,
-    private val serverConnect: ServerConnectService
+    private val serverConnect: ServerConnectService,
+    private val telemetry: SentryReporter
 ) {
     private val _state = MutableStateFlow<ModeSwitchState>(ModeSwitchState.Hidden)
     val state: StateFlow<ModeSwitchState> = _state.asStateFlow()
@@ -143,7 +148,8 @@ class ModeSwitchController(
                 serverToLocal.preflight()
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: ApiError) {
+            } catch (error: ApiError) {
+                reportFailure(OPERATION_DISCONNECT_PREFLIGHT, error)
                 _state.value = ModeSwitchState.Result(ModeSwitchOutcome.Failed)
                 return@launch
             }
@@ -167,7 +173,8 @@ class ModeSwitchController(
                 ) { message -> _state.value = ModeSwitchState.Working(message) }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: ApiError) {
+            } catch (error: ApiError) {
+                reportFailure(OPERATION_DISCONNECT, error)
                 _state.value = ModeSwitchState.Result(ModeSwitchOutcome.Failed)
                 return@launch
             }
@@ -261,11 +268,14 @@ class ModeSwitchController(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: ApiError) {
+            } catch (error: ApiError) {
+                reportFailure(OPERATION_MERGE, error)
                 _state.value = ModeSwitchState.Result(ModeSwitchOutcome.Failed)
                 return@launch
             }
-            _state.value = ModeSwitchState.Result(report.toOutcome(overwriteSettings))
+            val outcome = report.toOutcome(overwriteSettings)
+            reportIncompleteMigration(outcome)
+            _state.value = ModeSwitchState.Result(outcome)
         }
     }
 
@@ -280,7 +290,8 @@ class ModeSwitchController(
                 }
             } catch (error: CancellationException) {
                 throw error
-            } catch (_: ApiError) {
+            } catch (error: ApiError) {
+                reportFailure(OPERATION_START_FRESH, error)
                 _state.value = ModeSwitchState.Result(ModeSwitchOutcome.Failed)
                 return@launch
             }
@@ -314,6 +325,33 @@ class ModeSwitchController(
         _state.value = transform(current)
     }
 
+    /** Logs and reports a step that stopped the flow, so support can see the cause. */
+    private fun reportFailure(operation: String, error: ApiError) {
+        val attributes = when (error) {
+            is ApiError.UnauthorizedError -> mapOf(KEY_HTTP_STATUS to HTTP_UNAUTHORIZED)
+            is ApiError.RateLimitedError -> mapOf(KEY_HTTP_STATUS to HTTP_TOO_MANY_REQUESTS)
+            is ApiError.ClientError -> mapOf(KEY_HTTP_STATUS to error.status)
+            is ApiError.ServerError -> mapOf(KEY_HTTP_STATUS to error.status)
+            is ApiError.OfflineError -> emptyMap()
+        }
+        telemetry.reportFailure(TAG, TelemetryArea.SYNC, operation, error, attributes)
+    }
+
+    /** A partly uploaded library is not an exception, but it is still worth a report. */
+    private fun reportIncompleteMigration(outcome: ModeSwitchOutcome) {
+        if (outcome !is ModeSwitchOutcome.Incomplete) return
+        AppLog.warn(TAG, "Server migration left ${outcome.articlesFailed} article(s) unuploaded")
+        telemetry.captureWarning(
+            TelemetryArea.SYNC.tag,
+            "Server migration incomplete",
+            mapOf(
+                KEY_OPERATION to OPERATION_MERGE,
+                KEY_ARTICLES_FAILED to outcome.articlesFailed,
+                KEY_VOCAB_FAILED to outcome.vocabFailed
+            )
+        )
+    }
+
     private fun ApiError.toCredentialsError(): ConnectError = when (this) {
         is ApiError.UnauthorizedError, is ApiError.ClientError -> ConnectError.Credentials
         else -> toConnectError()
@@ -330,5 +368,19 @@ class ModeSwitchController(
             vocabFailed = vocabFailed
         )
         else -> ModeSwitchOutcome.Failed
+    }
+
+    private companion object {
+        const val TAG = "ModeSwitch"
+        const val KEY_HTTP_STATUS = "http_status"
+        const val KEY_OPERATION = "operation"
+        const val KEY_ARTICLES_FAILED = "articles_failed"
+        const val KEY_VOCAB_FAILED = "vocab_failed"
+        const val HTTP_UNAUTHORIZED = 401
+        const val HTTP_TOO_MANY_REQUESTS = 429
+        const val OPERATION_DISCONNECT_PREFLIGHT = "disconnect_preflight"
+        const val OPERATION_DISCONNECT = "disconnect"
+        const val OPERATION_MERGE = "migrate_to_server"
+        const val OPERATION_START_FRESH = "replace_with_server"
     }
 }

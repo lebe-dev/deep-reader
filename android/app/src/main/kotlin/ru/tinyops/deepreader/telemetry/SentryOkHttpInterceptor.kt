@@ -50,10 +50,11 @@ class SentryOkHttpInterceptor @Inject constructor(
         return normalized.take(MAX_PATH_LENGTH)
     }
 
-    /** Numeric, UUID, and long opaque identifiers carry no meaning in a breadcrumb. */
+    /** Numeric, UUID, ULID, and long opaque identifiers carry no meaning in a breadcrumb. */
     private fun isVolatileSegment(segment: String): Boolean = segment.isNotEmpty() && (
         segment.all(Char::isDigit) ||
             UUID_PATTERN.matches(segment) ||
+            ULID_PATTERN.matches(segment) ||
             segment.length > MAX_LITERAL_SEGMENT_LENGTH
         )
 
@@ -66,5 +67,8 @@ class SentryOkHttpInterceptor @Inject constructor(
         const val MAX_PATH_LENGTH = 120
         const val MAX_LITERAL_SEGMENT_LENGTH = 40
         val UUID_PATTERN = Regex("""[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}""")
+
+        /** Article and vocabulary records are ULIDs, so the path must not reveal them. */
+        val ULID_PATTERN = Regex("""[0-9A-HJKMNP-TV-Z]{26}""")
     }
 }

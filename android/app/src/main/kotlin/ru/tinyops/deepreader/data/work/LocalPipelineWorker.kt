@@ -69,6 +69,9 @@ import ru.tinyops.deepreader.data.prefs.isLocalMode
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.truncateRawResponse
+import ru.tinyops.deepreader.telemetry.SentryReporter
+import ru.tinyops.deepreader.telemetry.TelemetryArea
+import ru.tinyops.deepreader.telemetry.reportFailure
 
 /**
  * Runs the on-device fetch and enrichment pipeline for the queued articles.
@@ -99,7 +102,8 @@ class LocalPipelineWorker @AssistedInject constructor(
     private val notifications: LocalPipelineNotifications,
     private val api: DeepReaderApi,
     private val authStore: EncryptedAuthStore,
-    private val outboxWriter: OutboxWriter
+    private val outboxWriter: OutboxWriter,
+    private val telemetry: SentryReporter
 ) : CoroutineWorker(appContext, params) {
     @Suppress("TooGenericExceptionCaught")
     override suspend fun doWork(): ListenableWorker.Result = try {
@@ -109,7 +113,7 @@ class LocalPipelineWorker @AssistedInject constructor(
         throw cancellation
     } catch (error: Exception) {
         // The article states stay resumable, so a retry continues where this run stopped.
-        AppLog.error(TAG, "Pipeline run failed", error)
+        telemetry.reportFailure(TAG, TelemetryArea.WORK, EVENT_RUN, error)
         ListenableWorker.Result.retry()
     }
 
@@ -303,9 +307,13 @@ class LocalPipelineWorker @AssistedInject constructor(
             try {
                 return chat.normalize(title, text, settings).value
             } catch (error: ChatError) {
-                if (!error.retryable) return text
+                if (!error.retryable) {
+                    AppLog.warn(TAG, "Normalization skipped (${error.javaClass.simpleName})")
+                    return text
+                }
             }
         }
+        AppLog.warn(TAG, "Normalization skipped after retries were exhausted")
         return text
     }
 
@@ -376,6 +384,7 @@ class LocalPipelineWorker @AssistedInject constructor(
             throw cancellation
         } catch (_: Exception) {
             // Prefetching is best effort and never fails article processing.
+            AppLog.debug(TAG, "Image prefetch failed")
         }
     }
 
@@ -483,9 +492,13 @@ class LocalPipelineWorker @AssistedInject constructor(
                 if (summary.isNotBlank()) saveSummary(article.id, summary)
                 return summary
             } catch (error: ChatError) {
-                if (!error.retryable) return ""
+                if (!error.retryable) {
+                    AppLog.warn(TAG, "Summary skipped (${error.javaClass.simpleName})")
+                    return ""
+                }
             }
         }
+        AppLog.warn(TAG, "Summary skipped after retries were exhausted")
         return ""
     }
 
@@ -737,7 +750,13 @@ class LocalPipelineWorker @AssistedInject constructor(
 
     private suspend fun failArticle(articleId: String, status: String, error: Throwable) {
         val message = error.message.orEmpty().ifBlank { error.javaClass.simpleName }
-        AppLog.error(TAG, "Article $articleId failed with $status: $message", error)
+        telemetry.reportFailure(
+            TAG,
+            TelemetryArea.WORK,
+            EVENT_ARTICLE_FAILED,
+            error,
+            mapOf(KEY_STATUS to status) + httpStatusOf(error)
+        )
         val raw = rawResponseOf(error)
         val timestamp = nowIsoTimestamp()
         database.withTransaction {
@@ -793,6 +812,25 @@ class LocalPipelineWorker @AssistedInject constructor(
     private fun urlHashOf(url: String): String = runCatching {
         UrlNormalizer.urlHash(UrlNormalizer.normalizeUrl(url))
     }.getOrDefault("")
+
+    /** HTTP status of a provider or server failure, when the cause chain carries one. */
+    private fun httpStatusOf(error: Throwable): Map<String, Any> {
+        var current: Throwable? = error
+        while (current != null) {
+            val failure = current
+            val status = when (failure) {
+                is ChatError.ApiError -> failure.statusCode
+                is ApiError.UnauthorizedError -> HTTP_UNAUTHORIZED
+                is ApiError.RateLimitedError -> HTTP_TOO_MANY_REQUESTS
+                is ApiError.ClientError -> failure.status
+                is ApiError.ServerError -> failure.status
+                else -> null
+            }
+            if (status != null) return mapOf(KEY_HTTP_STATUS to status)
+            current = failure.cause
+        }
+        return emptyMap()
+    }
 
     private fun rawResponseOf(error: Throwable): String {
         val raw = when (error) {
@@ -863,6 +901,12 @@ class LocalPipelineWorker @AssistedInject constructor(
         const val MAX_BACKOFF_SHIFT = 5
         const val HTTP_NOT_FOUND = 404
         const val HTTP_METHOD_NOT_ALLOWED = 405
+        const val HTTP_UNAUTHORIZED = 401
+        const val HTTP_TOO_MANY_REQUESTS = 429
+        const val EVENT_RUN = "pipeline_run"
+        const val EVENT_ARTICLE_FAILED = "pipeline_article"
+        const val KEY_STATUS = "status"
+        const val KEY_HTTP_STATUS = "http_status"
     }
 }
 
