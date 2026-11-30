@@ -122,11 +122,15 @@ class ReaderViewModelTest {
         settingsRepository = SettingsRepository(database, outboxWriter, harness.authStore)
         val chat = testChatClient(database, tempFolder.root, scope)
         pipelineScheduler = FakeLocalPipelineScheduler()
+        devicePrefs = DevicePrefsStore(
+            createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
+        )
         articleRepository = ArticleRepository(
             database,
             harness.api,
             outboxWriter,
             harness.authStore,
+            devicePrefs,
             pipelineScheduler
         )
         vocabRepository = VocabRepository(
@@ -137,9 +141,6 @@ class ReaderViewModelTest {
             settingsRepository,
             chat,
             FakeLocalPipelineScheduler()
-        )
-        devicePrefs = DevicePrefsStore(
-            createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
         )
         localProviders = LocalLlmProviderStore(
             database.localProviderDao(),

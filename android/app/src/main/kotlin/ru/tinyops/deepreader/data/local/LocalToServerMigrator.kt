@@ -132,9 +132,16 @@ class ImportUploadStrategy @Inject constructor(
 }
 
 /** Builds the import body, or null when the local payload cannot seed one. */
-internal fun importRequest(meta: ArticleMetaEntity, payload: ArticlePayloadEntity): ImportArticleRequest? {
+internal fun importRequest(
+    meta: ArticleMetaEntity,
+    payload: ArticlePayloadEntity,
+    id: String = "",
+    includeEnrichment: Boolean = true
+): ImportArticleRequest? {
     if (payload.originalText.isBlank() || payload.tokens.isEmpty()) return null
+    val enrichment = payload.enrichment.takeIf { includeEnrichment }
     return ImportArticleRequest(
+        id = id,
         sourceUrl = meta.sourceUrl,
         title = payload.title.ifBlank { meta.title },
         author = payload.author.ifBlank { meta.author },
@@ -144,14 +151,15 @@ internal fun importRequest(meta: ArticleMetaEntity, payload: ArticlePayloadEntit
         contentFormat = payload.contentFormat,
         originalText = payload.originalText,
         tokens = payload.tokens,
-        enrichment = payload.enrichment,
-        enrichmentVersion = payload.enrichmentVersion,
-        enrichmentCoverage = payload.enrichmentCoverage,
-        summary = payload.summary.ifBlank { meta.summary },
-        llmModel = payload.llmModel.ifBlank { meta.llmModel },
+        enrichment = enrichment,
+        normalize = !includeEnrichment,
+        enrichmentVersion = if (enrichment != null) payload.enrichmentVersion else 0,
+        enrichmentCoverage = if (enrichment != null) payload.enrichmentCoverage else 0.0,
+        summary = if (enrichment != null) payload.summary.ifBlank { meta.summary } else "",
+        llmModel = if (enrichment != null) payload.llmModel.ifBlank { meta.llmModel } else "",
         pinned = meta.pinned,
         createdAt = meta.createdAt,
-        enrichedAt = meta.enrichedAt
+        enrichedAt = if (enrichment != null) meta.enrichedAt else null
     )
 }
 

@@ -34,6 +34,18 @@ sealed interface OutboxPayload {
         @SerialName("source_type") val sourceType: String = ""
     ) : OutboxPayload
 
+    /**
+     * Uploads an article this device already fetched, and optionally enriched,
+     * through the import endpoint. The body is rebuilt from Room at drain time
+     * so the outbox does not duplicate a large article.
+     */
+    @Serializable
+    @SerialName("import_article")
+    data class ImportArticle(
+        @SerialName("article_id") val articleId: String,
+        val enriched: Boolean
+    ) : OutboxPayload
+
     @Serializable
     @SerialName("delete_article")
     data class DeleteArticle(val id: String) : OutboxPayload
@@ -139,3 +151,7 @@ object OutboxPayloads {
 
     fun decode(json: String): OutboxPayload = DeepReaderJson.decodeFromString(json)
 }
+
+/** Decodes an import entry's body, for callers that only need its article id. */
+fun OutboxEntity.decodeImportPayload(): OutboxPayload.ImportArticle =
+    OutboxPayloads.decode(payloadJson) as OutboxPayload.ImportArticle

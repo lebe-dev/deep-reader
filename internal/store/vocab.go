@@ -373,7 +373,7 @@ func (s *SQLite) ListArticlesForLemmaBackfill(ctx context.Context, version, limi
 	// Same column list and order as ListWork, so scanArticleRow applies.
 	const q = `SELECT id, source_url, url_hash, title, author, source_domain, lang,
                       original_text, content_format, source_type, tokens, summary, status, enrichment_version, error,
-                      created_at, enriched_at, updated_at, pinned, llm_model
+                      created_at, enriched_at, updated_at, pinned, llm_model, needs_normalization
                FROM articles
                WHERE lemma_version < ? AND tokens != '' AND tokens != 'null'
                ORDER BY created_at ASC LIMIT ?`

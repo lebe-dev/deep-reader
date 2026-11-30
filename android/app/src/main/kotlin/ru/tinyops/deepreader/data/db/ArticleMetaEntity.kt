@@ -43,5 +43,7 @@ data class ArticleMetaEntity(
     @ColumnInfo(name = "url_hash", defaultValue = "''") val urlHash: String = "",
     @ColumnInfo(name = "updated_at", defaultValue = "''") val updatedAt: String = "",
     @ColumnInfo(name = "raw_response", defaultValue = "''") val rawResponse: String = "",
-    @ColumnInfo(name = "retry_stage", defaultValue = "''") val retryStage: String = ""
+    @ColumnInfo(name = "retry_stage", defaultValue = "''") val retryStage: String = "",
+    /** Local-only routing marker, see [LocalPipelineMode]. */
+    @ColumnInfo(name = "local_pipeline", defaultValue = "''") val localPipeline: String = ""
 )

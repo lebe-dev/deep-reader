@@ -124,7 +124,10 @@ class YoutubeTranscriptionWorkerTest {
         syncScheduler = FakeSyncWorkScheduler()
         localScheduler = FakeLocalPipelineScheduler()
         outboxWriter = OutboxWriter(database, syncScheduler)
-        articleRepository = ArticleRepository(database, api, outboxWriter, authStore, localScheduler)
+        val articlePrefs = DevicePrefsStore(
+            createDevicePreferencesDataStore(File(tempFolder.root, "article-device.preferences_pb"), scope)
+        )
+        articleRepository = ArticleRepository(database, api, outboxWriter, authStore, articlePrefs, localScheduler)
         network = FakeNetworkMonitor(online = false)
         syncEngine = SyncEngine(
             api,

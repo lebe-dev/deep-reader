@@ -9,19 +9,23 @@ import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.safeApiCall
 import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.StageTarget
 
 /**
- * Model provider profiles, routed by the current operation mode.
+ * Model provider profiles, routed by the active processing target.
  *
- * Standalone mode reads and writes the on-device profile table, so provider
- * editing works offline. Server mode keeps the calls online-only: keys never
+ * Standalone mode and a server install that processes new content on the
+ * device both read and write the on-device profile table, so provider editing
+ * works offline. Server processing keeps the calls online-only: keys never
  * enter the outbox, so a queued write could not be replayed safely.
  */
 @Singleton
 class LlmProviderRepository @Inject constructor(
     private val api: DeepReaderApi,
     private val authStore: EncryptedAuthStore,
+    private val devicePrefs: DevicePrefsStore,
     private val localStore: LocalLlmProviderStore
 ) {
     suspend fun list(): List<LlmProvider> =
@@ -44,5 +48,9 @@ class LlmProviderRepository @Inject constructor(
         if (isLocal()) localStore.activate(id) else safeApiCall { api.activateLlmProvider(id) }
     }
 
-    private suspend fun isLocal(): Boolean = authStore.snapshot().mode == AppMode.LOCAL
+    private suspend fun isLocal(): Boolean {
+        val mode = authStore.snapshot().mode
+        return mode == AppMode.LOCAL ||
+            (mode == AppMode.SERVER && devicePrefs.current().processTarget == StageTarget.DEVICE)
+    }
 }

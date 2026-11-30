@@ -7,6 +7,7 @@ import androidx.work.ListenableWorker
 import androidx.work.WorkerParameters
 import dagger.assisted.Assisted
 import dagger.assisted.AssistedInject
+import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.sync.SyncEngine
 
 /**
@@ -17,7 +18,12 @@ import ru.tinyops.deepreader.data.sync.SyncEngine
 class PeriodicSyncWorker @AssistedInject constructor(
     @Assisted appContext: Context,
     @Assisted params: WorkerParameters,
-    private val syncEngine: SyncEngine
+    private val syncEngine: SyncEngine,
+    private val database: DeepReaderDatabase,
+    private val localPipeline: LocalPipelineScheduler
 ) : CoroutineWorker(appContext, params) {
-    override suspend fun doWork(): ListenableWorker.Result = syncEngine.sync().toWorkerResult()
+    override suspend fun doWork(): ListenableWorker.Result {
+        if (database.articleMetaDao().hasLocalPipelineWork()) localPipeline.schedulePipeline()
+        return syncEngine.sync().toWorkerResult()
+    }
 }

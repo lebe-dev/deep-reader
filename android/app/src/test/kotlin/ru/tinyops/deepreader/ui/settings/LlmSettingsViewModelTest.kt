@@ -88,7 +88,7 @@ class LlmSettingsViewModelTest {
         )
         val chatClient = ChatCompletionsClient(localStore, devicePrefs, OkHttpClient(), DeepReaderJson)
         viewModel = LlmSettingsViewModel(
-            providerRepository = LlmProviderRepository(harness.api, harness.authStore, localStore),
+            providerRepository = LlmProviderRepository(harness.api, harness.authStore, devicePrefs, localStore),
             settingsRepository = settingsRepository,
             networkMonitor = network,
             authStore = harness.authStore,

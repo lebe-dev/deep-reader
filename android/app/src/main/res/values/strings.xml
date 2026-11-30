@@ -314,7 +314,7 @@
     <string name="settings_llm_notice_provider_test_failed">Could not reach the provider. Check the URL, model, and key.</string>
     <string name="settings_llm_notice_local_invalid">Enter a value inside the supported range.</string>
     <string name="settings_llm_local_title">Local extraction and pipeline</string>
-    <string name="settings_llm_local_description">How this device fetches and processes articles while it runs standalone.</string>
+    <string name="settings_llm_local_description">How this device fetches and processes articles when a stage runs here.</string>
     <string name="settings_llm_local_markdown_new">Use markdown.new fallback</string>
     <string name="settings_llm_local_markdown_new_hint">Falls back to the external converter when the built-in extractor cannot read a page.</string>
     <string name="settings_llm_local_budget">Today: %1$d of %2$d units used</string>

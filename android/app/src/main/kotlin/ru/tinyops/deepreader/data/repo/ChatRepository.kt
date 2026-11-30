@@ -39,6 +39,7 @@ import ru.tinyops.deepreader.core.serialization.TimestampUtils
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.db.ArticleChatEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.LocalPipelineMode
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.toEntity
@@ -81,7 +82,10 @@ class ChatRepository @Inject constructor(
     ): ArticleChat {
         val trimmedQuestion = question.trim()
         val trimmedQuote = quote?.trim()?.takeIf { it.isNotEmpty() }
-        return if (authStore.isLocalMode()) {
+        val meta = database.articleMetaDao().getById(articleId)
+        val local = authStore.isLocalMode() ||
+            (meta != null && LocalPipelineMode.isSet(meta.localPipeline))
+        return if (local) {
             askInLocalMode(articleId, trimmedQuestion, trimmedQuote, onDelta)
         } else {
             askInServerMode(articleId, trimmedQuestion, trimmedQuote, onDelta)
@@ -90,7 +94,9 @@ class ChatRepository @Inject constructor(
 
     /** Clears the article's Q&A conversation locally and queues LWW sync in server mode. */
     suspend fun clearChat(articleId: String) {
-        val localMode = authStore.isLocalMode()
+        val meta = database.articleMetaDao().getById(articleId)
+        val localMode = authStore.isLocalMode() ||
+            (meta != null && LocalPipelineMode.isSet(meta.localPipeline))
         database.withTransaction {
             val existing = database.articleChatDao().getById(articleId)
             val stamp = monotonicTimestamp(existing?.updatedAt)

@@ -35,6 +35,7 @@ import ru.tinyops.deepreader.core.lemma.EnglishLemmatizer
 import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.ContentFormat
 import ru.tinyops.deepreader.core.model.Enrichment
+import ru.tinyops.deepreader.core.model.ExtractArticleRequest
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsDefaults
 import ru.tinyops.deepreader.core.model.SourceType
@@ -42,9 +43,15 @@ import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.core.tokenize.Tokenizer
+import ru.tinyops.deepreader.data.api.ApiError
+import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.LocalPipelineMode
+import ru.tinyops.deepreader.data.db.OutboxKind
+import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.db.decodeImportPayload
 import ru.tinyops.deepreader.data.db.toModel
 import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
 import ru.tinyops.deepreader.data.local.ChatCompletionsClient
@@ -57,6 +64,9 @@ import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.nowIsoTimestamp
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.isLocalMode
+import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.truncateRawResponse
 
@@ -86,7 +96,10 @@ class LocalPipelineWorker @AssistedInject constructor(
     private val prefs: DevicePrefsStore,
     private val imagePrefetcher: ArticleImagePrefetcher,
     private val scheduler: LocalPipelineScheduler,
-    private val notifications: LocalPipelineNotifications
+    private val notifications: LocalPipelineNotifications,
+    private val api: DeepReaderApi,
+    private val authStore: EncryptedAuthStore,
+    private val outboxWriter: OutboxWriter
 ) : CoroutineWorker(appContext, params) {
     @Suppress("TooGenericExceptionCaught")
     override suspend fun doWork(): ListenableWorker.Result = try {
@@ -101,7 +114,12 @@ class LocalPipelineWorker @AssistedInject constructor(
     }
 
     private suspend fun processPendingArticles() {
-        val pending = database.articleMetaDao().getPendingWork()
+        val localMode = authStore.isLocalMode()
+        val pending = if (localMode) {
+            database.articleMetaDao().getPendingWork()
+        } else {
+            database.articleMetaDao().getLocalPipelineWork()
+        }
         if (pending.isEmpty()) return
 
         val ordered = pending.sortedWith(
@@ -111,14 +129,33 @@ class LocalPipelineWorker @AssistedInject constructor(
             if (isStopped) return
             processArticle(article)
         }
-        if (!isStopped && database.articleMetaDao().hasPendingWork()) {
-            scheduler.schedulePipeline()
+        if (!isStopped) {
+            if (localMode && database.articleMetaDao().hasPendingWork()) {
+                scheduler.schedulePipeline()
+            } else if (!localMode && database.articleMetaDao().hasLocalPipelineWork()) {
+                scheduler.schedulePipeline()
+            }
         }
     }
 
     private suspend fun processArticle(article: ArticleMetaEntity) {
         val current = database.articleMetaDao().getById(article.id) ?: return
         AppLog.debug(TAG, "Processing article ${article.id} with status ${current.status}")
+        if (!authStore.isLocalMode()) {
+            val fetchOnlyUploaded = current.localPipeline == LocalPipelineMode.FETCH &&
+                current.status in listOf(ArticleStatus.FETCHED, ArticleStatus.ENRICHING, ArticleStatus.ENRICHED)
+            when {
+                !LocalPipelineMode.isSet(current.localPipeline) -> return
+                fetchOnlyUploaded -> {
+                    ensureImport(current.id, enriched = false)
+                    return
+                }
+                current.status == ArticleStatus.ENRICHED -> {
+                    ensureImport(current.id, enriched = true)
+                    return
+                }
+            }
+        }
         when {
             current.status == ArticleStatus.QUEUED || current.status == ArticleStatus.FETCHING ->
                 runFetchStage(current)
@@ -140,7 +177,11 @@ class LocalPipelineWorker @AssistedInject constructor(
         updateStatus(article.id, ArticleStatus.FETCHING)
         updateStage(article.id, LocalPipelineStages.FETCHING)
 
-        val extracted = fetchWithRetries(article, devicePrefs.localMaxRetries) ?: return
+        val extracted = fetchWithRetries(
+            article = article,
+            maxRetries = devicePrefs.localMaxRetries,
+            remote = article.localPipeline == LocalPipelineMode.ENRICH
+        ) ?: return
         val isComments = extracted.sourceType == SourceType.COMMENTS
         if (!isComments) {
             val reason = detectBotWall(
@@ -169,7 +210,8 @@ class LocalPipelineWorker @AssistedInject constructor(
             Parser.unescapeEntities(extracted.title, false)
         }
         val author = Parser.unescapeEntities(extracted.author, false)
-        val normalized = if (isComments || !devicePrefs.localNormalizeEnabled) {
+        val normalizeOnDevice = authStore.isLocalMode() || article.localPipeline != LocalPipelineMode.FETCH
+        val normalized = if (isComments || !devicePrefs.localNormalizeEnabled || !normalizeOnDevice) {
             text
         } else {
             updateStage(article.id, LocalPipelineStages.NORMALIZING)
@@ -181,17 +223,25 @@ class LocalPipelineWorker @AssistedInject constructor(
         val saved = saveFetchedContent(article.id, extracted, canonicalUrl, title, author, normalized, tokens)
         if (!saved) return
         prefetchImages(normalized, extracted.contentFormat)
+        if (!authStore.isLocalMode() && article.localPipeline == LocalPipelineMode.FETCH) {
+            ensureImport(article.id, enriched = false)
+            return
+        }
         val fetched = database.articleMetaDao().getById(article.id) ?: return
         runEnrichStage(fetched)
     }
 
-    private suspend fun fetchWithRetries(article: ArticleMetaEntity, maxRetries: Int): ExtractedArticle? {
+    private suspend fun fetchWithRetries(
+        article: ArticleMetaEntity,
+        maxRetries: Int,
+        remote: Boolean
+    ): ExtractedArticle? {
         var lastError: ExtractionError? = null
         for (attempt in 0..maxRetries.coerceAtLeast(0)) {
             ensureActive()
             if (attempt > 0) delay(backoffMillis(attempt))
             try {
-                return extractor.extract(article.sourceUrl)
+                return if (remote) remoteOrLocalExtract(article.sourceUrl) else extractor.extract(article.sourceUrl)
             } catch (error: ExtractionError) {
                 if (!error.retryable) {
                     failArticle(article.id, ArticleStatus.FETCH_FAILED, error)
@@ -206,6 +256,43 @@ class LocalPipelineWorker @AssistedInject constructor(
             lastError ?: IllegalStateException("Article could not be fetched")
         )
         return null
+    }
+
+    /**
+     * Uses the server extractor and falls back to the on-device one when the
+     * server is unreachable or has no extract endpoint.
+     */
+    private suspend fun remoteOrLocalExtract(url: String): ExtractedArticle = try {
+        api.extractArticle(ExtractArticleRequest(url = url)).toExtractedArticle(url)
+    } catch (error: ApiError) {
+        when (error) {
+            is ApiError.OfflineError,
+            is ApiError.RateLimitedError,
+            is ApiError.ServerError -> extractor.extract(url)
+            is ApiError.ClientError -> {
+                if (error.status == HTTP_NOT_FOUND || error.status == HTTP_METHOD_NOT_ALLOWED) {
+                    extractor.extract(url)
+                } else {
+                    throw ExtractionError.PermanentError(error.message.orEmpty(), error)
+                }
+            }
+            is ApiError.UnauthorizedError -> extractor.extract(url)
+        }
+    }
+
+    private fun ru.tinyops.deepreader.core.model.ExtractArticleResponse.toExtractedArticle(
+        url: String
+    ): ExtractedArticle {
+        if (text.isBlank()) throw ExtractionError.PermanentError("The page has no readable content")
+        return ExtractedArticle(
+            title = title,
+            author = author,
+            lang = lang,
+            canonicalUrl = canonicalUrl.ifBlank { url },
+            text = text,
+            contentFormat = contentFormat.ifBlank { ContentFormat.PLAIN },
+            sourceType = sourceType.ifBlank { SourceType.ARTICLE }
+        )
     }
 
     private suspend fun normalizeWithRetries(title: String, text: String, settings: Settings, maxRetries: Int): String {
@@ -527,6 +614,7 @@ class LocalPipelineWorker @AssistedInject constructor(
                 )
             )
         }
+        if (!authStore.isLocalMode()) ensureImport(articleId, enriched = true)
     }
 
     // ---------------------------------------------------------------------
@@ -577,6 +665,31 @@ class LocalPipelineWorker @AssistedInject constructor(
     // ---------------------------------------------------------------------
     // Shared helpers
     // ---------------------------------------------------------------------
+
+    /**
+     * Queues the upload of a locally handled stage exactly once.
+     *
+     * Fetch-only rows upload their fetched text for the server to enrich;
+     * rows that enrich on the device upload the finished article.
+     */
+    private suspend fun ensureImport(articleId: String, enriched: Boolean) {
+        if (authStore.isLocalMode()) return
+        val meta = database.articleMetaDao().getById(articleId) ?: return
+        if (!LocalPipelineMode.isSet(meta.localPipeline)) return
+        if (enriched && !LocalPipelineMode.enrichesOnDevice(meta.localPipeline)) return
+        if (!enriched && meta.localPipeline != LocalPipelineMode.FETCH) return
+        if (hasImportEntry(articleId)) return
+        outboxWriter.insertOnly(
+            OutboxKind.IMPORT_ARTICLE,
+            OutboxPayload.ImportArticle(articleId = articleId, enriched = enriched)
+        )
+        outboxWriter.scheduleDrain()
+    }
+
+    private suspend fun hasImportEntry(articleId: String): Boolean =
+        database.outboxDao().getByKind(OutboxKind.IMPORT_ARTICLE).any { entry ->
+            runCatching { entry.decodeImportPayload().articleId == articleId }.getOrDefault(false)
+        }
 
     /** Sends an article with no stored body back through the fetch stage. */
     private suspend fun restartFromFetch(article: ArticleMetaEntity) {
@@ -748,6 +861,8 @@ class LocalPipelineWorker @AssistedInject constructor(
         const val BASE_BACKOFF_MILLIS = 2_000L
         const val MAX_BACKOFF_MILLIS = 60_000L
         const val MAX_BACKOFF_SHIFT = 5
+        const val HTTP_NOT_FOUND = 404
+        const val HTTP_METHOD_NOT_ALLOWED = 405
     }
 }
 

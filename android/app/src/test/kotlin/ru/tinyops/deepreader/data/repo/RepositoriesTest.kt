@@ -99,9 +99,9 @@ class RepositoriesTest {
             createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"), scope)
         )
         chat = ChatCompletionsClient(localProviders, prefs, OkHttpClient(), DeepReaderJson)
-        articles = ArticleRepository(database, harness.api, writer, harness.authStore, localScheduler)
+        articles = ArticleRepository(database, harness.api, writer, harness.authStore, prefs, localScheduler)
         vocabulary = VocabRepository(database, harness.api, writer, harness.authStore, settings, chat, localScheduler)
-        providerRepository = LlmProviderRepository(harness.api, harness.authStore, localProviders)
+        providerRepository = LlmProviderRepository(harness.api, harness.authStore, prefs, localProviders)
     }
 
     @After

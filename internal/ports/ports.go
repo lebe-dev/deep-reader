@@ -638,8 +638,8 @@ type Passkey struct {
 
 // ArticleImport carries a pre-extracted, optionally pre-enriched article
 // submitted through the import fast path (Store.ImportArticle). The store
-// assigns the ULID when it inserts a new row and derives the status from
-// Enrichment.
+// assigns the ULID when the record leaves ID empty and keeps a client-supplied
+// one otherwise; it derives the status from Enrichment.
 type ArticleImport struct {
 	// Article holds the metadata and content to store. URLHash must already be
 	// computed with the same rule as the ingestion pipeline. ID is assigned

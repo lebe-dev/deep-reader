@@ -285,10 +285,14 @@ type Article struct {
 	LLMModel string `json:"llm_model,omitempty"`
 	// Pinned is a user flag keeping the article at the top of the library. It is
 	// synced as ordinary metadata (toggling it bumps UpdatedAt).
-	Pinned     bool      `json:"pinned"`
-	CreatedAt  time.Time `json:"created_at"`
-	EnrichedAt time.Time `json:"enriched_at,omitzero"`
-	UpdatedAt  time.Time `json:"updated_at"`
+	Pinned bool `json:"pinned"`
+	// NeedsNormalization marks content imported as fetched that still has to run
+	// the optional normalization pass before enrichment. The enrichment worker
+	// clears it after the pass.
+	NeedsNormalization bool      `json:"-"`
+	CreatedAt          time.Time `json:"created_at"`
+	EnrichedAt         time.Time `json:"enriched_at,omitzero"`
+	UpdatedAt          time.Time `json:"updated_at"`
 }
 
 // Enrichment is the LLM-produced annotation layer for an article. All token
@@ -1015,6 +1019,11 @@ const MaxImportArticleTextLen = 10 << 20
 // OriginalText, exactly like pasted text. OriginalText is stored verbatim
 // because the token byte offsets point into it.
 type ImportArticleRequest struct {
+	// ID is an optional client-supplied ULID. A client that keeps a local copy
+	// of the article can pass the same id so its library row survives the
+	// upload without a second reconciliation step. Empty asks the server for a
+	// fresh ULID.
+	ID        string `json:"id,omitempty"`
 	SourceURL string `json:"source_url"`
 	Title     string `json:"title"`
 	Author    string `json:"author"`
@@ -1033,6 +1042,10 @@ type ImportArticleRequest struct {
 	// Enrichment, when present, stores the article as enriched. Without it the
 	// article is stored as fetched so server workers can enrich it later.
 	Enrichment *Enrichment `json:"enrichment,omitempty"`
+	// Normalize asks the server to run its optional normalization pass before
+	// enriching an imported fetched article. It is ignored when Enrichment is
+	// present.
+	Normalize bool `json:"normalize,omitempty"`
 	// EnrichmentVersion is the enrichment ruleset version that produced
 	// Enrichment. Zero or less requests the deployment's current version.
 	EnrichmentVersion int `json:"enrichment_version"`
@@ -1047,6 +1060,29 @@ type ImportArticleRequest struct {
 	// the source library. The server clock fills them when absent.
 	CreatedAt  time.Time `json:"created_at"`
 	EnrichedAt time.Time `json:"enriched_at"`
+}
+
+// ExtractArticleRequest is the POST /api/articles/extract body. The endpoint
+// runs only the fetch stage for a client that will process the content itself,
+// so no article row is created.
+type ExtractArticleRequest struct {
+	URL string `json:"url"`
+}
+
+// ExtractArticleResponse is the content the server fetched for a client.
+//
+// Text is the extractor output before HTML entity decoding, normalization,
+// tokenization, and enrichment. The caller applies those steps locally, which
+// keeps token offsets aligned with the text it finally stores.
+type ExtractArticleResponse struct {
+	CanonicalURL  string `json:"canonical_url"`
+	Title         string `json:"title"`
+	Author        string `json:"author"`
+	SourceDomain  string `json:"source_domain"`
+	Lang          string `json:"lang"`
+	Text          string `json:"text"`
+	SourceType    string `json:"source_type"`
+	ContentFormat string `json:"content_format"`
 }
 
 // ReEnrichRequest is the POST /api/articles/:id/reenrich body. Mode selects a

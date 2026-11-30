@@ -109,6 +109,11 @@ type fakeStore struct {
 	// llm providers
 	providers []model.LLMProvider
 
+	// import fast path
+	importErr    error
+	importStatus string
+	lastImport   ports.ArticleImport
+
 	// auth
 	initialized   bool
 	sessions      map[string]bool
@@ -348,11 +353,19 @@ func (f *fakeStore) TryConsumeMarkdownUnits(context.Context, int, int) (bool, in
 func (f *fakeStore) RefundMarkdownUnits(context.Context, int) error { return nil }
 
 func (f *fakeStore) ImportArticle(_ context.Context, imp ports.ArticleImport) (model.ArticleMeta, bool, error) {
+	if f.importErr != nil {
+		return model.ArticleMeta{}, false, f.importErr
+	}
+	f.lastImport = imp
+	status := imp.Article.Status
+	if f.importStatus != "" {
+		status = f.importStatus
+	}
 	return model.ArticleMeta{
 		ID:         imp.Article.ID,
 		SourceURL:  imp.Article.SourceURL,
 		Title:      imp.Article.Title,
-		Status:     imp.Article.Status,
+		Status:     status,
 		TokenCount: len(imp.Article.Tokens),
 	}, true, nil
 }

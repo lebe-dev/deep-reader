@@ -27,6 +27,7 @@ import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.StageTarget
 import ru.tinyops.deepreader.data.repo.LlmProviderRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.NetworkMonitor
@@ -129,6 +130,9 @@ sealed interface LlmNotice {
 /** What the LLM settings section renders. */
 data class LlmSettingsUiState(
     val mode: AppMode = AppMode.UNCONFIGURED,
+    /** True when the provider list comes from the on-device profile store. */
+    val usesLocalProviders: Boolean = false,
+    val downloadOnDevice: Boolean = false,
     val online: Boolean = true,
     val providers: List<LlmProvider> = emptyList(),
     val providersLoading: Boolean = false,
@@ -247,8 +251,16 @@ class LlmSettingsViewModel @Inject constructor(
      */
     internal suspend fun refreshProviders() {
         val mode = authStore.snapshot().mode
-        _state.update { it.copy(mode = mode) }
-        val local = mode == AppMode.LOCAL
+        val prefs = devicePrefsStore.current()
+        val local = mode == AppMode.LOCAL ||
+            (mode == AppMode.SERVER && prefs.processTarget == StageTarget.DEVICE)
+        _state.update {
+            it.copy(
+                mode = mode,
+                usesLocalProviders = local,
+                downloadOnDevice = prefs.downloadTarget == StageTarget.DEVICE
+            )
+        }
         val online = networkMonitor.isOnline.value
         if (!local && !online) {
             _state.update {
@@ -310,7 +322,7 @@ class LlmSettingsViewModel @Inject constructor(
             updateForm { it.copy(error = LlmProviderFormError.INVALID_BASE_URL) }
             return
         }
-        if (!isLocal() && !networkMonitor.isOnline.value) {
+        if (!_state.value.usesLocalProviders && !networkMonitor.isOnline.value) {
             updateForm { it.copy(error = LlmProviderFormError.OFFLINE) }
             _state.update { it.copy(notice = LlmNotice.ProvidersOffline) }
             return
@@ -414,7 +426,7 @@ class LlmSettingsViewModel @Inject constructor(
      * provider through the server and cannot be probed from the device.
      */
     internal suspend fun testProvider(id: String) {
-        if (_state.value.mode != AppMode.LOCAL || _state.value.testingProviderId != null) return
+        if (!_state.value.usesLocalProviders || _state.value.testingProviderId != null) return
         _state.update { it.copy(testingProviderId = id) }
         try {
             val model = chatClient.testConnection(id)
@@ -507,8 +519,6 @@ class LlmSettingsViewModel @Inject constructor(
         notifySaved()
     }
 
-    private suspend fun isLocal(): Boolean = authStore.snapshot().mode == AppMode.LOCAL
-
     private fun observeSettings() {
         viewModelScope.launch {
             settingsRepository.settings.collect { settings ->
@@ -547,8 +557,19 @@ class LlmSettingsViewModel @Inject constructor(
 
     private fun observeDeviceState() {
         viewModelScope.launch {
+            var lastProcessTarget: StageTarget? = null
             devicePrefsStore.prefs.collect { prefs ->
-                _state.update { it.copy(devicePrefs = prefs) }
+                val targetChanged = lastProcessTarget != null && lastProcessTarget != prefs.processTarget
+                lastProcessTarget = prefs.processTarget
+                _state.update {
+                    it.copy(
+                        devicePrefs = prefs,
+                        downloadOnDevice = prefs.downloadTarget == StageTarget.DEVICE,
+                        usesLocalProviders = prefs.processTarget == StageTarget.DEVICE ||
+                            it.mode == AppMode.LOCAL
+                    )
+                }
+                if (targetChanged) refreshProviders()
             }
         }
         viewModelScope.launch {

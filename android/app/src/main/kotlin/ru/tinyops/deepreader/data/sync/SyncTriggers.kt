@@ -127,6 +127,7 @@ class SyncTriggers @Inject constructor(
 
     @Suppress("TooGenericExceptionCaught")
     private suspend fun runServerSync() {
+        scheduleServerLocalWork()
         if (!networkMonitor.isOnline.value) return
         try {
             if (isSignedIn()) syncEngine.sync()
@@ -134,6 +135,20 @@ class SyncTriggers @Inject constructor(
             throw error
         } catch (error: Throwable) {
             errorReporter.capture(AREA_SYNC, error)
+        }
+    }
+
+    /** Wakes the local part of a hybrid pipeline before the server sync runs. */
+    @Suppress("TooGenericExceptionCaught")
+    private suspend fun scheduleServerLocalWork() {
+        try {
+            if (database.articleMetaDao().hasLocalPipelineWork()) {
+                localPipelineScheduler.schedulePipeline()
+            }
+        } catch (error: CancellationException) {
+            throw error
+        } catch (error: Throwable) {
+            errorReporter.capture(AREA_LOCAL, error)
         }
     }
 

@@ -5,6 +5,8 @@ import (
 	"slices"
 	"strings"
 
+	"github.com/oklog/ulid/v2"
+
 	"deep-reader/internal/model"
 )
 
@@ -14,6 +16,11 @@ import (
 // point into the token slice. It returns a human-readable message and false on
 // the first violation.
 func validateImportArticleRequest(req model.ImportArticleRequest) (string, bool) {
+	if req.ID != "" {
+		if _, err := ulid.ParseStrict(req.ID); err != nil {
+			return "id must be a ULID", false
+		}
+	}
 	if strings.TrimSpace(req.OriginalText) == "" {
 		return "original_text is required", false
 	}

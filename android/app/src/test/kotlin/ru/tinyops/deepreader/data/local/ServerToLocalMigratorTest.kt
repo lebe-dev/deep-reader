@@ -78,6 +78,7 @@ class ServerToLocalMigratorTest {
             harness.api,
             OutboxWriter(database, scheduler),
             harness.authStore,
+            prefs,
             localScheduler
         )
         migrator = ServerToLocalMigrator(

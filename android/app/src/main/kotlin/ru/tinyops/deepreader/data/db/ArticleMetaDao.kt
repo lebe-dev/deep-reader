@@ -66,6 +66,25 @@ abstract class ArticleMetaDao {
     )
     abstract suspend fun hasPendingWork(): Boolean
 
+    /**
+     * Server-mode articles whose pipeline partly runs on this device.
+     *
+     * Enriched rows are included so a crash between local enrichment and the
+     * upload enqueue is recovered on the next run.
+     */
+    @Query(
+        "SELECT * FROM articles_meta WHERE local_pipeline != '' AND status IN " +
+            "('queued', 'fetching', 'fetched', 'enriching', 'topup_queued', 'enriched') " +
+            "ORDER BY created_at ASC"
+    )
+    abstract suspend fun getLocalPipelineWork(): List<ArticleMetaEntity>
+
+    @Query(
+        "SELECT EXISTS(SELECT 1 FROM articles_meta WHERE local_pipeline != '' AND status IN " +
+            "('queued', 'fetching', 'fetched', 'enriching', 'topup_queued', 'enriched'))"
+    )
+    abstract suspend fun hasLocalPipelineWork(): Boolean
+
     @Query("DELETE FROM articles_meta")
     abstract suspend fun clear()
 }

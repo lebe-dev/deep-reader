@@ -22,7 +22,9 @@ import org.robolectric.annotation.Config
 import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.LookupEvent
 import ru.tinyops.deepreader.core.model.SettingsPatch
+import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
+import ru.tinyops.deepreader.data.db.LocalPipelineMode
 import ru.tinyops.deepreader.data.db.OutboxEntity
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
@@ -73,6 +75,32 @@ class SyncEngineTest {
 
         assertEquals("2026-07-01T00:00:00Z", harness.takeRequest().requestUrl?.queryParameter("since"))
         assertEquals("2026-08-01T00:00:00Z", database.syncStateDao().get()?.cursor)
+    }
+
+    @Test
+    fun importUploadsALocalPipelineArticleAndClearsTheMarker() = runBlocking {
+        val articleId = "local-1"
+        database.articleMetaDao().upsert(
+            articleMetaEntity(articleId, status = ArticleStatus.ENRICHED).copy(localPipeline = LocalPipelineMode.ALL)
+        )
+        database.articlePayloadDao().upsert(
+            articlePayloadEntity(articleId).copy(
+                tokens = listOf(Token(index = 0, text = "body", start = 0, end = 4))
+            )
+        )
+        insertOutbox(OutboxKind.IMPORT_ARTICLE, OutboxPayload.ImportArticle(articleId, enriched = true))
+        harness.enqueue(
+            articleJson(articleId, status = ArticleStatus.ENRICHED, enrichedAt = "2026-08-01T00:00:00Z"),
+            code = 201
+        )
+        harness.enqueue("", code = 200)
+
+        assertEquals(FlushStop.DRAINED, engine.flushOutbox())
+
+        val meta = requireNotNull(database.articleMetaDao().getById(articleId))
+        assertEquals("", meta.localPipeline)
+        assertEquals(ArticleStatus.ENRICHED, meta.status)
+        assertEquals(0, database.outboxDao().count())
     }
 
     @Test

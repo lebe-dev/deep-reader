@@ -25,6 +25,8 @@ import org.robolectric.annotation.Config
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
+import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.PublishRepository
@@ -58,11 +60,15 @@ class PublishViewModelTest {
         val writer = OutboxWriter(database, FakeSyncWorkScheduler())
         publishRepository = PublishRepository(harness.api)
         settingsRepository = SettingsRepository(database, writer, harness.authStore)
+        val devicePrefs = DevicePrefsStore(
+            createDevicePreferencesDataStore(File(tempFolder.root, "device.preferences_pb"))
+        )
         articleRepository = ArticleRepository(
             database,
             harness.api,
             writer,
             harness.authStore,
+            devicePrefs,
             FakeLocalPipelineScheduler()
         )
         networkMonitor = FakeNetworkMonitor(online = true)

@@ -1998,6 +1998,39 @@ func TestFetchCommentThreadKeepsMarkdownVerbatim(t *testing.T) {
 	}
 }
 
+// TestImportedFetchedArticleIsNormalizedBeforeEnrichment verifies the server
+// runs the optional normalization pass when a client uploaded text without it.
+func TestImportedFetchedArticleIsNormalizedBeforeEnrichment(t *testing.T) {
+	raw := "raw navigation text"
+	a := &model.Article{
+		ID:                 "imported",
+		Title:              "Imported",
+		OriginalText:       raw,
+		Tokens:             tokenize.Tokenize(raw),
+		Status:             model.StatusFetched,
+		NeedsNormalization: true,
+	}
+	st := newFakeStore(a)
+	llm := &fakeLLM{
+		result:        &model.Enrichment{},
+		normalizeFunc: func(string) string { return "clean article text" },
+	}
+	pool := enrich.NewPool(testCfg(1, 0), st, &fakeExtractor{}, llm, nil)
+
+	ok := runPool(t, pool, 3*time.Second, func() bool {
+		return st.status("imported") == model.StatusEnriched
+	})
+	if !ok {
+		t.Fatalf("expected status=enriched, got %q", st.status("imported"))
+	}
+	if llm.normalizeCalls != 1 {
+		t.Errorf("normalize calls = %d, want 1", llm.normalizeCalls)
+	}
+	if got := st.originalText("imported"); got != "clean article text" {
+		t.Errorf("stored text = %q, want the normalized text", got)
+	}
+}
+
 // TestFetchCommentThreadSkipsBotWallDetection verifies the captcha guard does
 // not run for a comment thread: the text comes from a site API, so a short
 // thread that happens to discuss bot walls must not be marked blocked.

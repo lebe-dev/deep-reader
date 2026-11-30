@@ -174,6 +174,8 @@ func run() error {
 		api.WithLogger(log),
 		api.WithLLMClient(llmClient),
 		api.WithPasskeys(passkeys),
+		api.WithExtractor(extractor),
+		api.WithEnrichmentWorker(pool),
 	)
 
 	// Reclaim disk from public pages whose TTL ran out (and from files orphaned

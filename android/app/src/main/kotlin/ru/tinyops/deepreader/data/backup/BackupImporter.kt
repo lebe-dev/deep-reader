@@ -28,6 +28,7 @@ import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
+import ru.tinyops.deepreader.data.prefs.StageTarget
 
 /**
  * Reads a library archive back into Room.
@@ -257,6 +258,8 @@ class BackupImporter @Inject constructor(
         }
         prefs.prefetchImages?.let { devicePrefsStore.setPrefetchImages(it) }
         prefs.prefetchImagesWifiOnly?.let { devicePrefsStore.setPrefetchImagesWifiOnly(it) }
+        prefs.downloadTarget.enumOrNull<StageTarget>()?.let { devicePrefsStore.setDownloadTarget(it) }
+        prefs.processTarget.enumOrNull<StageTarget>()?.let { devicePrefsStore.setProcessTarget(it) }
     }
 
     private suspend fun applyPipelinePrefs(prefs: BackupDevicePrefs) {

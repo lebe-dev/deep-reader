@@ -1523,6 +1523,7 @@ func TestImportArticle_CreatesFetchedRowWithoutEnrichment(t *testing.T) {
 	imp := makeImport("hash-fetched")
 	imp.Enrichment = nil
 	imp.Article.EnrichedAt = time.Time{}
+	imp.Article.NeedsNormalization = true
 	imp.LemmaVersion = 0
 
 	meta, created, err := s.ImportArticle(ctx, imp)
@@ -1540,6 +1541,13 @@ func TestImportArticle_CreatesFetchedRowWithoutEnrichment(t *testing.T) {
 	}
 	if meta.EnrichmentCoverage != 0 {
 		t.Errorf("coverage = %v, want 0", meta.EnrichmentCoverage)
+	}
+	stored, err := s.GetArticle(ctx, meta.ID)
+	if err != nil {
+		t.Fatalf("GetArticle: %v", err)
+	}
+	if !stored.NeedsNormalization {
+		t.Error("needs_normalization = false, want true")
 	}
 
 	payload, err := s.GetArticlePayload(ctx, meta.ID)

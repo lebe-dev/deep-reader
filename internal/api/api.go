@@ -95,6 +95,15 @@ type Server struct {
 	// panicking: every other route must keep working.
 	llm ports.LLMClient
 
+	// extractor runs POST /api/articles/extract for clients that process the
+	// content themselves. It is nil when the server has no extractor, and the
+	// endpoint then answers 503.
+	extractor ports.Extractor
+
+	// enrich wakes the server pipeline after an import stores a fetched article.
+	// It is nil in tests and in builds that drive the pool directly.
+	enrich ports.EnrichmentWorker
+
 	// ingestMax overrides the POST /api/articles per-minute limit. Zero means
 	// use the default; tests set a small value to trip the 429 deterministically.
 	ingestMax int
@@ -115,10 +124,12 @@ type Server struct {
 type Option func(*serverOptions)
 
 type serverOptions struct {
-	siteFS  fs.FS
-	log     *slog.Logger
-	llm     ports.LLMClient
-	passkey *passkey.Service
+	siteFS    fs.FS
+	log       *slog.Logger
+	llm       ports.LLMClient
+	passkey   *passkey.Service
+	extractor ports.Extractor
+	enrich    ports.EnrichmentWorker
 }
 
 // WithPasskeys supplies the WebAuthn relying party. Without it the passkey
@@ -133,6 +144,19 @@ func WithPasskeys(svc *passkey.Service) Option {
 // keeps api.New's documented three-argument signature intact.
 func WithLLMClient(client ports.LLMClient) Option {
 	return func(o *serverOptions) { o.llm = client }
+}
+
+// WithExtractor supplies the extractor POST /api/articles/extract uses.
+// Without it that route answers 503.
+func WithExtractor(extractor ports.Extractor) Option {
+	return func(o *serverOptions) { o.extractor = extractor }
+}
+
+// WithEnrichmentWorker supplies the pipeline that POST /api/articles/import
+// wakes after storing a fetched article. Without it the imported article stays
+// fetched until the next pool start or another notify.
+func WithEnrichmentWorker(worker ports.EnrichmentWorker) Option {
+	return func(o *serverOptions) { o.enrich = worker }
 }
 
 // WithStaticFS overrides the embedded PWA filesystem (used in tests).
@@ -162,6 +186,8 @@ func New(cfg *config.Config, st ports.Store, ing ports.Ingestor, opts ...Option)
 		store:      st,
 		ingest:     ing,
 		llm:        o.llm,
+		extractor:  o.extractor,
+		enrich:     o.enrich,
 		passkey:    o.passkey,
 		log:        o.log,
 		loginGuard: newLoginGuard(cfg.LoginMaxAttempts, cfg.LoginAttemptWindow, cfg.LoginLockoutDuration),
@@ -258,6 +284,10 @@ func (s *Server) buildApp(siteFS fs.FS) *fiber.App {
 	// no provider, so it needs no rate limiter; the article path is registered
 	// ahead of the parameterised ones below like every other static segment.
 	api.Post("/articles/import", s.importArticle)
+	// Fetch-only path: a client asks the server to extract a page, then
+	// normalizes and enriches it on the device. It shares the ingestion limiter
+	// because it performs outbound requests.
+	api.Post("/articles/extract", s.ingestRateLimiter(), s.extractArticle)
 	api.Delete("/articles/:id", s.deleteArticle)
 	api.Post("/articles/:id/retry", s.retryArticle)
 	api.Post("/articles/:id/reenrich", s.reEnrichArticle)

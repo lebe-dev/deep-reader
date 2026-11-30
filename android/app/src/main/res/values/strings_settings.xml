@@ -24,6 +24,7 @@
     <string name="settings_tab_reading">Reading</string>
     <string name="settings_tab_appearance">Appearance</string>
     <string name="settings_tab_llm">LLM</string>
+    <string name="settings_tab_processing">Processing</string>
     <string name="settings_tab_public">Public Pages</string>
     <string name="settings_tab_security">Security</string>
     <string name="settings_tab_device">Device</string>
@@ -39,6 +40,7 @@
     <string name="settings_summary_reading">Language level, vocabulary assistance, and enrichment.</string>
     <string name="settings_summary_appearance">Theme, typography, and spacing of the reader.</string>
     <string name="settings_summary_llm">Model providers, prompts, and enrichment stages.</string>
+    <string name="settings_summary_processing">Choose which side downloads and processes new content.</string>
     <string name="settings_summary_audio">Whisper provider for on-device video transcription.</string>
     <string name="settings_summary_public">Lifetime of shared article links.</string>
     <string name="settings_summary_security">Passkeys registered for this account.</string>
@@ -177,5 +179,18 @@
 
     <string name="settings_llm_description">Manage translation providers, the active model, and the prompts.</string>
     <string name="settings_security_description">Register and manage passkeys for this account.</string>
+    <string name="settings_processing_description">Choose whether this device or the server downloads and processes new links. Existing articles keep the route they were created with.</string>
+    <string name="settings_processing_download_title">Download</string>
+    <string name="settings_processing_download_hint">Who fetches the article text. Downloading on this device works when the server is far away, and the result is uploaded when a connection is available.</string>
+    <string name="settings_processing_download_images">Images are always cached on this device so articles stay readable offline.</string>
+    <string name="settings_processing_process_title">Processing</string>
+    <string name="settings_processing_process_hint">Who normalizes the text, writes the summary, and translates sentences and difficult words.</string>
+    <string name="settings_processing_target_device">This device</string>
+    <string name="settings_processing_target_server">Server</string>
+    <string name="settings_processing_model_title">On-device model</string>
+    <string name="settings_processing_model_active">Active provider: %1$s (%2$s). Edit it in the LLM section.</string>
+    <string name="settings_processing_model_missing">No on-device model provider is active. Processing will fail until one is configured in the LLM section.</string>
+    <string name="settings_processing_model_location">The LLM section manages this provider while processing runs on the device.</string>
+    <string name="settings_processing_fallback">When the chosen side is unreachable, the downloaded text is kept and uploaded later. Nothing is discarded.</string>
     <string name="settings_stub_body">This section is not available in this build yet.</string>
 </resources>

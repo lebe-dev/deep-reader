@@ -177,6 +177,30 @@ data class AddArticleResponse(
     val status: String
 )
 
+/** POST /api/articles/extract body: ask the server to fetch one page. */
+@Serializable
+data class ExtractArticleRequest(
+    val url: String
+)
+
+/**
+ * Content the server fetched without storing it.
+ *
+ * The text is the extractor output before entity decoding, normalization, and
+ * tokenization; the caller applies those steps locally.
+ */
+@Serializable
+data class ExtractArticleResponse(
+    @SerialName("canonical_url") val canonicalUrl: String = "",
+    val title: String = "",
+    val author: String = "",
+    @SerialName("source_domain") val sourceDomain: String = "",
+    val lang: String = "",
+    val text: String = "",
+    @SerialName("source_type") val sourceType: String = SourceType.ARTICLE,
+    @SerialName("content_format") val contentFormat: String = ContentFormat.PLAIN
+)
+
 /**
  * POST /api/articles/import body: an article the client already extracted and
  * optionally enriched.
@@ -187,6 +211,8 @@ data class AddArticleResponse(
  */
 @Serializable
 data class ImportArticleRequest(
+    /** Optional client ULID, so a local row keeps its id server-side. */
+    val id: String = "",
     @SerialName("source_url") val sourceUrl: String = "",
     val title: String = "",
     val author: String = "",
@@ -199,6 +225,8 @@ data class ImportArticleRequest(
     val tokens: List<Token>,
     /** Presence stores the server row as enriched; absence leaves it to the server. */
     val enrichment: Enrichment? = null,
+    /** Ask the server to normalize imported fetched text before enriching it. */
+    val normalize: Boolean = false,
     @SerialName("enrichment_version") val enrichmentVersion: Int = 0,
     @SerialName("enrichment_coverage") val enrichmentCoverage: Double = 0.0,
     val summary: String = "",

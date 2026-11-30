@@ -47,9 +47,14 @@ import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.core.tokenize.Tokenizer
+import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.LocalPipelineMode
+import ru.tinyops.deepreader.data.db.OutboxKind
+import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.images.ArticleImageFetcher
 import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
 import ru.tinyops.deepreader.data.local.ChatCompletionsClient
@@ -70,6 +75,7 @@ import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.sync.FakeNetworkMonitor
 import ru.tinyops.deepreader.data.sync.FakeSyncWorkScheduler
 import ru.tinyops.deepreader.data.sync.PassThroughCipher
+import ru.tinyops.deepreader.di.NetworkModule
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
@@ -86,6 +92,9 @@ class LocalPipelineWorkerTest {
     private lateinit var imagePrefetcher: ArticleImagePrefetcher
     private lateinit var scheduler: RecordingLocalPipelineScheduler
     private lateinit var notifications: LocalPipelineNotifications
+    private lateinit var authStore: EncryptedAuthStore
+    private lateinit var outboxWriter: OutboxWriter
+    private lateinit var api: DeepReaderApi
 
     private val threadServer = MockWebServer()
     private val markdownServer = MockWebServer()
@@ -115,7 +124,10 @@ class LocalPipelineWorkerTest {
         val auth = EncryptedAuthStore(
             createEncryptedAuthDataStore(File(tempFolder.root, "auth.bin"), PassThroughCipher, scope)
         )
+        authStore = auth
         settings = SettingsRepository(database, OutboxWriter(database, FakeSyncWorkScheduler()), auth)
+        outboxWriter = OutboxWriter(database, FakeSyncWorkScheduler())
+        api = NetworkModule.provideDeepReaderApi(OkHttpClient(), DeepReaderJson)
 
         val client = OkHttpClient()
         val hackerNews = HackerNewsExtractor(client, DeepReaderJson)
@@ -132,6 +144,7 @@ class LocalPipelineWorkerTest {
         notifications = LocalPipelineNotifications(context)
 
         runBlocking {
+            authStore.enterLocalMode()
             prefs.setLocalMarkdownBaseUrl(markdownServer.url("/").toString())
             prefs.setLocalMarkdownDailyLimit(5)
             prefs.setLocalNormalizeEnabled(false)
@@ -205,6 +218,30 @@ class LocalPipelineWorkerTest {
         assertEquals(1, markdownServer.requestCount)
         assertEquals(1, webServer.requestCount)
         assertEquals(2, chatServer.requestCount)
+    }
+
+    @Test
+    fun serverModeLocalFetchQueuesTheUploadWithoutEnriching() = runBlocking {
+        authStore.enterServerMode("http://localhost", "token", "user")
+        markdownServer.enqueue(MockResponse().setResponseCode(500))
+        webServer.enqueue(htmlResponse())
+        insertArticle(
+            sourceUrl = webServer.url("/article").toString(),
+            localPipeline = LocalPipelineMode.FETCH
+        )
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val meta = requireNotNull(database.articleMetaDao().getById(ARTICLE_ID))
+        assertEquals(ArticleStatus.FETCHED, meta.status)
+        assertEquals(LocalPipelineMode.FETCH, meta.localPipeline)
+        assertEquals(0, chatServer.requestCount)
+        val entries = database.outboxDao().getAll()
+        assertEquals(1, entries.size)
+        assertEquals(OutboxKind.IMPORT_ARTICLE, entries.single().kind)
+        val payload = OutboxPayloads.decode(entries.single().payloadJson) as OutboxPayload.ImportArticle
+        assertEquals(ARTICLE_ID, payload.articleId)
+        assertEquals(false, payload.enriched)
     }
 
     @Test
@@ -428,7 +465,10 @@ class LocalPipelineWorkerTest {
                         prefs,
                         imagePrefetcher,
                         scheduler,
-                        notifications
+                        notifications,
+                        api,
+                        authStore,
+                        outboxWriter
                     )
                 } else {
                     null
@@ -437,7 +477,12 @@ class LocalPipelineWorkerTest {
         )
         .build()
 
-    private suspend fun insertArticle(sourceUrl: String, status: String = ArticleStatus.QUEUED, title: String = "") {
+    private suspend fun insertArticle(
+        sourceUrl: String,
+        status: String = ArticleStatus.QUEUED,
+        title: String = "",
+        localPipeline: String = LocalPipelineMode.NONE
+    ) {
         database.articleMetaDao().upsert(
             ArticleMetaEntity(
                 id = ARTICLE_ID,
@@ -457,7 +502,8 @@ class LocalPipelineWorkerTest {
                 llmModel = "",
                 progressStage = "",
                 error = "",
-                publicUrl = ""
+                publicUrl = "",
+                localPipeline = localPipeline
             )
         )
     }

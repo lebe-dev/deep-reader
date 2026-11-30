@@ -618,6 +618,41 @@ func (p *Pool) runEnrich(ctx context.Context, log *slog.Logger, a *model.Article
 		return
 	}
 
+	// Imported content can arrive without the optional normalization pass,
+	// because the client that downloaded it was told to leave processing to the
+	// server. Run it once before chunking so the summary and translations see the
+	// same cleaned text a server-side fetch would have produced.
+	if a.NeedsNormalization && a.SourceType != model.SourceTypeComments {
+		p.setStage(ctx, log, a.ID, stageNormalizing)
+		text := p.runNormalize(ctx, log, a.Title, a.OriginalText, settings)
+		if ctx.Err() != nil {
+			return
+		}
+		tokens := lemma.Apply(p.lem, tokenize.Tokenize(text))
+		update := ports.ContentUpdate{
+			SourceURL:     a.SourceURL,
+			Title:         a.Title,
+			Author:        a.Author,
+			SourceDomain:  a.SourceDomain,
+			Lang:          a.Lang,
+			Text:          text,
+			Tokens:        tokens,
+			SourceType:    a.SourceType,
+			ContentFormat: a.ContentFormat,
+		}
+		if err := p.store.SaveContent(ctx, a.ID, update); err != nil {
+			if errors.Is(err, ports.ErrNotFound) {
+				log.Info("enrich: article deleted during import normalization, skipping")
+				return
+			}
+			log.Error("enrich: save normalized import failed", "err", err)
+			return
+		}
+		a.OriginalText = text
+		a.Tokens = tokens
+		a.NeedsNormalization = false
+	}
+
 	p.setStatus(ctx, log, a.ID, model.StatusEnriching, "")
 
 	// Step 1: summary (best-effort — a summary failure must not block

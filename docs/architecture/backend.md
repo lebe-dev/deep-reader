@@ -43,7 +43,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
   - `GET /*` - Embedded SvelteKit SPA with fallback to `index.html`.
 - **Authenticated routes** (`/api/*` with `Authorization: Bearer <token>`):
   - Session & passkeys: `POST /api/logout`, `GET /api/passkeys`, `POST /api/passkeys/register/begin`, `POST /api/passkeys/register/finish`, `PATCH /api/passkeys/:id`, `DELETE /api/passkeys/:id`.
-  - Articles: `GET /api/articles/:id`, `GET /api/articles/:id/raw`, `POST /api/articles`, `POST /api/articles/import`, `DELETE /api/articles/:id`, `POST /api/articles/:id/retry`, `POST /api/articles/:id/reenrich`, `PUT /api/articles/:id/progress`, `PUT /api/articles/:id/collapse`, `GET /api/articles/:id/chat`, `POST /api/articles/:id/chat`, `PUT /api/articles/:id/chat`, `PUT /api/articles/:id/pin`.
+  - Articles: `GET /api/articles/:id`, `GET /api/articles/:id/raw`, `POST /api/articles`, `POST /api/articles/import`, `POST /api/articles/extract`, `DELETE /api/articles/:id`, `POST /api/articles/:id/retry`, `POST /api/articles/:id/reenrich`, `PUT /api/articles/:id/progress`, `PUT /api/articles/:id/collapse`, `GET /api/articles/:id/chat`, `POST /api/articles/:id/chat`, `PUT /api/articles/:id/chat`, `PUT /api/articles/:id/pin`.
   - Publishing: `GET /api/articles/:id/publish`, `POST /api/articles/:id/publish`, `DELETE /api/articles/:id/publish`.
   - Vocabulary & translation: `POST /api/lookups`, `POST /api/vocab/delete`, `POST /api/translate`.
   - Settings & providers: `PATCH /api/settings`, `GET /api/llm-providers`, `POST /api/llm-providers`, `PATCH /api/llm-providers/:id`, `DELETE /api/llm-providers/:id`, `POST /api/llm-providers/:id/activate`.
@@ -65,9 +65,14 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 `POST /api/articles/import` accepts an article a client already extracted, and optionally enriched, locally, so moving a library onto a server does not repeat the provider spend. The body carries the metadata, the original text, its tokens, and (optionally) the enrichment, summary, model name and timestamps; the response is the stored `ArticleMeta`.
 
 - The record is deduplicated on the same `url_hash` the ingestion pipeline computes: a normalized source URL when one is supplied, otherwise a hash of the trimmed pasted text.
+- An optional client-supplied `id` ULID keeps the importing client's local row id. Without it the store assigns a fresh ULID; when deduplication matches another row the server returns that row's id.
 - Importing an already-enriched article is a no-op answered with `200` and the existing metadata. Importing over a not-yet-enriched record promotes it in place to `enriched`, keeping its id, creation time, pin, progress and folded branches, and is answered with `200`. A new record is answered with `201`.
-- Without an enrichment the article is stored as `fetched` so server workers can enrich it later. An `enrichment_version` below one resolves to the deployment's current version.
-- Validation rejects missing text or tokens, token offsets that do not index the text, out-of-range enrichment spans, and unknown `source_type` / `content_format` values with `400`. `source_type` accepts `"article"`, `"comments"`, and `"audio"`. The HTTP transport also caps a request body at 4 MiB, so a client sends larger articles through `POST /api/articles` instead.
+- Without an enrichment the article is stored as `fetched` so server workers can enrich it later; the import handler wakes the enrichment pool immediately. A `normalize` flag asks the pool to run the optional normalization pass once before summarizing and annotating the imported text, which is what a client does when it downloaded the page but left processing to the server. An `enrichment_version` below one resolves to the deployment's current version.
+- Validation rejects missing text or tokens, token offsets that do not index the text, out-of-range enrichment spans, a malformed `id`, and unknown `source_type` / `content_format` values with `400`. `source_type` accepts `"article"`, `"comments"`, and `"audio"`. The HTTP transport also caps a request body at 4 MiB, so a client sends larger articles through `POST /api/articles` instead.
+
+### Fetch-only extraction
+
+`POST /api/articles/extract` runs only the fetch stage and returns the extractor output without creating an article. A client that processes content on the device uses it to borrow the server's extractor: the body carries `{url}`, the response carries the canonical URL, title, author, domain, language, raw text, source type, and content format. The text is returned before HTML entity decoding, normalization, tokenization, and enrichment, so the caller can align its own token offsets with the text it stores. The route is authenticated and shares the ingestion rate limiter; blocked hosts map to `400`, oversized pages to `413`, and other extractor failures to `502`.
 
 ## Persistence (SQLite)
 

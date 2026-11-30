@@ -42,7 +42,8 @@ fun ArticleMeta.toEntity(
     urlHash: String = "",
     updatedAt: String = "",
     rawResponse: String = "",
-    retryStage: String = ""
+    retryStage: String = "",
+    localPipeline: String = ""
 ): ArticleMetaEntity = ArticleMetaEntity(
     id = id,
     sourceUrl = sourceUrl,
@@ -65,7 +66,8 @@ fun ArticleMeta.toEntity(
     urlHash = urlHash,
     updatedAt = updatedAt,
     rawResponse = rawResponse,
-    retryStage = retryStage
+    retryStage = retryStage,
+    localPipeline = localPipeline
 )
 
 fun ArticlePayloadEntity.toModel(): ArticlePayload = ArticlePayload(

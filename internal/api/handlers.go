@@ -12,6 +12,7 @@ import (
 	"github.com/gofiber/fiber/v3"
 
 	"deep-reader/internal/config"
+	"deep-reader/internal/extract"
 	"deep-reader/internal/ingest"
 	"deep-reader/internal/lemma"
 	"deep-reader/internal/llm"
@@ -262,12 +263,21 @@ func (s *Server) importArticle(c fiber.Ctx) error {
 
 	meta, created, err := s.store.ImportArticle(c.Context(), imp)
 	if err != nil {
+		if errors.Is(err, ports.ErrDuplicate) {
+			return sendError(c, fiber.StatusConflict, "an article with this id or URL already exists")
+		}
 		return s.serverError(c, "import article", err)
 	}
 
 	status := fiber.StatusOK
 	if created {
 		status = fiber.StatusCreated
+	}
+	// Server mode can import a fetched article that a device downloaded but
+	// chose not to process. Wake the pool so that article continues through
+	// enrichment instead of waiting for the next restart.
+	if meta.Status == model.StatusFetched && s.enrich != nil {
+		s.enrich.Notify()
 	}
 	s.log.Info("imported article stored",
 		slog.String("article_id", meta.ID),
@@ -276,6 +286,72 @@ func (s *Server) importArticle(c fiber.Ctx) error {
 		slog.Int("token_count", meta.TokenCount),
 	)
 	return c.Status(status).JSON(meta)
+}
+
+// extractArticle handles POST /api/articles/extract: it runs only the fetch
+// stage and returns the extracted content without creating an article. Clients
+// that process content on the device use it to borrow the server's extractor
+// while keeping all model calls local.
+func (s *Server) extractArticle(c fiber.Ctx) error {
+	if s.extractor == nil {
+		return sendError(c, fiber.StatusServiceUnavailable, "extraction is not available")
+	}
+	var req model.ExtractArticleRequest
+	if err := c.Bind().Body(&req); err != nil {
+		return sendError(c, fiber.StatusBadRequest, "invalid JSON body")
+	}
+	rawURL := strings.TrimSpace(req.URL)
+	if rawURL == "" {
+		return sendError(c, fiber.StatusBadRequest, "url is required")
+	}
+
+	result, err := s.extractor.Extract(c.Context(), rawURL)
+	if err != nil {
+		status, msg := mapExtractError(err)
+		if status >= fiber.StatusInternalServerError {
+			s.log.Error("extract article failed",
+				slog.String("request_id", requestIDOf(c)),
+				slog.Any("error", err),
+			)
+		}
+		return sendError(c, status, msg)
+	}
+	if result == nil {
+		return sendError(c, fiber.StatusBadGateway, "the extractor returned no content")
+	}
+	sourceType := result.SourceType
+	if sourceType == "" {
+		sourceType = model.SourceTypeArticle
+	}
+	contentFormat := result.ContentFormat
+	if contentFormat == "" {
+		contentFormat = model.ContentFormatPlain
+	}
+
+	return c.JSON(model.ExtractArticleResponse{
+		CanonicalURL:  result.CanonicalURL,
+		Title:         result.Title,
+		Author:        result.Author,
+		SourceDomain:  result.Domain,
+		Lang:          result.Lang,
+		Text:          result.Text,
+		SourceType:    sourceType,
+		ContentFormat: contentFormat,
+	})
+}
+
+// mapExtractError classifies extractor failures for the fetch-only endpoint.
+func mapExtractError(err error) (status int, msg string) {
+	switch {
+	case errors.Is(err, extract.ErrBlockedHost):
+		return fiber.StatusBadRequest, "the URL points to a blocked host"
+	case errors.Is(err, extract.ErrTooLarge):
+		return fiber.StatusRequestEntityTooLarge, "the page is too large"
+	case isBadURL(err):
+		return fiber.StatusBadRequest, "invalid URL"
+	default:
+		return fiber.StatusBadGateway, "failed to extract the page"
+	}
 }
 
 // buildArticleImport turns a validated request into the store input: it
@@ -341,24 +417,26 @@ func buildArticleImport(currentEnrichmentVersion int, req model.ImportArticleReq
 
 	return ports.ArticleImport{
 		Article: model.Article{
-			SourceURL:         sourceURL,
-			URLHash:           urlHash,
-			Title:             title,
-			Author:            strings.TrimSpace(req.Author),
-			SourceDomain:      domain,
-			Lang:              strings.TrimSpace(req.Lang),
-			OriginalText:      req.OriginalText,
-			Tokens:            req.Tokens,
-			ContentFormat:     req.ContentFormat,
-			SourceType:        req.SourceType,
-			Summary:           req.Summary,
-			Status:            status,
-			EnrichmentVersion: enrichmentVersion,
-			LLMModel:          req.LLMModel,
-			Pinned:            req.Pinned,
-			CreatedAt:         createdAt,
-			EnrichedAt:        enrichedAt,
-			UpdatedAt:         nowUTC,
+			ID:                 strings.TrimSpace(req.ID),
+			SourceURL:          sourceURL,
+			URLHash:            urlHash,
+			Title:              title,
+			Author:             strings.TrimSpace(req.Author),
+			SourceDomain:       domain,
+			Lang:               strings.TrimSpace(req.Lang),
+			OriginalText:       req.OriginalText,
+			Tokens:             req.Tokens,
+			ContentFormat:      req.ContentFormat,
+			SourceType:         req.SourceType,
+			Summary:            req.Summary,
+			Status:             status,
+			EnrichmentVersion:  enrichmentVersion,
+			LLMModel:           req.LLMModel,
+			Pinned:             req.Pinned,
+			NeedsNormalization: req.Normalize && req.Enrichment == nil,
+			CreatedAt:          createdAt,
+			EnrichedAt:         enrichedAt,
+			UpdatedAt:          nowUTC,
 		},
 		Enrichment:         req.Enrichment,
 		EnrichmentCoverage: req.EnrichmentCoverage,

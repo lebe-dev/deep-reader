@@ -75,6 +75,7 @@ class ConnectViewModelTest {
             harness.api,
             OutboxWriter(harness.database, scheduler),
             harness.authStore,
+            devicePrefs,
             FakeLocalPipelineScheduler()
         )
         migrator = ServerToLocalMigrator(

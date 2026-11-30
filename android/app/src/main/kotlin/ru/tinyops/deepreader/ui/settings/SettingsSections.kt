@@ -7,6 +7,7 @@ enum class SettingsSection {
     READING,
     APPEARANCE,
     LLM,
+    PROCESSING,
     AUDIO,
     PUBLIC_PAGES,
     SECURITY,
@@ -31,6 +32,7 @@ internal val SettingsSection.group: SettingsGroup
         SettingsSection.APPEARANCE -> SettingsGroup.READER
 
         SettingsSection.LLM,
+        SettingsSection.PROCESSING,
         SettingsSection.AUDIO -> SettingsGroup.TRANSLATION
 
         SettingsSection.DEVICE,
@@ -44,6 +46,7 @@ internal val SettingsSection.group: SettingsGroup
 
 /** Hidden sections that only make sense against a server. */
 internal val ServerOnlySettingsSections = setOf(
+    SettingsSection.PROCESSING,
     SettingsSection.PUBLIC_PAGES,
     SettingsSection.SECURITY,
     SettingsSection.SERVER

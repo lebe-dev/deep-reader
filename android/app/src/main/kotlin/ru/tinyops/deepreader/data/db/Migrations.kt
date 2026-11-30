@@ -114,3 +114,10 @@ val MIGRATION_4_5: Migration = object : Migration(4, 5) {
         )
     }
 }
+
+/** Adds the local pipeline routing marker without touching existing rows. */
+val MIGRATION_5_6: Migration = object : Migration(5, 6) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE articles_meta ADD COLUMN local_pipeline TEXT NOT NULL DEFAULT ''")
+    }
+}

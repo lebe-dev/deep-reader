@@ -46,6 +46,7 @@ import ru.tinyops.deepreader.data.db.OutboxPayloads
 import ru.tinyops.deepreader.data.db.SyncStateEntity
 import ru.tinyops.deepreader.data.images.ArticleImageFetcher
 import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.local.LocalToServerMigrator
 import ru.tinyops.deepreader.data.local.MigrationApiFactory
 import ru.tinyops.deepreader.data.local.ServerConnectService
@@ -54,11 +55,13 @@ import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
+import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedAudioConfigDataStore
+import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.OutboxWriter
 import ru.tinyops.deepreader.data.repo.SettingsRepository
@@ -97,6 +100,7 @@ class SettingsViewModelTest {
 
     private val database get() = harness.database
 
+    @Suppress("LongMethod")
     @Before
     fun setUp() {
         Dispatchers.setMain(dispatcher)
@@ -114,6 +118,7 @@ class SettingsViewModelTest {
             harness.api,
             outboxWriter,
             harness.authStore,
+            devicePrefs,
             FakeLocalPipelineScheduler()
         )
         transcriptionRepository = TranscriptionRepository(
@@ -125,6 +130,12 @@ class SettingsViewModelTest {
             )
         )
         telemetryConsent = FakeTelemetryConsent()
+        val localProviders = LocalLlmProviderStore(
+            database.localProviderDao(),
+            EncryptedProviderSecretsStore(
+                createEncryptedProviderSecretsDataStore(File(tempFolder.root, "secrets.enc"), PassThroughCipher, scope)
+            )
+        )
         val authRepository = AuthRepository(
             api = harness.api,
             authStore = harness.authStore,
@@ -146,6 +157,7 @@ class SettingsViewModelTest {
             articles = articles,
             backupExporter = BackupExporter(database, devicePrefs),
             backupImporter = BackupImporter(database, devicePrefs, BackupLimits()),
+            localProviders = localProviders,
             telemetryConsent = telemetryConsent,
             serverToLocal = ServerToLocalMigrator(
                 api = harness.api,

@@ -16,6 +16,7 @@ internal val SettingsSection.labelRes: Int
         SettingsSection.READING -> R.string.settings_tab_reading
         SettingsSection.APPEARANCE -> R.string.settings_tab_appearance
         SettingsSection.LLM -> R.string.settings_tab_llm
+        SettingsSection.PROCESSING -> R.string.settings_tab_processing
         SettingsSection.AUDIO -> R.string.settings_tab_audio
         SettingsSection.PUBLIC_PAGES -> R.string.settings_tab_public
         SettingsSection.SECURITY -> R.string.settings_tab_security
@@ -32,6 +33,7 @@ internal val SettingsSection.summaryRes: Int
         SettingsSection.READING -> R.string.settings_summary_reading
         SettingsSection.APPEARANCE -> R.string.settings_summary_appearance
         SettingsSection.LLM -> R.string.settings_summary_llm
+        SettingsSection.PROCESSING -> R.string.settings_summary_processing
         SettingsSection.AUDIO -> R.string.settings_summary_audio
         SettingsSection.PUBLIC_PAGES -> R.string.settings_summary_public
         SettingsSection.SECURITY -> R.string.settings_summary_security

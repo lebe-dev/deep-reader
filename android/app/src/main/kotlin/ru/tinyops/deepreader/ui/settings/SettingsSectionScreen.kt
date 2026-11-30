@@ -95,6 +95,7 @@ private fun SettingsSectionContent(
     when (section) {
         SettingsSection.READING -> ReadingSettingsSection(state, onEvent, modifier)
         SettingsSection.APPEARANCE -> AppearanceSettingsSection(state, onEvent, modifier)
+        SettingsSection.PROCESSING -> ProcessingSettingsSection(state, onEvent, modifier)
         SettingsSection.PUBLIC_PAGES -> PublicPagesSettingsSection(state, onEvent, modifier)
         SettingsSection.DEVICE -> DeviceSettingsSection(state = state, onEvent = onEvent, modifier = modifier)
         SettingsSection.STORAGE -> StorageSettingsSection(state, onEvent, modifier)

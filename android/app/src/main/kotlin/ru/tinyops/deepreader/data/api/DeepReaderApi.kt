@@ -28,6 +28,8 @@ import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.AuthInfo
 import ru.tinyops.deepreader.core.model.AuthResponse
 import ru.tinyops.deepreader.core.model.ConfigResponse
+import ru.tinyops.deepreader.core.model.ExtractArticleRequest
+import ru.tinyops.deepreader.core.model.ExtractArticleResponse
 import ru.tinyops.deepreader.core.model.ImportArticleRequest
 import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.LlmProviderCreateRequest
@@ -152,6 +154,14 @@ interface DeepReaderApi {
 
     @POST("api/articles")
     suspend fun addArticleText(@Body request: AddTextRequest): AddArticleResponse
+
+    /**
+     * `POST /api/articles/extract`: the server fetches a page and returns its
+     * content without creating an article. Used when this device processes the
+     * content but the server downloads it.
+     */
+    @POST("api/articles/extract")
+    suspend fun extractArticle(@Body request: ExtractArticleRequest): ExtractArticleResponse
 
     /**
      * `POST /api/articles/import`: an article the client already extracted and

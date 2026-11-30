@@ -18,6 +18,7 @@ import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
+import ru.tinyops.deepreader.core.model.LlmProvider
 import ru.tinyops.deepreader.core.model.ServerInfo
 import ru.tinyops.deepreader.core.model.Settings
 import ru.tinyops.deepreader.core.model.SettingsLimits
@@ -36,6 +37,7 @@ import ru.tinyops.deepreader.data.backup.BackupImporter
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.images.articleImageCacheBytes
 import ru.tinyops.deepreader.data.images.articleImageCacheDirectory
+import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.local.LocalToServerMigrator
 import ru.tinyops.deepreader.data.local.ServerConnectService
 import ru.tinyops.deepreader.data.local.ServerToLocalMigrator
@@ -46,6 +48,7 @@ import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
+import ru.tinyops.deepreader.data.prefs.StageTarget
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
 import ru.tinyops.deepreader.data.repo.TranscriptionRepository
@@ -121,6 +124,8 @@ data class SettingsUiState(
     val serverInfo: ServerInfo? = null,
     val lastSyncedAt: String? = null,
     val devicePrefs: DevicePrefs = DevicePrefs(),
+    /** On-device model profiles, used when processing runs here in server mode. */
+    val localProviders: List<LlmProvider> = emptyList(),
     val username: String? = null,
     val serverUrl: String? = null,
     val storage: StorageMetrics = StorageMetrics(),
@@ -176,6 +181,11 @@ sealed interface SettingsEvent {
         data class SetTtl(val hours: Int) : Public
     }
 
+    sealed interface Processing : SettingsEvent {
+        data class SetDownloadTarget(val target: StageTarget) : Processing
+        data class SetProcessTarget(val target: StageTarget) : Processing
+    }
+
     sealed interface Storage : SettingsEvent {
         data object ClearCache : Storage
         data object FullResync : Storage
@@ -214,6 +224,7 @@ class SettingsViewModel @Inject constructor(
     private val articles: ArticleRepository,
     private val backupExporter: BackupExporter,
     private val backupImporter: BackupImporter,
+    private val localProviders: LocalLlmProviderStore,
     private val telemetryConsent: TelemetryConsent,
     serverToLocal: ServerToLocalMigrator,
     localToServer: LocalToServerMigrator,
@@ -246,6 +257,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsEvent.Reading -> onReadingEvent(event)
             is SettingsEvent.Appearance -> onAppearanceEvent(event)
             is SettingsEvent.Public.SetTtl -> launchAction { applyPublicPageTtl(event.hours) }
+            is SettingsEvent.Processing -> onProcessingEvent(event)
             is SettingsEvent.Device -> onDeviceEvent(event)
             is SettingsEvent.Storage -> onStorageEvent(event)
             SettingsEvent.DismissNotice -> _state.update { it.copy(notice = null) }
@@ -458,6 +470,18 @@ class SettingsViewModel @Inject constructor(
         telemetryConsent.setEnabled(enabled)
     }
 
+    internal suspend fun applyDownloadTarget(target: StageTarget) {
+        if (devicePrefsStore.current().downloadTarget == target) return
+        devicePrefsStore.setDownloadTarget(target)
+        notifySaved()
+    }
+
+    internal suspend fun applyProcessTarget(target: StageTarget) {
+        if (devicePrefsStore.current().processTarget == target) return
+        devicePrefsStore.setProcessTarget(target)
+        notifySaved()
+    }
+
     internal suspend fun refreshStorage() {
         val stats = database.localStoreDao().cacheStats()
         val databaseBytes = withContext(Dispatchers.IO) {
@@ -667,6 +691,11 @@ class SettingsViewModel @Inject constructor(
                 _state.update { it.copy(syncing = syncing) }
             }
         }
+        viewModelScope.launch {
+            localProviders.observeAll().collect { providers ->
+                _state.update { it.copy(localProviders = providers) }
+            }
+        }
     }
 
     private fun onReadingEvent(event: SettingsEvent.Reading) {
@@ -690,6 +719,13 @@ class SettingsViewModel @Inject constructor(
             is SettingsEvent.Appearance.SetLineHeight -> launchAction { applyLineHeight(event.value) }
             is SettingsEvent.Appearance.SetWidth -> launchAction { applyReaderWidth(event.width) }
             is SettingsEvent.Appearance.SetUnderlines -> launchAction { applyUnderlines(event.enabled) }
+        }
+    }
+
+    private fun onProcessingEvent(event: SettingsEvent.Processing) {
+        when (event) {
+            is SettingsEvent.Processing.SetDownloadTarget -> launchAction { applyDownloadTarget(event.target) }
+            is SettingsEvent.Processing.SetProcessTarget -> launchAction { applyProcessTarget(event.target) }
         }
     }
 

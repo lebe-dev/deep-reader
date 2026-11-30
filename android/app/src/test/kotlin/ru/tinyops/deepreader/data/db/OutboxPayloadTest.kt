@@ -17,6 +17,7 @@ class OutboxPayloadTest {
         val payloads = listOf(
             OutboxPayload.AddArticle("https://example.com"),
             OutboxPayload.AddText("Pasted text", "Title", "https://example.com"),
+            OutboxPayload.ImportArticle("01HZZZZZZZZZZZZZZZZZZZZZZ", enriched = true),
             OutboxPayload.DeleteArticle("a1"),
             OutboxPayload.Retry("a1"),
             OutboxPayload.ReEnrich("a1", "topup"),
@@ -57,7 +58,7 @@ class OutboxPayloadTest {
 
     @Test
     fun allKindsAreStorable() {
-        assertEquals(14, OutboxKind.entries.size)
+        assertEquals(15, OutboxKind.entries.size)
         OutboxKind.entries.forEach { kind ->
             assertEquals(kind, OutboxKind.fromWireName(kind.wireName))
         }

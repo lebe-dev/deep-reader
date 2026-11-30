@@ -322,8 +322,8 @@ func (s *SQLite) CreateArticle(ctx context.Context, a *model.Article) error {
 // The work runs in one write transaction: an existing row is either returned
 // untouched (already enriched, or the import carries no enrichment) or promoted
 // in place, so its id, progress and folded branches survive. A new row is
-// inserted with a fresh ULID and, when the import carries an enrichment, its
-// enrichments row is written in the same transaction.
+// inserted with the client-supplied ULID or a fresh one, and when the import
+// carries an enrichment its enrichments row is written in the same transaction.
 func (s *SQLite) ImportArticle(ctx context.Context, imp ports.ArticleImport) (model.ArticleMeta, bool, error) {
 	a := imp.Article
 	if a.ID == "" {
@@ -357,6 +357,12 @@ func (s *SQLite) ImportArticle(ctx context.Context, imp ports.ArticleImport) (mo
 		// An enriched record is canonical: importing over it must not replace
 		// the server's own enrichment.
 		if existing.status == model.StatusEnriched || imp.Enrichment == nil {
+			if existing.status == model.StatusFetched && a.NeedsNormalization {
+				const mark = `UPDATE articles SET needs_normalization=1, updated_at=? WHERE id=?`
+				if _, uerr := tx.ExecContext(ctx, mark, fmtTime(now()), existing.id); uerr != nil {
+					return model.ArticleMeta{}, false, fmt.Errorf("store: ImportArticle mark normalization: %w", uerr)
+				}
+			}
 			meta, err := articleMetaTx(ctx, tx, existing.id)
 			if err != nil {
 				return model.ArticleMeta{}, false, err
@@ -403,14 +409,14 @@ func (s *SQLite) ImportArticle(ctx context.Context, imp ports.ArticleImport) (mo
 	const insArticle = `INSERT INTO articles
         (id, source_url, url_hash, title, author, source_domain, lang,
          original_text, content_format, source_type, tokens, summary, status,
-         enrichment_version, error, pinned, created_at, enriched_at, updated_at,
+         enrichment_version, error, pinned, needs_normalization, created_at, enriched_at, updated_at,
          enrichment_coverage, llm_model, lemma_version)
-        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
+        VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)`
 	if _, err := tx.ExecContext(ctx, insArticle,
 		a.ID, a.SourceURL, a.URLHash, a.Title, a.Author, a.SourceDomain, a.Lang,
 		a.OriginalText, contentFormatOrDefault(a.ContentFormat), sourceTypeOrDefault(a.SourceType),
 		tokensJSON, a.Summary, status,
-		a.EnrichmentVersion, "", pinned, fmtTime(createdAt), fmtTime(enrichedAt), fmtTime(nowUTC),
+		a.EnrichmentVersion, "", pinned, boolToInt(a.NeedsNormalization), fmtTime(createdAt), fmtTime(enrichedAt), fmtTime(nowUTC),
 		coverage, a.LLMModel, imp.LemmaVersion,
 	); err != nil {
 		if isSQLiteUnique(err) {
@@ -485,7 +491,8 @@ func promoteImportedArticle(
                     original_text=?, content_format=?, source_type=?, tokens=?,
                     summary=?, status='enriched', enrichment_version=?,
                     error='', enriched_at=?, enrichment_coverage=?, llm_model=?,
-                    lemma_version=?, raw_llm_response='', progress_stage='', updated_at=?
+                    lemma_version=?, raw_llm_response='', progress_stage='',
+                    needs_normalization=0, updated_at=?
                 WHERE id=?`
 	if _, err := tx.ExecContext(ctx, upd,
 		nonEmpty(a.SourceURL, existing.sourceURL),
@@ -579,7 +586,7 @@ func nonEmpty(value, fallback string) string {
 func (s *SQLite) GetArticleByHash(ctx context.Context, urlHash string) (*model.Article, error) {
 	const q = `SELECT id, source_url, url_hash, title, author, source_domain, lang,
                       original_text, content_format, source_type, tokens, status, enrichment_version, error,
-                      created_at, enriched_at, updated_at, pinned, llm_model
+                      created_at, enriched_at, updated_at, pinned, llm_model, needs_normalization
                FROM articles WHERE url_hash = ?`
 	row := s.db.QueryRowContext(ctx, q, urlHash)
 	a, err := scanArticle(row)
@@ -658,7 +665,7 @@ func (s *SQLite) ListArticleMeta(ctx context.Context, since time.Time) ([]model.
 func (s *SQLite) GetArticle(ctx context.Context, id string) (*model.Article, error) {
 	const q = `SELECT id, source_url, url_hash, title, author, source_domain, lang,
                       original_text, content_format, source_type, tokens, status, enrichment_version, error,
-                      created_at, enriched_at, updated_at, pinned, llm_model
+                      created_at, enriched_at, updated_at, pinned, llm_model, needs_normalization
                FROM articles WHERE id = ?`
 	row := s.db.QueryRowContext(ctx, q, id)
 	a, err := scanArticle(row)
@@ -953,7 +960,7 @@ func (s *SQLite) SaveEnrichmentProgress(ctx context.Context, id string, e model.
 func (s *SQLite) ListWork(ctx context.Context, limit int) ([]model.Article, error) {
 	const q = `SELECT id, source_url, url_hash, title, author, source_domain, lang,
                       original_text, content_format, source_type, tokens, summary, status, enrichment_version, error,
-                      created_at, enriched_at, updated_at, pinned, llm_model
+                      created_at, enriched_at, updated_at, pinned, llm_model, needs_normalization
                FROM articles
                WHERE status IN ('queued','fetching','fetched','enriching','topup_queued')
                ORDER BY created_at ASC LIMIT ?`
@@ -993,7 +1000,7 @@ func (s *SQLite) SaveContent(ctx context.Context, id string, c ports.ContentUpda
 	const q = `UPDATE articles
 	           SET source_url=?, title=?, author=?, source_domain=?, lang=?,
 	               original_text=?, content_format=?, source_type=?, tokens=?,
-	               status='fetched', error='', raw_llm_response='', updated_at=?
+	               status='fetched', error='', raw_llm_response='', needs_normalization=0, updated_at=?
 	           WHERE id=?`
 	res, err := s.write.ExecContext(ctx, q,
 		c.SourceURL, c.Title, c.Author, c.SourceDomain, c.Lang,
@@ -1493,15 +1500,16 @@ func (s *SQLite) ListThreadCollapse(ctx context.Context, since time.Time) ([]mod
 func scanArticle(row *sql.Row) (*model.Article, error) {
 	var a model.Article
 	var tokJSON, createdAtStr, enrichedAtStr, updatedAtStr string
-	var pinned int
+	var pinned, needsNormalization int
 	if err := row.Scan(
 		&a.ID, &a.SourceURL, &a.URLHash, &a.Title, &a.Author, &a.SourceDomain, &a.Lang,
 		&a.OriginalText, &a.ContentFormat, &a.SourceType, &tokJSON, &a.Status, &a.EnrichmentVersion, &a.Error,
-		&createdAtStr, &enrichedAtStr, &updatedAtStr, &pinned, &a.LLMModel,
+		&createdAtStr, &enrichedAtStr, &updatedAtStr, &pinned, &a.LLMModel, &needsNormalization,
 	); err != nil {
 		return nil, err // let caller handle sql.ErrNoRows
 	}
 	a.Pinned = pinned == 1
+	a.NeedsNormalization = needsNormalization == 1
 	return finishArticle(&a, tokJSON, createdAtStr, enrichedAtStr, updatedAtStr)
 }
 
@@ -1509,15 +1517,16 @@ func scanArticle(row *sql.Row) (*model.Article, error) {
 func scanArticleRow(rows *sql.Rows) (*model.Article, error) {
 	var a model.Article
 	var tokJSON, createdAtStr, enrichedAtStr, updatedAtStr string
-	var pinned int
+	var pinned, needsNormalization int
 	if err := rows.Scan(
 		&a.ID, &a.SourceURL, &a.URLHash, &a.Title, &a.Author, &a.SourceDomain, &a.Lang,
 		&a.OriginalText, &a.ContentFormat, &a.SourceType, &tokJSON, &a.Summary, &a.Status, &a.EnrichmentVersion, &a.Error,
-		&createdAtStr, &enrichedAtStr, &updatedAtStr, &pinned, &a.LLMModel,
+		&createdAtStr, &enrichedAtStr, &updatedAtStr, &pinned, &a.LLMModel, &needsNormalization,
 	); err != nil {
 		return nil, fmt.Errorf("store: scanArticleRow: %w", err)
 	}
 	a.Pinned = pinned == 1
+	a.NeedsNormalization = needsNormalization == 1
 	return finishArticle(&a, tokJSON, createdAtStr, enrichedAtStr, updatedAtStr)
 }
 

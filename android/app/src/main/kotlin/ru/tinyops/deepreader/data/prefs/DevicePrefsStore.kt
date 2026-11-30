@@ -31,6 +31,9 @@ enum class ReaderFont { PT_SERIF, LIBRE_BASKERVILLE, MERRIWEATHER, ATKINSON_HYPE
 /** Reading column width selected on this device. */
 enum class ReaderWidth { NARROW, MEDIUM, WIDE }
 
+/** Where one ingestion stage runs while connected to a server. */
+enum class StageTarget { SERVER, DEVICE }
+
 /**
  * Device-local preferences.
  *
@@ -52,6 +55,10 @@ data class DevicePrefs(
     val appLogEnabled: Boolean = false,
     /** Severity filter of the application log viewer. */
     val appLogLevel: LogLevel = LogLevel.INFO,
+    /** Who extracts a new link in server mode: the server or this device. */
+    val downloadTarget: StageTarget = StageTarget.SERVER,
+    /** Who normalizes, summarizes, and translates new content in server mode. */
+    val processTarget: StageTarget = StageTarget.SERVER,
     val localMarkdownNewEnabled: Boolean = true,
     val localMarkdownBaseUrl: String = DEFAULT_LOCAL_MARKDOWN_BASE_URL,
     val localMarkdownDailyLimit: Int = DEFAULT_LOCAL_MARKDOWN_DAILY_LIMIT,
@@ -133,6 +140,16 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         dataStore.edit { it[Keys.APP_LOG_LEVEL] = level.name }
     }
 
+    /** Chooses who extracts new links while connected to a server. */
+    suspend fun setDownloadTarget(target: StageTarget) {
+        dataStore.edit { it[Keys.DOWNLOAD_TARGET] = target.name }
+    }
+
+    /** Chooses who processes new content while connected to a server. */
+    suspend fun setProcessTarget(target: StageTarget) {
+        dataStore.edit { it[Keys.PROCESS_TARGET] = target.name }
+    }
+
     /** Enables the markdown.new fallback used by the on-device pipeline. */
     suspend fun setLocalMarkdownNewEnabled(enabled: Boolean) {
         dataStore.edit { it[Keys.LOCAL_MARKDOWN_NEW_ENABLED] = enabled }
@@ -177,6 +194,8 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         sendErrorReports = this[Keys.SEND_ERROR_REPORTS] ?: false,
         appLogEnabled = this[Keys.APP_LOG_ENABLED] ?: false,
         appLogLevel = this[Keys.APP_LOG_LEVEL].toLogLevel(),
+        downloadTarget = this[Keys.DOWNLOAD_TARGET].toStageTarget(StageTarget.SERVER),
+        processTarget = this[Keys.PROCESS_TARGET].toStageTarget(StageTarget.SERVER),
         localMarkdownNewEnabled = this[Keys.LOCAL_MARKDOWN_NEW_ENABLED] ?: true,
         localMarkdownBaseUrl = this[Keys.LOCAL_MARKDOWN_BASE_URL]
             ?: DevicePrefs.DEFAULT_LOCAL_MARKDOWN_BASE_URL,
@@ -202,6 +221,8 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         val SEND_ERROR_REPORTS = booleanPreferencesKey("send_error_reports")
         val APP_LOG_ENABLED = booleanPreferencesKey("app_log_enabled")
         val APP_LOG_LEVEL = stringPreferencesKey("app_log_level")
+        val DOWNLOAD_TARGET = stringPreferencesKey("download_target")
+        val PROCESS_TARGET = stringPreferencesKey("process_target")
         val LOCAL_MARKDOWN_NEW_ENABLED = booleanPreferencesKey("local_markdown_new_enabled")
         val LOCAL_MARKDOWN_BASE_URL = stringPreferencesKey("local_markdown_base_url")
         val LOCAL_MARKDOWN_DAILY_LIMIT = intPreferencesKey("local_markdown_daily_limit")
@@ -222,6 +243,9 @@ private fun String?.toReaderWidth(): ReaderWidth =
     ReaderWidth.entries.firstOrNull { it.name == this } ?: ReaderWidth.MEDIUM
 
 private fun String?.toLogLevel(): LogLevel = LogLevel.entries.firstOrNull { it.name == this } ?: LogLevel.INFO
+
+private fun String?.toStageTarget(fallback: StageTarget): StageTarget =
+    StageTarget.entries.firstOrNull { it.name == this } ?: fallback
 
 /** Creates the device preferences store at [file]. */
 fun createDevicePreferencesDataStore(

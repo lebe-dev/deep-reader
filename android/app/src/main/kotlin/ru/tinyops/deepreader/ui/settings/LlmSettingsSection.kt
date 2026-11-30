@@ -64,7 +64,7 @@ fun LlmSettingsSection(modifier: Modifier = Modifier, viewModel: LlmSettingsView
             onDelete = { deleteTarget = it },
             onTest = { id -> onEvent(LlmSettingsEvent.TestProvider(id)) }
         )
-        if (state.mode == AppMode.LOCAL) {
+        if (state.mode == AppMode.LOCAL || state.downloadOnDevice || state.usesLocalProviders) {
             LocalExtractionCard(state = state, onEvent = onEvent)
         }
         EnrichmentSection(state = state, onEvent = onEvent)
@@ -99,7 +99,7 @@ private fun ProvidersCard(
     onDelete: (LlmProvider) -> Unit,
     onTest: (String) -> Unit
 ) {
-    val local = state.mode == AppMode.LOCAL
+    val local = state.usesLocalProviders
     SettingsGroupCard(title = stringResource(R.string.settings_llm_providers_title)) {
         SettingsHint(stringResource(R.string.settings_llm_providers_description))
         when {

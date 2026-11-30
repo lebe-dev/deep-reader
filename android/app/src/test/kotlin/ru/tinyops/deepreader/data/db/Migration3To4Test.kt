@@ -106,6 +106,21 @@ class Migration3To4Test {
         assertSchema(file, version = CURRENT_VERSION)
     }
 
+    @Test
+    fun migrationFromVersion5AddsLocalPipelineColumn() = runBlocking {
+        val file = File(tempFolder.root, "deep_reader.db")
+        seedDatabase(file, version = 5)
+
+        val database = openDatabase(file)
+        try {
+            val meta = assertNotNull(database.articleMetaDao().getById("a1"))
+            assertEquals("", meta.localPipeline)
+        } finally {
+            database.close()
+        }
+        assertSchema(file, version = CURRENT_VERSION)
+    }
+
     private fun seedVersion3Database(file: File) = seedDatabase(file, version = 3)
 
     private fun seedDatabase(file: File, version: Int) {
@@ -161,7 +176,7 @@ class Migration3To4Test {
         DeepReaderDatabase::class.java,
         file.absolutePath
     )
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5)
+        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6)
         .allowMainThreadQueries()
         .build()
 
@@ -271,6 +286,6 @@ class Migration3To4Test {
         const val DATABASE_CLASS = "ru.tinyops.deepreader.data.db.DeepReaderDatabase"
         const val TIMESTAMP = "2026-01-02T00:00:00Z"
         const val HASH = "hash-a1"
-        const val CURRENT_VERSION = 5
+        const val CURRENT_VERSION = 6
     }
 }

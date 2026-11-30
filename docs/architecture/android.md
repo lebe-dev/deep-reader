@@ -89,11 +89,11 @@ HTTP requests add one debug line per exchange with method, host, path, status, a
 
 ## Data Layer
 
-Room (`data/db/`, database `deep_reader.db`, schema version 4) stores:
+Room (`data/db/`, database `deep_reader.db`, schema version 6) stores:
 
 | Table | Contents |
 |---|---|
-| `articles_meta` | Library rows: title, author, source, status, pin, progress stage, summary, model, coverage, public URL, normalized `url_hash`, local `updated_at`, the truncated provider output in `raw_response`, and the local `retry_stage` |
+| `articles_meta` | Library rows: title, author, source, status, pin, progress stage, summary, model, coverage, public URL, normalized `url_hash`, local `updated_at`, the truncated provider output in `raw_response`, the local `retry_stage`, and the local-only `local_pipeline` routing marker |
 | `articles_payload` | Cached bodies: tokens, enrichment, source text and format, and `completed_spans_json` checkpoints |
 | `progress` | Reading position and read flag per article |
 | `thread_collapse` | Folded comment branches per article |
@@ -107,13 +107,13 @@ Room (`data/db/`, database `deep_reader.db`, schema version 4) stores:
 | `local_lookup_dedupe` | Counted lookup spans, so repeated taps are idempotent |
 | `transcription_jobs` | Queued, running, failed, and cancelled YouTube transcriptions with stage, progress, error, chapters, chunk manifest, and completed chunk checkpoint |
 
-Room upgrades run through the explicit migrations registered in `StorageModule`; `MIGRATION_2_3` creates `transcription_jobs`, `MIGRATION_3_4` adds the local pipeline resume columns (`retry_stage` and `completed_spans_json`), and `MIGRATION_4_5` creates `article_chats`. Existing article rows survive each upgrade. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.data.db.DeepReaderDatabase/5.json`.
+Room upgrades run through the explicit migrations registered in `StorageModule`; `MIGRATION_2_3` creates `transcription_jobs`, `MIGRATION_3_4` adds the local pipeline resume columns (`retry_stage` and `completed_spans_json`), `MIGRATION_4_5` creates `article_chats`, and `MIGRATION_5_6` adds the local `local_pipeline` column. Existing article rows survive each upgrade. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.db.DeepReaderDatabase/6.json`.
 
 `EncryptedAuthStore` keeps the server URL, bearer token, username, passkey flag, and operation mode in a Tink-encrypted (AES-256-GCM) DataStore file outside Room, so clearing the article cache never signs the user out. `EncryptedProviderSecretsStore` keeps the standalone provider API keys in a second encrypted file at `files/auth/provider_secrets.enc`; Room only holds a masked `key_preview` and a `has_key` flag, and the key material never reaches the outbox, a log line, a crash report, or a backup archive.
 
 `EncryptedAudioConfigStore` keeps the audio transcription provider settings in a third Tink-encrypted DataStore file outside Room: base URL, model, outline model, API key, language, timestamp toggle, and the Wi-Fi-only option. The config is device-scoped and never synced, so each install points at its own transcription endpoint; `AudioTranscriptionConfig` masks the key for display, omits it from `toString`, and offers OpenRouter and OpenAI presets. Clearing the key keeps the endpoint and preferences, and clearing the article cache leaves the config intact.
 
-`DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, last login name, background sync interval, image prefetch toggles, the application log switch and level, and the on-device pipeline settings (`localMarkdownNewEnabled`, `localMarkdownBaseUrl`, `localMarkdownDailyLimit`, `localNormalizeEnabled`, `localChunkTokensDefault`, `localMaxRetries`, `localRequestTimeoutSeconds`). Synced settings live in the `sync_state` snapshot instead; before the first sync delivers one, `SettingsRepository` falls back to `SettingsDefaults.defaultSettings()`, so the settings sections stay editable without a server.
+`DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, last login name, background sync interval, image prefetch toggles, the application log switch and level, the download and processing targets used in server mode, and the on-device pipeline settings (`localMarkdownNewEnabled`, `localMarkdownBaseUrl`, `localMarkdownDailyLimit`, `localNormalizeEnabled`, `localChunkTokensDefault`, `localMaxRetries`, `localRequestTimeoutSeconds`). Synced settings live in the `sync_state` snapshot instead; before the first sync delivers one, `SettingsRepository` falls back to `SettingsDefaults.defaultSettings()`, so the settings sections stay editable without a server.
 
 ### Mode-aware repositories
 
@@ -121,7 +121,7 @@ View models observe Room flows as their single UI data source. Repositories bran
 
 | Repository | `LOCAL` | `SERVER` |
 |---|---|---|
-| `ArticleRepository` | Writes Room only. `addByUrl` normalizes the link, deduplicates by `url_hash`, inserts a pinned `queued` row, and schedules the pipeline. `addText` derives the title, detects Markdown, tokenizes and lemmatizes, writes metadata and payload as `fetched`, and schedules the pipeline. Pin, delete, progress, and collapse stay local. `reEnrich` keeps the body readable: a top-up marks `topup_queued`, a full run clears only the annotations. | Writes Room plus an outbox entry for every mutation and schedules a drain. `addByUrl` and `addText` queue the request, while the library shows the pending item from the outbox. |
+| `ArticleRepository` | Writes Room only. `addByUrl` normalizes the link, deduplicates by `url_hash`, inserts a pinned `queued` row, and schedules the pipeline. `addText` derives the title, detects Markdown, tokenizes and lemmatizes, writes metadata and payload as `fetched`, and schedules the pipeline. Pin, delete, progress, and collapse stay local. `reEnrich` keeps the body readable: a top-up marks `topup_queued`, a full run clears only the annotations. | Writes Room plus an outbox entry for every mutation and schedules a drain. `addByUrl` and `addText` queue the request, while the library shows the pending item from the outbox. When the Processing settings assign a stage to this device, the article is created locally instead; it is uploaded through `import_article` once that stage finishes. |
 | `VocabRepository` | Inserts the `local_lookup_dedupe` span first and increments `count` only when the insert claims it. A term without a translation also joins `pending_translations` and schedules the translation worker. Deletion removes the entry and any pending row. | Merges the entry and queues a `lookup` or `manual_lookup` row in the same transaction; deletions queue `vocab_delete`. |
 | `SettingsRepository` | Merges the patch into `sync_state.settings`, stamps `updated_at`, and writes no outbox row. | Merges the patch locally and queues a `settings` row. |
 | `LlmProviderRepository` | Delegates to `LocalLlmProviderStore`: CRUD on `local_providers` plus the encrypted secret store, fully offline. | Calls the server provider endpoints, which stay online-only because keys never enter the outbox. |
@@ -130,11 +130,26 @@ View models observe Room flows as their single UI data source. Repositories bran
 
 Retrofit (`data/api/`) resolves the server URL per request through `BaseUrlInterceptor`, attaches the bearer token in `AuthInterceptor`, and maps failures to `ApiError` variants (`OfflineError`, `UnauthorizedError`, `RateLimitedError`, `ClientError`, `ServerError`).
 
+### Mixed download and processing
+
+Settings > Processing controls two stages independently in server mode: the download (fetch and extract) and the processing (normalization, summary, and translations). Either stage can run on the device or on the server, so the phone can download a page over a weak link and leave the expensive model work to the server.
+
+The choice is stored in `DevicePrefsStore` and copied to `articles_meta.local_pipeline` when a new article is created:
+
+| Download | Processing | `local_pipeline` | Flow |
+|---|---|---|---|
+| Server | Server | empty | The URL or text goes through the regular outbox into server ingestion. |
+| Device | Server | `local_fetch` | `LocalPipelineWorker` extracts the page, stores it as `fetched`, and queues `import_article`. The server runs the optional normalization pass and then enriches it. |
+| Server | Device | `local_enrich` | `POST /api/articles/extract` returns the page without storing it; the device normalizes and enriches locally, then imports the finished article. |
+| Device | Device | `local_all` | The device extracts and enriches, then imports the finished article. |
+
+A `local_*` row stays readable while it waits: the reader loads its cached payload, reading progress and folded branches stay local, and the import upload replays them against the server id. When the chosen side is unreachable, the run keeps the downloaded text and retries later; the server extract fallback is the on-device extractor. `import_article` rebuilds the request from Room at drain time, falls back to the regular ingestion endpoints when the server has no import fast path, and is protected from a full-sync deletion by `PullRunner`. After a successful import the local marker is cleared and the server owns the article.
+
 ## Offline-First Sync
 
 `SyncEngine` is the single entry point for server-mode synchronisation. Every run holds a mutex, drains the outbox first, and pulls the server delta second, so optimistic local writes are confirmed by the pull that follows them.
 
-- **Outbox**: mutations are appended as `lookup`, `progress`, `collapse`, `settings`, `add_article`, `add_text`, `delete_article`, `retry`, `reenrich`, `pin`, `manual_lookup`, and `vocab_delete`. Progress and thread collapse are replayed as full state, so a redelivery is a no-op.
+- **Outbox**: mutations are appended as `lookup`, `progress`, `collapse`, `settings`, `add_article`, `add_text`, `import_article`, `delete_article`, `retry`, `reenrich`, `pin`, `manual_lookup`, and `vocab_delete`. Progress and thread collapse are replayed as full state, so a redelivery is a no-op.
 - **Drain order**: batched `lookup` events go first (up to 200 per request), then the remaining entries in insertion order. An undecodable payload or a `4xx` response drops the entry; `5xx`, `429`, and offline failures retain it and stop the run.
 - **Pull**: `GET /api/config?since=<cursor>` returns the delta. A run without a cursor is a full sync and also removes local articles that are absent from the response; a delta run treats absence as unchanged. Progress and thread collapse are applied with last-write-wins on their client timestamps, and vocabulary removals arrive as explicit tombstones. The pull carries the local-only `url_hash`, `updated_at`, `raw_response`, and `error` columns across a server response.
 - **Payload freshness**: after the snapshot is committed, bodies of `enriched` articles are fetched when they are missing, when `enrichment_version` changed, or when the cached `enriched_at` no longer matches the metadata row. Prefetch stops at the first offline failure.
@@ -145,6 +160,8 @@ Retrofit (`data/api/`) resolves the server URL per request through `BaseUrlInter
 ## On-Device Pipeline
 
 Standalone mode runs the same two-stage pipeline as the server: `queued -> fetching -> fetched -> enriching -> enriched`, plus `topup_queued`, `blocked`, `fetch_failed`, and `enrich_failed`. Articles produced on the device carry the same `ArticleMeta`, `ArticlePayload`, token, and enrichment shape as server-produced ones.
+
+In server mode the same worker drives the device-owned stages of a mixed article. It only picks rows whose `local_pipeline` marker is set, and it uploads the result when the assigned stage finishes. A `local_fetch` row stops after the fetch stage and queues the import; `local_enrich` and `local_all` rows enrich locally first and import the finished article. The settings policy applies to new content; articles already in the library keep the route they were created with.
 
 `LocalPipelineScheduler` queues unique one-time work `deep_reader_local_pipeline` and `deep_reader_local_translation` with `KEEP` and a connected-network constraint, and exposes `isPipelineRunning` for the library status line. `cancelAllLocalWork()` stops both jobs when the library moves to a server.
 
@@ -253,6 +270,7 @@ Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Basker
 `SettingsScreen` is a hub of grouped section rows; each row opens its section as a separate page with a back arrow. The groups follow the operation mode: a standalone install hides the connected server group entirely. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
 
 - **Model**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a test-connection action and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
+- **Processing**: visible in server mode. Two independent choices decide who downloads (extracts) new links and who processes them (normalizes, summarizes, translates). The section also reports the active on-device provider when processing runs here, because the LLM section then manages the local profile list.
 - **Audio**: the Whisper provider (presets, base URL, model, outline model, API key, test connection), transcript language, timestamp links, and the Wi-Fi-only option, plus the installed yt-dlp version with a one-tap update. The section appears in both modes because the audio config is device-scoped.
 - **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles and, when the build carries a Sentry DSN, the error-report consent switch in both. The page hosts the mode switch dialogs.
 - **Storage**: cache metrics (articles, bodies, pending writes, database, images, audio), the ZIP export and import card, and the maintenance actions. In standalone mode the cache action clears the image and audio caches only, because the cached bodies are the library itself; temporary audio of a transcription that is running right now is left untouched.

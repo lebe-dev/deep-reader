@@ -30,12 +30,16 @@ import ru.tinyops.deepreader.data.api.fetchArticle
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.LocalPipelineMode
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
+import ru.tinyops.deepreader.data.db.decodeImportPayload
 import ru.tinyops.deepreader.data.db.toEntity
 import ru.tinyops.deepreader.data.db.toModel
 import ru.tinyops.deepreader.data.nowIsoTimestamp
+import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.StageTarget
 import ru.tinyops.deepreader.data.prefs.isLocalMode
 import ru.tinyops.deepreader.data.work.LocalPipelineScheduler
 
@@ -54,6 +58,7 @@ class ArticleRepository @Inject constructor(
     private val api: DeepReaderApi,
     private val outboxWriter: OutboxWriter,
     private val authStore: EncryptedAuthStore,
+    private val devicePrefs: DevicePrefsStore,
     private val localPipelineScheduler: LocalPipelineScheduler
 ) {
     val articles: Flow<List<ArticleMeta>> =
@@ -93,6 +98,7 @@ class ArticleRepository @Inject constructor(
     suspend fun refreshPayload(id: String, noStore: Boolean = false): ArticleFetchResult {
         if (authStore.isLocalMode()) return localPayload(id)
         val existingMeta = database.articleMetaDao().getById(id)
+        if (existingMeta != null && LocalPipelineMode.isSet(existingMeta.localPipeline)) return localPayload(id)
         val version = existingMeta?.enrichedAt
         val result = api.fetchArticle(id, version = version?.ifBlank { null }, noStore = noStore)
         if (result is ArticleFetchResult.Ready) {
@@ -123,7 +129,12 @@ class ArticleRepository @Inject constructor(
             addLocalByUrl(url)
             return
         }
-        outboxWriter.enqueue(OutboxKind.ADD_ARTICLE, OutboxPayload.AddArticle(url = url))
+        val mode = localPipelineModeForLink()
+        if (mode == LocalPipelineMode.NONE) {
+            outboxWriter.enqueue(OutboxKind.ADD_ARTICLE, OutboxPayload.AddArticle(url = url))
+            return
+        }
+        addServerLocalByUrl(url, mode)
     }
 
     /**
@@ -136,9 +147,39 @@ class ArticleRepository @Inject constructor(
         val normalized = runCatching { UrlNormalizer.normalizeUrl(url.trim()) }.getOrNull() ?: return
         val urlHash = UrlNormalizer.urlHash(normalized)
         if (database.articleMetaDao().getByUrlHash(urlHash) != null) return
-        database.articleMetaDao().upsert(queuedLocalArticle(normalized, urlHash))
+        database.articleMetaDao().upsert(queuedLocalArticle(normalized, urlHash, LocalPipelineMode.NONE))
         localPipelineScheduler.schedulePipeline()
     }
+
+    /**
+     * Starts a server-mode article whose download or processing runs here.
+     *
+     * The row is local until the import succeeds, so the user sees it and can
+     * read the fetched text while the upload waits for a connection.
+     */
+    private suspend fun addServerLocalByUrl(url: String, mode: String) {
+        val normalized = runCatching { UrlNormalizer.normalizeUrl(url.trim()) }.getOrNull() ?: return
+        val urlHash = UrlNormalizer.urlHash(normalized)
+        if (database.articleMetaDao().getByUrlHash(urlHash) != null) return
+        database.articleMetaDao().upsert(queuedLocalArticle(normalized, urlHash, mode))
+        localPipelineScheduler.schedulePipeline()
+    }
+
+    /** Routing chosen for a new link in server mode. */
+    private suspend fun localPipelineModeForLink(): String {
+        val prefs = devicePrefs.current()
+        return when {
+            prefs.downloadTarget == StageTarget.DEVICE && prefs.processTarget == StageTarget.DEVICE ->
+                LocalPipelineMode.ALL
+            prefs.downloadTarget == StageTarget.DEVICE -> LocalPipelineMode.FETCH
+            prefs.processTarget == StageTarget.DEVICE -> LocalPipelineMode.ENRICH
+            else -> LocalPipelineMode.NONE
+        }
+    }
+
+    /** Whether new text content is processed on this device in server mode. */
+    private suspend fun processesTextOnDevice(): Boolean =
+        !authStore.isLocalMode() && devicePrefs.current().processTarget == StageTarget.DEVICE
 
     suspend fun addText(
         text: String,
@@ -148,7 +189,11 @@ class ArticleRepository @Inject constructor(
         sourceType: String = SourceType.ARTICLE
     ) {
         if (authStore.isLocalMode()) {
-            addLocalText(text, title, url, author, sourceType)
+            addLocalText(text, title, url, author, sourceType, LocalPipelineMode.NONE)
+            return
+        }
+        if (processesTextOnDevice()) {
+            addLocalText(text, title, url, author, sourceType, LocalPipelineMode.ALL)
             return
         }
         outboxWriter.enqueue(
@@ -187,7 +232,8 @@ class ArticleRepository @Inject constructor(
     ): PreparedAudioHandoff {
         val trimmedText = text.trim()
         val cappedAuthor = capAuthor(author)
-        if (!authStore.isLocalMode()) {
+        val localMode = authStore.isLocalMode()
+        if (!localMode && !processesTextOnDevice()) {
             return PreparedAudioHandoff.Server(
                 OutboxPayload.AddText(
                     text = trimmedText,
@@ -208,7 +254,8 @@ class ArticleRepository @Inject constructor(
             title = resolvedTitle,
             text = trimmedText,
             tokens = tokens,
-            author = cappedAuthor
+            author = cappedAuthor,
+            localPipeline = if (localMode) LocalPipelineMode.NONE else LocalPipelineMode.ALL
         )
     }
 
@@ -227,7 +274,8 @@ class ArticleRepository @Inject constructor(
                         title = prepared.title,
                         tokenCount = prepared.tokens.size,
                         author = prepared.author,
-                        sourceType = SourceType.AUDIO
+                        sourceType = SourceType.AUDIO,
+                        localPipeline = prepared.localPipeline
                     )
                 )
                 database.articlePayloadDao().upsert(
@@ -260,7 +308,14 @@ class ArticleRepository @Inject constructor(
      * deduplicated by its own text, matching the server-side hash, and is always
      * stored as Markdown.
      */
-    private suspend fun addLocalText(text: String, title: String, url: String, author: String, sourceType: String) {
+    private suspend fun addLocalText(
+        text: String,
+        title: String,
+        url: String,
+        author: String,
+        sourceType: String,
+        localPipeline: String
+    ) {
         val audio = sourceType == SourceType.AUDIO
         val body = if (audio) text.trim() else text
         val cappedAuthor = capAuthor(author)
@@ -284,7 +339,8 @@ class ArticleRepository @Inject constructor(
                     title = resolvedTitle,
                     tokenCount = tokens.size,
                     author = cappedAuthor,
-                    sourceType = sourceType
+                    sourceType = sourceType,
+                    localPipeline = localPipeline
                 )
             )
             database.articlePayloadDao().upsert(
@@ -312,6 +368,12 @@ class ArticleRepository @Inject constructor(
             updateLocalMeta(id) { it.copy(pinned = pinned) }
             return
         }
+        val meta = database.articleMetaDao().getById(id)
+        if (meta != null && LocalPipelineMode.isSet(meta.localPipeline)) {
+            // The import request carries the pin, so no separate server write is needed.
+            updateLocalMeta(id) { it.copy(pinned = pinned) }
+            return
+        }
         database.withTransaction {
             database.articleMetaDao().setPinned(id, pinned)
             outboxWriter.insertOnly(OutboxKind.PIN, OutboxPayload.Pin(id = id, pinned = pinned))
@@ -328,6 +390,7 @@ class ArticleRepository @Inject constructor(
             return
         }
         database.withTransaction {
+            removePendingImport(id)
             database.localStoreDao().deleteCascade(listOf(id))
             outboxWriter.insertOnly(OutboxKind.DELETE_ARTICLE, OutboxPayload.DeleteArticle(id = id))
         }
@@ -342,6 +405,11 @@ class ArticleRepository @Inject constructor(
      */
     suspend fun retry(id: String) {
         if (authStore.isLocalMode()) {
+            if (requeueLocal(id)) localPipelineScheduler.schedulePipeline()
+            return
+        }
+        val localMeta = database.articleMetaDao().getById(id)
+        if (localMeta != null && LocalPipelineMode.isSet(localMeta.localPipeline)) {
             if (requeueLocal(id)) localPipelineScheduler.schedulePipeline()
             return
         }
@@ -378,6 +446,11 @@ class ArticleRepository @Inject constructor(
             if (reEnrichLocal(id, mode)) localPipelineScheduler.schedulePipeline()
             return
         }
+        val localMeta = database.articleMetaDao().getById(id)
+        if (localMeta != null && LocalPipelineMode.isSet(localMeta.localPipeline)) {
+            if (reEnrichLocal(id, mode)) localPipelineScheduler.schedulePipeline()
+            return
+        }
         database.withTransaction {
             val meta = database.articleMetaDao().getById(id)
             val payload = database.articlePayloadDao().getById(id)
@@ -407,6 +480,12 @@ class ArticleRepository @Inject constructor(
             storeProgress(progress, enqueue = false)
             return
         }
+        val localMeta = database.articleMetaDao().getById(articleId)
+        if (localMeta != null && LocalPipelineMode.isSet(localMeta.localPipeline)) {
+            // The article is not on the server yet; the import upload replays progress.
+            storeProgress(progress, enqueue = false)
+            return
+        }
         storeProgress(progress, enqueue = true)
     }
 
@@ -422,7 +501,9 @@ class ArticleRepository @Inject constructor(
             collapsed = collapsed,
             updatedAt = nowIsoTimestamp()
         )
-        val local = authStore.isLocalMode()
+        val localMeta = database.articleMetaDao().getById(articleId)
+        val local = authStore.isLocalMode() ||
+            (localMeta != null && LocalPipelineMode.isSet(localMeta.localPipeline))
         database.withTransaction {
             val stored = database.threadCollapseDao().getById(articleId)
             if (stored == null || !TimestampUtils.isNewer(stored.updatedAt, record.updatedAt)) {
@@ -454,6 +535,17 @@ class ArticleRepository @Inject constructor(
             val meta = database.articleMetaDao().getById(id) ?: return@withTransaction
             database.articleMetaDao().upsert(transform(meta).copy(updatedAt = nowIsoTimestamp()))
         }
+    }
+
+    /** Drops a queued upload of an article the user deleted. */
+    private suspend fun removePendingImport(articleId: String) {
+        val entries = database.outboxDao().getByKind(OutboxKind.IMPORT_ARTICLE)
+        val ids = entries.filter { entry ->
+            runCatching {
+                entry.decodeImportPayload().articleId == articleId
+            }.getOrDefault(false)
+        }.map { it.id }
+        if (ids.isNotEmpty()) database.outboxDao().deleteByIds(ids)
     }
 
     /**
@@ -532,7 +624,7 @@ class ArticleRepository @Inject constructor(
         retryStage = retryStage
     )
 
-    private fun queuedLocalArticle(url: String, urlHash: String): ArticleMetaEntity {
+    private fun queuedLocalArticle(url: String, urlHash: String, localPipeline: String): ArticleMetaEntity {
         val now = nowIsoTimestamp()
         return ArticleMetaEntity(
             id = UlidGenerator.next(),
@@ -555,10 +647,12 @@ class ArticleRepository @Inject constructor(
             publicUrl = "",
             urlHash = urlHash,
             updatedAt = now,
-            rawResponse = ""
+            rawResponse = "",
+            localPipeline = localPipeline
         )
     }
 
+    @Suppress("LongParameterList")
     private fun fetchedLocalArticle(
         id: String,
         url: String,
@@ -566,7 +660,8 @@ class ArticleRepository @Inject constructor(
         title: String,
         tokenCount: Int,
         author: String = "",
-        sourceType: String = SourceType.ARTICLE
+        sourceType: String = SourceType.ARTICLE,
+        localPipeline: String = LocalPipelineMode.NONE
     ): ArticleMetaEntity {
         val now = nowIsoTimestamp()
         return ArticleMetaEntity(
@@ -590,7 +685,8 @@ class ArticleRepository @Inject constructor(
             publicUrl = "",
             urlHash = urlHash,
             updatedAt = now,
-            rawResponse = ""
+            rawResponse = "",
+            localPipeline = localPipeline
         )
     }
 
@@ -671,6 +767,7 @@ internal sealed interface PreparedAudioHandoff {
         val title: String,
         val text: String,
         val tokens: List<Token>,
-        val author: String
+        val author: String,
+        val localPipeline: String
     ) : PreparedAudioHandoff
 }

@@ -13,9 +13,11 @@ import ru.tinyops.deepreader.data.api.DeepReaderApi
 import ru.tinyops.deepreader.data.api.fetchArticle
 import ru.tinyops.deepreader.data.api.fetchConfig
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
+import ru.tinyops.deepreader.data.db.LocalPipelineMode
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
 import ru.tinyops.deepreader.data.db.SyncStateEntity
+import ru.tinyops.deepreader.data.db.decodeImportPayload
 import ru.tinyops.deepreader.data.db.toEntity
 import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
 import ru.tinyops.deepreader.data.log.AppLog
@@ -71,6 +73,7 @@ internal class PullRunner(
 
     private suspend fun applySnapshot(config: ConfigResponse, isFullSync: Boolean) {
         val pendingDeleteIds = pendingDeleteIds()
+        val pendingUploadIds = pendingUploadIds()
         val localById = database.articleMetaDao().getAll().associateBy { it.id }
         database.articleMetaDao().upsertAll(
             config.articles
@@ -82,12 +85,22 @@ internal class PullRunner(
                         urlHash = local?.urlHash.orEmpty(),
                         updatedAt = local?.updatedAt.orEmpty(),
                         rawResponse = local?.rawResponse.orEmpty(),
-                        retryStage = if (article.status == ArticleStatus.ENRICHED) "" else local?.retryStage.orEmpty()
+                        retryStage = if (article.status == ArticleStatus.ENRICHED) "" else local?.retryStage.orEmpty(),
+                        // A server row for the id means the upload landed; only a
+                        // still-pending upload keeps its local routing marker.
+                        localPipeline = if (article.id in pendingUploadIds) {
+                            local?.localPipeline.orEmpty()
+                        } else {
+                            LocalPipelineMode.NONE
+                        }
                     )
                 }
         )
         if (isFullSync) {
-            database.localStoreDao().deleteMissingArticles(config.articles.map { it.id } + pendingDeleteIds)
+            val protectedIds = pendingUploadIds +
+                localById.values.filter { LocalPipelineMode.isSet(it.localPipeline) }.map { it.id }
+            val keepIds = config.articles.map { it.id } + pendingDeleteIds + protectedIds
+            database.localStoreDao().deleteMissingArticles(keepIds)
         }
         config.progress.forEach { database.progressDao().upsertIfNewer(it.toEntity()) }
         config.collapsed.forEach { database.threadCollapseDao().upsertIfNewer(it.toEntity()) }
@@ -102,6 +115,12 @@ internal class PullRunner(
     private suspend fun pendingDeleteIds(): Set<String> =
         database.outboxDao().getByKind(OutboxKind.DELETE_ARTICLE).mapNotNull { entry ->
             runCatching { entry.decodePayload<OutboxPayload.DeleteArticle>().id }.getOrNull()
+        }.toSet()
+
+    /** Locally owned rows that still have an upload waiting in the outbox. */
+    private suspend fun pendingUploadIds(): Set<String> =
+        database.outboxDao().getByKind(OutboxKind.IMPORT_ARTICLE).mapNotNull { entry ->
+            runCatching { entry.decodeImportPayload().articleId }.getOrNull()
         }.toSet()
 
     private suspend fun applyVocab(entries: List<VocabEntry>) {

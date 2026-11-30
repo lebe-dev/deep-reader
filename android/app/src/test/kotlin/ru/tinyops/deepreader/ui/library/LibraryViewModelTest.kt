@@ -111,6 +111,7 @@ class LibraryViewModelTest {
             api = harness.api,
             outboxWriter = OutboxWriter(harness.database, FakeSyncWorkScheduler()),
             authStore = harness.authStore,
+            devicePrefs = devicePrefs,
             localPipelineScheduler = scheduler
         )
         viewModel = LibraryViewModel(

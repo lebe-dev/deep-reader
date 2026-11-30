@@ -67,6 +67,16 @@ stateDiagram-v2
 5. **Failures**: a permanent error or an exhausted retry budget keeps completed chunks, sets `enrich_failed`, and stores the error and the truncated provider output for offline inspection. Manual retry skips fetching whenever stored text already exists and resumes at the failed chunk or top-up batch.
 6. **Translation queue**: a manually saved term without a translation joins `pending_translations`; `LocalTranslationWorker` drains the queue through the same provider client and writes the answer back into `vocab_entries`.
 
+### Mixed device and server processing
+
+Settings > Processing selects a side for each stage in server mode: download (fetch and extract) and processing (normalization, summary, translations). The choice is copied to the local `local_pipeline` marker of a new article, so articles created earlier keep their route.
+
+1. **Download on the device, process on the server** (`local_fetch`): `LocalPipelineWorker` extracts the page, stores the body as `fetched`, prefetches its images, and queues an `import_article` outbox entry without calling a model. The import asks the server to run the optional normalization pass, and the server then summarizes and enriches the article.
+2. **Download on the server, process on the device** (`local_enrich`): the device calls `POST /api/articles/extract` and receives the page without a stored article. It normalizes, tokenizes, summarizes, and enriches locally, then imports the finished article.
+3. **Download and process on the device** (`local_all`): the device does both stages and imports the finished article. Pasted text and audio transcripts follow this route when processing is assigned to the device, because they have no download stage.
+4. **Upload**: the `import_article` payload carries the local ULID, so the server row keeps the same id. Pin, reading progress, folded branches, and Q&A are replayed after the import; the local marker is cleared only when the server confirms the article. If the import endpoint is missing, the dispatcher falls back to `POST /api/articles` and the server re-fetches or re-enriches the article.
+5. **Failures**: when the chosen side is unreachable, the downloaded text is kept. A later foreground, reconnect, periodic sync, or outbox drain retries the missing stage; a full pull never deletes a local-pipeline row whose upload is still queued.
+
 ## 3. Vocabulary Capture and Reader Overlay
 
 1. **Passive capture**: Tapping an annotated word or phrase in the reader records a lookup event. Server mode merges the entry locally and queues a `lookup` event in the outbox; standalone mode counts the span through `local_lookup_dedupe` and increments the stored count directly.
@@ -76,7 +86,7 @@ stateDiagram-v2
 
 ## 4. Offline-First Sync (Server Mode)
 
-1. On app load, foreground, reconnect, mode change, or the periodic timer, the sync engine drains the outbox (batched `lookup` events first, then FIFO for progress, thread collapse, settings, article actions, and manual lookups).
+1. On app load, foreground, reconnect, mode change, or the periodic timer, the sync engine drains the outbox (batched `lookup` events first, then FIFO for progress, thread collapse, settings, article actions, imports, and manual lookups).
 2. After draining, it calls `GET /api/config?since=<last_server_time>` to pull server changes and updates the local Room tables. A full pull also removes articles absent from the server.
 3. Reading progress (`PUT /api/articles/:id/progress`), folded discussion branches (`PUT /api/articles/:id/collapse`), and Q&A conversation threads (`PUT /api/articles/:id/chat`) use last-write-wins semantics by timestamp, including empty message lists when a conversation is cleared.
 4. After a Markdown payload is committed, the client prefetches its images into the persistent image cache, so the article stays readable with its images offline.

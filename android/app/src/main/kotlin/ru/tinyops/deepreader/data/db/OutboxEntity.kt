@@ -19,6 +19,7 @@ enum class OutboxKind(val wireName: String) {
     SETTINGS("settings"),
     ADD_ARTICLE("add_article"),
     ADD_TEXT("add_text"),
+    IMPORT_ARTICLE("import_article"),
     DELETE_ARTICLE("delete_article"),
     RETRY("retry"),
     REENRICH("reenrich"),
