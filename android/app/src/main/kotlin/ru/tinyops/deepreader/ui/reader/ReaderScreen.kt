@@ -144,6 +144,7 @@ private fun ReaderScreenContent(
 
     var menuOpen by remember { mutableStateOf(false) }
     var summaryExpanded by rememberSaveable(articleId) { mutableStateOf(false) }
+    var glossaryExpanded by rememberSaveable(articleId) { mutableStateOf(false) }
     var confirmDelete by remember { mutableStateOf(false) }
     var showPublish by remember { mutableStateOf(false) }
     var showChat by rememberSaveable(articleId) { mutableStateOf(false) }
@@ -230,6 +231,8 @@ private fun ReaderScreenContent(
         highlight = overlays.highlight ?: highlight,
         summaryExpanded = summaryExpanded,
         onToggleSummary = { summaryExpanded = !summaryExpanded },
+        glossaryExpanded = glossaryExpanded,
+        onToggleGlossary = { glossaryExpanded = !glossaryExpanded },
         bodyStyle = bodyStyle,
         actions = interactiveActions,
         viewModel = viewModel,
@@ -393,6 +396,8 @@ private fun rememberReaderBodyUi(
     highlight: TokenHighlight?,
     summaryExpanded: Boolean,
     onToggleSummary: () -> Unit,
+    glossaryExpanded: Boolean,
+    onToggleGlossary: () -> Unit,
     actions: ReaderActions,
     viewModel: ReaderViewModel,
     scrollToTop: () -> Unit,
@@ -405,6 +410,8 @@ private fun rememberReaderBodyUi(
         highlight = highlight,
         summaryExpanded = summaryExpanded,
         onToggleSummary = onToggleSummary,
+        glossaryExpanded = glossaryExpanded,
+        onToggleGlossary = onToggleGlossary,
         onOutlineJump = onOutlineJump,
         onToggleCollapse = viewModel::toggleCollapsed,
         onMarkRead = {
@@ -746,8 +753,14 @@ private fun ReaderListItemContent(item: ReaderListItem, state: ReaderUiState, ui
             onToggleCollapse = ui.onToggleCollapse
         )
 
-        is GlossaryHeaderItem -> GlossaryHeaderBlock()
-        is GlossaryRowItem -> GlossaryRowBlock(item = item, languageTag = state.appearance.targetLanguage)
+        is GlossaryHeaderItem -> GlossaryHeaderBlock(
+            expanded = ui.glossaryExpanded,
+            onToggle = ui.onToggleGlossary
+        )
+
+        is GlossaryRowItem -> if (ui.glossaryExpanded) {
+            GlossaryRowBlock(item = item, languageTag = state.appearance.targetLanguage)
+        }
         is EndOfArticleActionsItem -> EndOfArticleBlock(
             isRead = state.article.progress?.isRead == true,
             onMarkRead = ui.onMarkRead,
@@ -1000,6 +1013,8 @@ private data class ReaderBodyUi(
     val highlight: TokenHighlight?,
     val summaryExpanded: Boolean,
     val onToggleSummary: () -> Unit,
+    val glossaryExpanded: Boolean,
+    val onToggleGlossary: () -> Unit,
     val onOutlineJump: (String) -> Unit,
     val onToggleCollapse: (Int) -> Unit,
     val onMarkRead: () -> Unit,

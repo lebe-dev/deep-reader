@@ -12,6 +12,7 @@ import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.ExperimentalLayoutApi
 import androidx.compose.foundation.layout.FlowRow
 import androidx.compose.foundation.layout.IntrinsicSize
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
@@ -620,15 +621,26 @@ private fun CopyCommentButton(text: String) {
     }
 }
 
-/** The Glossary section label. */
+/** The Glossary section label and the control that reveals its terms. */
 @Composable
-internal fun GlossaryHeaderBlock() {
-    Text(
-        text = stringResource(R.string.reader_glossary),
-        style = MaterialTheme.typography.labelLarge,
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        modifier = Modifier.fillMaxWidth().padding(top = 28.dp, bottom = 12.dp)
-    )
+internal fun GlossaryHeaderBlock(expanded: Boolean, onToggle: () -> Unit) {
+    TextButton(
+        onClick = onToggle,
+        contentPadding = PaddingValues(0.dp),
+        modifier = Modifier.fillMaxWidth().padding(top = 16.dp, bottom = 4.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.reader_glossary),
+            style = MaterialTheme.typography.labelLarge,
+            color = MaterialTheme.colorScheme.onSurfaceVariant,
+            modifier = Modifier.weight(1f)
+        )
+        ChevronGlyph(
+            expanded = expanded,
+            modifier = Modifier.size(14.dp),
+            tint = MaterialTheme.colorScheme.onSurfaceVariant
+        )
+    }
 }
 
 /** One glossary term and its definition, spoken in the target language. */
