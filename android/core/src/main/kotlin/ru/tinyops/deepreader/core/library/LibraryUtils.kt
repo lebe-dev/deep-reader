@@ -65,8 +65,16 @@ fun isDiscussion(article: ArticleMeta): Boolean = article.sourceType == SourceTy
 /**
  * Whether the record is a video transcript. YouTube transcripts keep the
  * `audio` source type on the wire because the server receives them as text.
+ * Records saved before that type existed are ordinary articles, so the source
+ * domain is what still identifies them.
  */
-fun isVideo(article: ArticleMeta): Boolean = article.sourceType == SourceType.AUDIO
+fun isVideo(article: ArticleMeta): Boolean =
+    article.sourceType == SourceType.AUDIO || isVideoDomain(article.sourceDomain)
+
+private val VIDEO_HOSTS = setOf("youtu.be", "youtube.com", "www.youtube.com", "m.youtube.com", "music.youtube.com")
+
+/** Whether the domain is a YouTube video host. */
+private fun isVideoDomain(domain: String): Boolean = domain.trim().lowercase() in VIDEO_HOSTS
 
 /** Applies the library filter. [LibraryFilter.ALL] returns the input list unchanged. */
 fun filterLibrary(articles: List<ArticleMeta>, filter: LibraryFilter): List<ArticleMeta> = when (filter) {

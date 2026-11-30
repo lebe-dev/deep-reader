@@ -65,6 +65,7 @@
 		DEFAULT_LINE_HEIGHT
 	} from '$lib/reader-typography';
 	import CoverageBadge from '$lib/components/CoverageBadge.svelte';
+	import { isVideo } from '$lib/components/library/library-utils';
 	import { Button, buttonVariants } from '$lib/components/ui/button';
 	import { Badge } from '$lib/components/ui/badge';
 	import { Skeleton } from '$lib/components/ui/skeleton';
@@ -411,8 +412,9 @@
 	// article.
 	const threaded = $derived((payload?.source_type ?? meta?.source_type) === 'comments');
 
-	// Video transcripts are stored under the audio source type.
-	const video = $derived((payload?.source_type ?? meta?.source_type) === 'audio');
+	// Video transcripts are stored under the audio source type; records created
+	// before that type existed are recognised by their YouTube domain.
+	const video = $derived(meta ? isVideo(meta) : payload?.source_type === 'audio');
 
 	/** Read the folded branches of an article from the local cache. */
 	async function loadCollapsed(id: string): Promise<Set<number>> {

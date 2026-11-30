@@ -161,6 +161,19 @@ describe('isVideo', () => {
 	it('treats a record without the field as an article', () => {
 		expect(isVideo(meta({ id: 'legacy' }))).toBe(false);
 	});
+
+	it('recognises a legacy transcript saved as an article by its YouTube domain', () => {
+		expect(
+			isVideo(
+				meta({ id: 'legacy-video', source_type: 'article', source_domain: 'www.youtube.com' })
+			)
+		).toBe(true);
+		expect(isVideo(meta({ id: 'short-link', source_domain: 'youtu.be' }))).toBe(true);
+		expect(isVideo(meta({ id: 'blog', source_domain: 'blog.youtube.com' }))).toBe(false);
+		expect(isVideo(meta({ id: 'lookalike', source_domain: 'youtube.com.evil.example' }))).toBe(
+			false
+		);
+	});
 });
 
 describe('filterLibrary', () => {

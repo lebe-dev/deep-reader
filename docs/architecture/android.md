@@ -239,7 +239,7 @@ articles/<id>.json     article metadata, payload, progress, folded branches
 
 ## Library
 
-The library list mixes articles, pending adds, and transcription jobs: article cards carry their source, reading progress, and status, and each card marks its content kind with an icon: a file for an article, a comment bubble for a discussion thread, and a video frame for a video transcript. A pinned card keeps the pin control before the title and the actions menu as the rightmost element of the header. A partially read card shows the progress bar together with its percentage. A `TranscriptionJobCard` reports a queued, running, failed, or cancelled job with its stage, a progress bar, and Cancel, Retry, and Dismiss actions.
+The library list mixes articles, pending adds, and transcription jobs: article cards carry their source, reading progress, and status, and each card marks its content kind with an icon: a file for an article, a comment bubble for a discussion thread, and a video frame for a video transcript. A YouTube source domain is treated as a video transcript even when the row still carries the article source type, which keeps transcripts saved before the `audio` type existed in the Videos category. A pinned card keeps the pin control before the title and the actions menu as the rightmost element of the header. A partially read card shows the progress bar together with its percentage. A `TranscriptionJobCard` reports a queued, running, failed, or cancelled job with its stage, a progress bar, and Cancel, Retry, and Dismiss actions.
 
 In server mode, the library polls sync while an article is processing and the screen is visible. Adding an article or transcription job emits a one-shot event that scrolls the list to its first item.
 

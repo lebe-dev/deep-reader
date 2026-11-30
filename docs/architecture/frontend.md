@@ -18,7 +18,7 @@ The frontend is a SvelteKit application (`frontend/`) compiled with `adapter-sta
 
 ## Library Views
 
-The library groups records by `source_type`: `'article'` (the default, also when the field is absent), `'comments'` for discussion threads, and `'audio'` for video transcripts. The last value is what the server stores for a YouTube transcript; the UI presents it as a video.
+The library groups records by `source_type`: `'article'` (the default, also when the field is absent), `'comments'` for discussion threads, and `'audio'` for video transcripts. The last value is what the server stores for a YouTube transcript; the UI presents it as a video. A YouTube source domain is also treated as a video transcript, so records saved before the `audio` type existed keep their category without a data migration.
 
 - A single "Add" button in the library header opens `AddArticleDialog`, which switches between a link to fetch and pasted raw text.
 - Every card carries its content kind next to the source domain: a file icon for an article, a comment icon for a discussion, and a video icon labelled "Video transcript" for a transcript.

@@ -70,12 +70,30 @@ export function isDiscussion(article: ArticleMeta): boolean {
 	return article.source_type === 'comments';
 }
 
+const VIDEO_HOSTS = new Set([
+	'youtu.be',
+	'youtube.com',
+	'www.youtube.com',
+	'm.youtube.com',
+	'music.youtube.com'
+]);
+
+/**
+ * Whether the domain belongs to YouTube. Transcripts produced before the
+ * `audio` source type existed were saved as ordinary articles, so the domain
+ * is what still identifies them.
+ */
+function isVideoDomain(domain: string): boolean {
+	return VIDEO_HOSTS.has(domain.trim().toLowerCase());
+}
+
 /**
  * Whether the record is a video transcript. YouTube transcripts are stored
- * under the `audio` source type because the server receives them as text.
+ * under the `audio` source type, but records saved before that type existed
+ * are still marked as articles and are recognised by their source domain.
  */
 export function isVideo(article: ArticleMeta): boolean {
-	return article.source_type === 'audio';
+	return article.source_type === 'audio' || isVideoDomain(article.source_domain);
 }
 
 /** Apply the library filter. `'all'` returns the input array unchanged. */

@@ -163,6 +163,14 @@ class LibraryUtilsTest {
     }
 
     @Test
+    fun recognisesALegacyTranscriptSavedAsAnArticleByItsYouTubeDomain() {
+        assertTrue(isVideo(meta("legacy-video", sourceDomain = "www.youtube.com")))
+        assertTrue(isVideo(meta("short-link", sourceDomain = "youtu.be")))
+        assertFalse(isVideo(meta("blog", sourceDomain = "blog.youtube.com")))
+        assertFalse(isVideo(meta("lookalike", sourceDomain = "youtube.com.evil.example")))
+    }
+
+    @Test
     fun keepsOnlyVideosForTheVideosFilter() {
         val items = listOf(
             meta("legacy"),
@@ -195,13 +203,14 @@ private fun meta(
     id: String,
     status: String = ArticleStatus.ENRICHED,
     pinned: Boolean = false,
-    sourceType: String = SourceType.ARTICLE
+    sourceType: String = SourceType.ARTICLE,
+    sourceDomain: String = "example.com"
 ): ArticleMeta = ArticleMeta(
     id = id,
     sourceUrl = "https://example.com",
     title = "T",
     author = "",
-    sourceDomain = "example.com",
+    sourceDomain = sourceDomain,
     sourceType = sourceType,
     status = status,
     pinned = pinned,
