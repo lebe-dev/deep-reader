@@ -61,6 +61,8 @@ import ru.tinyops.deepreader.data.db.TranscriptionJobEntity
 import ru.tinyops.deepreader.data.db.TranscriptionJobStatus
 import ru.tinyops.deepreader.data.images.ArticleImageFetcher
 import ru.tinyops.deepreader.data.images.ArticleImagePrefetcher
+import ru.tinyops.deepreader.data.log.AppLog
+import ru.tinyops.deepreader.data.log.LogLevel
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
@@ -107,6 +109,7 @@ class YoutubeTranscriptionWorkerTest {
     @Before
     fun setUp() {
         context = ApplicationProvider.getApplicationContext()
+        AppLog.initialize(context)
         WorkManagerTestInitHelper.initializeTestWorkManager(context)
         database = Room.inMemoryDatabaseBuilder(context, DeepReaderDatabase::class.java)
             .allowMainThreadQueries()
@@ -165,6 +168,7 @@ class YoutubeTranscriptionWorkerTest {
         database.close()
         scope.cancel()
         whisperServer.shutdown()
+        AppLog.resetForTests()
     }
 
     @Test
@@ -285,14 +289,18 @@ class YoutubeTranscriptionWorkerTest {
         assertTrue(extractor.producedChunks.all { it.isFile })
         assertEquals(CHUNK_FAILURE_ATTEMPTS + 2, drainRequests().size)
 
-        val capture = telemetry.captures.single()
+        val capture = telemetry.captures.single { it.attributes["operation"] == "pipeline" }
         assertEquals(TelemetryArea.AUDIO, capture.area)
         assertEquals("transcribe", capture.attributes["stage"])
         assertEquals(2, capture.attributes["chunk_index"])
         assertEquals(3, capture.attributes["chunk_count"])
         assertEquals(500, capture.attributes["http_status"])
         assertEquals("<10m", capture.attributes["duration_bucket"])
+        assertEquals("pipeline", capture.attributes["operation"])
         assertFalse(capture.attributes.values.any { it.toString().contains(VIDEO_ID) })
+        val logged = AppLog.filtered(LogLevel.ERROR).single { it.message.contains("pipeline failed") }
+        assertTrue(logged.message.contains("pipeline failed"))
+        assertTrue(logged.throwable.orEmpty().contains("ProviderError at pipeline"))
 
         whisperServer.enqueue(whisperAnswer("The third part closes the talk."))
         assertEquals(ListenableWorker.Result.success(), worker().doWork())
@@ -306,6 +314,22 @@ class YoutubeTranscriptionWorkerTest {
         assertNull(database.transcriptionJobDao().getById(JOB_ID))
         assertEquals(OutboxKind.ADD_TEXT, database.outboxDao().getAll().single().kind)
         assertFalse(workDir(JOB_ID).exists())
+    }
+
+    @Test
+    fun aLinkageErrorMarksTheJobFailedInsteadOfStrandingIt() = runBlocking {
+        extractor.normalizeFailure = NoClassDefFoundError("broken static initializer")
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val failed = requireNotNull(database.transcriptionJobDao().getById(JOB_ID))
+        assertEquals(TranscriptionJobStatus.FAILED, failed.status)
+        assertTrue(failed.error.isNotBlank())
+        val capture = telemetry.captures.single { it.attributes["operation"] == "pipeline" }
+        assertEquals("ffmpeg", capture.attributes["stage"])
+        assertEquals("pipeline", capture.attributes["operation"])
+        assertTrue(AppLog.filtered(LogLevel.ERROR).any { it.message.contains("NoClassDefFoundError") })
     }
 
     @Test
@@ -414,7 +438,7 @@ class YoutubeTranscriptionWorkerTest {
 
         assertEquals(TranscriptionJobStatus.CANCELLED, database.transcriptionJobDao().getById(JOB_ID)?.status)
         assertFalse(workDir(JOB_ID).exists())
-        assertTrue(telemetry.captures.isEmpty())
+        assertTrue(telemetry.captures.any { it.attributes["operation"] == "pipeline" })
     }
 
     @Test
@@ -484,7 +508,7 @@ class YoutubeTranscriptionWorkerTest {
         assertFalse(workDir(JOB_ID).exists())
         assertTrue(database.outboxDao().getAll().isEmpty())
         assertEquals(TranscriptionJobStatus.CANCELLED, database.transcriptionJobDao().getById(JOB_ID)?.status)
-        assertTrue(telemetry.captures.isEmpty())
+        assertTrue(telemetry.captures.none { it.attributes["operation"] == "pipeline" })
     }
 
     @Test

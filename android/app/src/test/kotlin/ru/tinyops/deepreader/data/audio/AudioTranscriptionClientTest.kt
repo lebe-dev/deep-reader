@@ -503,6 +503,13 @@ class AudioTranscriptionClientTest {
         assertTrue(transcript.segments[2].startSec > transcript.segments[1].startSec)
     }
 
+    @Test
+    fun untimedQuotedSentencesSplitWithoutDroppingPunctuation() {
+        val segments = splitUntimedText("First sentence! \"Second sentence?\" Third sentence…", 30.0)
+
+        assertEquals(listOf("First sentence!", "\"Second sentence?\"", "Third sentence…"), segments.map { it.text })
+    }
+
     private suspend fun transcribe(
         config: AudioTranscriptionConfig = audioConfig(),
         audio: ByteArray = audioBytes,

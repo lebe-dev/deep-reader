@@ -1,6 +1,5 @@
 package ru.tinyops.deepreader.data.work
 
-import android.app.ForegroundServiceStartNotAllowedException
 import android.content.Context
 import androidx.hilt.work.HiltWorker
 import androidx.room.withTransaction
@@ -40,6 +39,7 @@ import ru.tinyops.deepreader.data.audio.YoutubeAudioExtractor
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.TranscriptionJobEntity
 import ru.tinyops.deepreader.data.db.TranscriptionJobStatus
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.data.nowIsoTimestamp
 import ru.tinyops.deepreader.data.prefs.AudioTranscriptionConfig
 import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
@@ -62,7 +62,7 @@ import ru.tinyops.deepreader.telemetry.TelemetrySink
  * Temporary audio is removed after a successful handoff, a dismissal, or a
  * user cancellation.
  */
-@Suppress("TooManyFunctions", "LargeClass", "LongParameterList")
+@Suppress("TooManyFunctions", "LargeClass", "LongParameterList", "TooGenericExceptionCaught", "ThrowsCount")
 @HiltWorker
 class YoutubeTranscriptionWorker @AssistedInject constructor(
     @Assisted appContext: Context,
@@ -111,7 +111,8 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         } catch (cancellation: CancellationException) {
             handleCancellation(jobId, scheduleRemainingOnCancel)
             throw cancellation
-        } catch (error: Exception) {
+        } catch (error: Throwable) {
+            if (error.isFatal()) throw error
             fail(jobId, error)
         }
     }
@@ -414,15 +415,8 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     }
 
     // Any sync failure is retried by the outbox and must not fail a finished transcript.
-    @Suppress("TooGenericExceptionCaught")
     private suspend fun syncQuietly() {
-        try {
-            syncEngine.sync()
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: Exception) {
-            // The transcript is already queued; the drain retries later.
-        }
+        reportedSuspendResult(OP_SYNC_AFTER_HANDOFF) { syncEngine.sync() }
     }
 
     // ---------------------------------------------------------------------
@@ -430,12 +424,12 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     // ---------------------------------------------------------------------
 
     private suspend fun handleCancellation(jobId: String, scheduleRemaining: Boolean) = withContext(NonCancellable) {
-        runCatching { extractor.cancelProcess(jobId) }
+        reportedResult(OP_CANCEL_PROCESS) { extractor.cancelProcess(jobId) }
         val cancelledByUser = stopReason == WorkInfo.STOP_REASON_CANCELLED_BY_APP
-        val job = runCatching { jobsDao.getById(jobId) }.getOrNull()
+        val job = reportedSuspendResult(OP_READ_CANCELLED_JOB) { jobsDao.getById(jobId) }.getOrNull()
         val isUserStopped = cancelledByUser || job == null || job.status == TranscriptionJobStatus.CANCELLED
         if (cancelledByUser && job != null && job.status != TranscriptionJobStatus.CANCELLED) {
-            runCatching {
+            reportedSuspendResult(OP_PERSIST_CANCELLATION) {
                 if (job.status == TranscriptionJobStatus.QUEUED) {
                     jobsDao.deleteById(jobId)
                 } else {
@@ -451,20 +445,20 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
             }
         }
         if (isUserStopped) {
-            deleteWorkDir(jobId)
-            if (scheduleRemaining) {
-                scheduleRemainingPendingJobs()
-            }
+            reportedSuspendResult(OP_DELETE_CANCELLED_AUDIO) { deleteWorkDir(jobId) }
+            if (scheduleRemaining) scheduleRemainingPendingJobs()
         }
     }
 
     private suspend fun scheduleRemainingPendingJobs() {
-        val remaining = runCatching {
+        val remaining = reportedSuspendResult(OP_CHECK_REMAINING_JOBS) {
             jobsDao.hasAnyWithStatus(TranscriptionRepository.PENDING_STATUSES)
         }.getOrDefault(false)
         if (!remaining) return
-        val wifiOnly = runCatching { configStore.snapshot().wifiOnly }.getOrDefault(false)
-        runCatching {
+        val wifiOnly = reportedSuspendResult(OP_READ_QUEUE_CONFIG) {
+            configStore.snapshot().wifiOnly
+        }.getOrDefault(false)
+        reportedResult(OP_SCHEDULE_REMAINING_JOBS) {
             WorkManager.getInstance(applicationContext).enqueueUniqueWork(
                 TranscriptionRepository.QUEUE_NAME,
                 ExistingWorkPolicy.KEEP,
@@ -474,40 +468,109 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     }
 
     private suspend fun fail(jobId: String, error: Throwable) {
-        val job = jobsDao.getById(jobId) ?: return
+        reportFailure(error)
+        val job = try {
+            jobsDao.getById(jobId)
+        } catch (persistenceError: Throwable) {
+            if (persistenceError.isFatal()) throw persistenceError
+            reportNonFatal(persistenceError, OP_READ_FAILED_JOB)
+            throw persistenceError
+        } ?: return
         if (job.status == TranscriptionJobStatus.CANCELLED) {
-            deleteWorkDir(jobId)
+            reportedSuspendResult(OP_DELETE_CANCELLED_AUDIO) { deleteWorkDir(jobId) }
             return
         }
-        reportFailure(error)
-        jobsDao.upsert(
-            job.copy(
-                status = TranscriptionJobStatus.FAILED,
-                error = userMessage(error),
-                progressStage = "",
-                progressPercent = null,
-                updatedAt = nowIsoTimestamp()
+        try {
+            jobsDao.upsert(
+                job.copy(
+                    status = TranscriptionJobStatus.FAILED,
+                    error = userMessage(error),
+                    progressStage = "",
+                    progressPercent = null,
+                    updatedAt = nowIsoTimestamp()
+                )
             )
-        )
+        } catch (persistenceError: Throwable) {
+            if (persistenceError.isFatal()) throw persistenceError
+            reportNonFatal(persistenceError, OP_PERSIST_FAILURE)
+            throw persistenceError
+        }
     }
 
-    private fun userMessage(error: Throwable): String = when (error) {
-        is AudioExtractionException, is AudioTranscriptionError -> error.message.orEmpty()
-        else -> applicationContext.getString(R.string.youtube_transcription_failed)
-    }.ifBlank { applicationContext.getString(R.string.youtube_transcription_failed) }
+    private fun userMessage(error: Throwable): String {
+        val fallback = reportedResult(OP_READ_FAILURE_MESSAGE) {
+            applicationContext.getString(R.string.youtube_transcription_failed)
+        }.getOrDefault(DEFAULT_FAILURE_MESSAGE)
+        return when (error) {
+            is AudioExtractionException, is AudioTranscriptionError -> error.message.orEmpty()
+            else -> fallback
+        }.ifBlank { fallback }
+    }
 
     /** Reports shape only: never a URL, a title, a key, or a transcript fragment. */
     private fun reportFailure(error: Throwable) {
         val attributes = buildMap {
-            put(KEY_STAGE, stage.tag)
             httpStatusOf(error)?.let { put(KEY_HTTP_STATUS, it) }
             chunkIndex?.let { put(KEY_CHUNK_INDEX, it) }
             chunkCount?.let { put(KEY_CHUNK_COUNT, it) }
             durationBucket()?.let { put(KEY_DURATION_BUCKET, it) }
-            put(KEY_EXCEPTION_CLASS, error.javaClass.simpleName)
         }
-        val safeError = IllegalStateException("${error.javaClass.simpleName} at ${stage.tag}")
-        runCatching { telemetry.captureException(safeError, TelemetryArea.AUDIO, attributes) }
+        reportError(error, OP_PIPELINE_FAILURE, attributes)
+    }
+
+    private fun reportNonFatal(error: Throwable, operation: String) {
+        reportError(error, operation, emptyMap())
+    }
+
+    private fun reportError(error: Throwable, operation: String, attributes: Map<String, Any>) {
+        val details = buildMap {
+            put(KEY_STAGE, stage.tag)
+            put(KEY_OPERATION, operation)
+            put(KEY_EXCEPTION_CLASS, error.javaClass.simpleName)
+            putAll(attributes)
+        }
+        val safeError = sanitizedError(error, operation)
+        AppLog.error(TAG, "$operation failed (${error.javaClass.simpleName})", safeError)
+        try {
+            telemetry.captureException(safeError, TelemetryArea.AUDIO, details)
+        } catch (captureError: Exception) {
+            AppLog.error(
+                TAG,
+                "Sentry capture failed (${captureError.javaClass.simpleName})",
+                sanitizedError(captureError, OP_SENTRY_CAPTURE)
+            )
+        } catch (captureError: LinkageError) {
+            AppLog.error(
+                TAG,
+                "Sentry capture failed (${captureError.javaClass.simpleName})",
+                sanitizedError(captureError, OP_SENTRY_CAPTURE)
+            )
+        }
+    }
+
+    private fun sanitizedError(error: Throwable, operation: String): Throwable =
+        IllegalStateException("${error.javaClass.simpleName} at $operation").apply {
+            stackTrace = error.stackTrace
+        }
+
+    private fun Throwable.isFatal(): Boolean = this is VirtualMachineError || this is ThreadDeath
+
+    private fun <T> reportedResult(operation: String, block: () -> T): kotlin.Result<T> = try {
+        kotlin.Result.success(block())
+    } catch (error: Throwable) {
+        if (error.isFatal()) throw error
+        reportNonFatal(error, operation)
+        kotlin.Result.failure(error)
+    }
+
+    private suspend fun <T> reportedSuspendResult(operation: String, block: suspend () -> T): kotlin.Result<T> = try {
+        kotlin.Result.success(block())
+    } catch (cancellation: CancellationException) {
+        throw cancellation
+    } catch (error: Throwable) {
+        if (error.isFatal()) throw error
+        reportNonFatal(error, operation)
+        kotlin.Result.failure(error)
     }
 
     private fun httpStatusOf(error: Throwable): Int? = when (error) {
@@ -561,16 +624,9 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         return updated
     }
 
-    @Suppress("TooGenericExceptionCaught")
     private suspend fun promote(job: TranscriptionJobEntity?, stageText: String, percent: Int? = null) {
-        try {
+        reportedSuspendResult(OP_FOREGROUND_PROMOTION) {
             setForeground(notifications.foregroundInfo(id, job?.title.orEmpty(), stageText, percent))
-        } catch (cancellation: CancellationException) {
-            throw cancellation
-        } catch (_: ForegroundServiceStartNotAllowedException) {
-            // The system refuses a foreground start from the background; the work continues.
-        } catch (_: Exception) {
-            // A notification that cannot be built must never fail the transcription.
         }
     }
 
@@ -584,7 +640,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
     private suspend fun existingDownloadedAudio(workDir: File): File? = withContext(Dispatchers.IO) {
         val marker = downloadMarkerFile(workDir)
         if (!marker.isFile) return@withContext null
-        val fileName = runCatching { marker.readText().trim() }.getOrDefault("")
+        val fileName = reportedResult(OP_READ_DOWNLOAD_MARKER) { marker.readText().trim() }.getOrDefault("")
         if (fileName.isEmpty() || fileName.contains('/') || fileName.contains('\\')) return@withContext null
         File(workDir, fileName).takeIf { it.parentFile == workDir && it.isFile && it.length() > 0L }
     }
@@ -622,7 +678,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
 
     private fun decodeChunks(raw: String): List<AudioChunkSpec> {
         if (raw.isBlank()) return emptyList()
-        return runCatching {
+        return reportedResult(OP_DECODE_CHUNKS) {
             DeepReaderJson.decodeFromString<List<StoredChunk>>(raw).map { it.toChunkSpec() }
         }.getOrDefault(emptyList())
     }
@@ -632,7 +688,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
 
     private fun decodeCompleted(raw: String): Map<String, List<TranscriptSegment>> {
         if (raw.isBlank()) return emptyMap()
-        return runCatching {
+        return reportedResult(OP_DECODE_COMPLETED) {
             DeepReaderJson.decodeFromString<Map<String, List<TranscriptSegment>>>(raw)
         }.getOrDefault(emptyMap())
     }
@@ -641,7 +697,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
 
     private fun decodeChapters(raw: String): List<VideoChapter> {
         if (raw.isBlank()) return emptyList()
-        return runCatching {
+        return reportedResult(OP_DECODE_CHAPTERS) {
             DeepReaderJson.decodeFromString<List<VideoChapter>>(raw)
         }.getOrDefault(emptyList())
     }
@@ -676,7 +732,28 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         /** Key of the job id in the worker input data. */
         const val KEY_JOB_ID = "job_id"
 
+        private const val TAG = "Transcription"
+        private const val DEFAULT_FAILURE_MESSAGE = "Transcription failed"
         private const val PROMPT_CHARACTERS = 200
+
+        private const val OP_PIPELINE_FAILURE = "pipeline"
+        private const val OP_SYNC_AFTER_HANDOFF = "sync_after_handoff"
+        private const val OP_CANCEL_PROCESS = "cancel_process"
+        private const val OP_READ_CANCELLED_JOB = "read_cancelled_job"
+        private const val OP_PERSIST_CANCELLATION = "persist_cancellation"
+        private const val OP_DELETE_CANCELLED_AUDIO = "delete_cancelled_audio"
+        private const val OP_CHECK_REMAINING_JOBS = "check_remaining_jobs"
+        private const val OP_READ_QUEUE_CONFIG = "read_queue_config"
+        private const val OP_SCHEDULE_REMAINING_JOBS = "schedule_remaining_jobs"
+        private const val OP_READ_FAILED_JOB = "read_failed_job"
+        private const val OP_PERSIST_FAILURE = "persist_failure"
+        private const val OP_READ_FAILURE_MESSAGE = "read_failure_message"
+        private const val OP_SENTRY_CAPTURE = "sentry_capture"
+        private const val OP_FOREGROUND_PROMOTION = "foreground_promotion"
+        private const val OP_READ_DOWNLOAD_MARKER = "read_download_marker"
+        private const val OP_DECODE_CHUNKS = "decode_chunks"
+        private const val OP_DECODE_COMPLETED = "decode_completed"
+        private const val OP_DECODE_CHAPTERS = "decode_chapters"
         private const val MIN_CHAPTERS = 2
         private const val DOWNLOAD_COMPLETE_MARKER = ".downloaded"
         private const val CHUNK_OFFSET_TOLERANCE_SECONDS = 0.5
@@ -690,6 +767,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         private const val BUCKET_OVER_SIXTY = ">60m"
 
         private const val KEY_STAGE = "stage"
+        private const val KEY_OPERATION = "operation"
         private const val KEY_HTTP_STATUS = "http_status"
         private const val KEY_CHUNK_INDEX = "chunk_index"
         private const val KEY_CHUNK_COUNT = "chunk_count"

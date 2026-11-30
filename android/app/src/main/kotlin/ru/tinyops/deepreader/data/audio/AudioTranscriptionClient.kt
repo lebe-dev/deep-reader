@@ -509,7 +509,7 @@ private const val REJECTED_MESSAGE = "The provider rejected the transcription re
 private const val INVALID_API_KEY_MESSAGE = "The API key contains unsupported characters"
 
 private val retryDelaysMillis = longArrayOf(2_000L, 6_000L, 18_000L)
-private val SENTENCE_SPLIT_REGEX = Regex("(?<=[.!?…][\"'”’»)\\]]*)\\s+")
+private val SENTENCE_BOUNDARY_REGEX = Regex("""([.!?…]["'”’»)\]]*)\s+""")
 private val WHITESPACE_REGEX = Regex("\\s+")
 private val MP3_MEDIA_TYPE = "audio/mpeg".toMediaType()
 private val WAV_MEDIA_TYPE = "audio/wav".toMediaType()
@@ -539,7 +539,9 @@ internal fun splitUntimedText(text: String, chunkDurationSec: Double): List<Audi
 }
 
 private fun splitSentencesOrChunks(text: String, durationSec: Double): List<String> {
-    val sentences = text.split(SENTENCE_SPLIT_REGEX)
+    val sentences = text.replace(SENTENCE_BOUNDARY_REGEX) { match ->
+        "${match.groupValues[1]}\u0000"
+    }.split('\u0000')
         .map { it.trim() }
         .filter { it.isNotEmpty() }
     if (sentences.size > 1) return sentences
