@@ -89,7 +89,7 @@ HTTP requests add one debug line per exchange with method, host, path, status, a
 
 ## Data Layer
 
-Room (`data/db/`, database `deep_reader.db`, schema version 6) stores:
+Room (`data/db/`, database `deep_reader.db`, schema version 7) stores:
 
 | Table | Contents |
 |---|---|
@@ -107,7 +107,7 @@ Room (`data/db/`, database `deep_reader.db`, schema version 6) stores:
 | `local_lookup_dedupe` | Counted lookup spans, so repeated taps are idempotent |
 | `transcription_jobs` | Queued, running, failed, and cancelled YouTube transcriptions with stage, progress, error, chapters, chunk manifest, and completed chunk checkpoint |
 
-Room upgrades run through the explicit migrations registered in `StorageModule`; `MIGRATION_2_3` creates `transcription_jobs`, `MIGRATION_3_4` adds the local pipeline resume columns (`retry_stage` and `completed_spans_json`), `MIGRATION_4_5` creates `article_chats`, and `MIGRATION_5_6` adds the local `local_pipeline` column. Existing article rows survive each upgrade. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.db.DeepReaderDatabase/6.json`.
+Room upgrades run through the explicit migrations registered in `StorageModule`; `MIGRATION_2_3` creates `transcription_jobs`, `MIGRATION_3_4` adds the local pipeline resume columns (`retry_stage` and `completed_spans_json`), `MIGRATION_4_5` creates `article_chats`, `MIGRATION_5_6` adds the local `local_pipeline` column, and `MIGRATION_6_7` adds the per-provider `reasoning_effort` to `local_providers`. Existing article rows survive each upgrade. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.data.db.DeepReaderDatabase/7.json`.
 
 `EncryptedAuthStore` keeps the server URL, bearer token, username, passkey flag, and operation mode in a Tink-encrypted (AES-256-GCM) DataStore file outside Room, so clearing the article cache never signs the user out. `EncryptedProviderSecretsStore` keeps the standalone provider API keys in a second encrypted file at `files/auth/provider_secrets.enc`; Room only holds a masked `key_preview` and a `has_key` flag, and the key material never reaches the outbox, a log line, a crash report, or a backup archive.
 
@@ -267,15 +267,21 @@ Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Basker
 
 ## Settings
 
-`SettingsScreen` is a hub of grouped section rows; each row opens its section as a separate page with a back arrow. The groups follow the operation mode: a standalone install hides the connected server group entirely. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
+`SettingsScreen` is a hub of grouped section rows; each row opens its section as a separate page with a back arrow. The groups follow the operation mode: a standalone install hides the connected server group (Processing, Public Pages, Security, Server) entirely. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
 
-- **Model**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a reasoning level per profile, a test-connection action, and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
+- **Reading**: CEFR level, the minimum difficulty that gets highlighted, vocabulary assistance, the Markdown budget warning threshold, the bot-wall signature list with a reset to the built-in set, and the reader typeface.
+- **Appearance**: theme, font size, line spacing, column width, reading marks, and a live preview. Theme, typeface, column width, and marks are device preferences; size and spacing sync.
+- **LLM**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a reasoning level per profile, a test-connection action, and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
 - **Processing**: visible in server mode. Two independent choices decide who downloads (extracts) new links and who processes them (normalizes, summarizes, translates). The section also reports the active on-device provider when processing runs here, because the LLM section then manages the local profile list.
 - **Audio**: the Whisper provider (presets, base URL, model, outline model, API key, test connection), transcript language, timestamp links, and the Wi-Fi-only option, plus the installed yt-dlp version with a one-tap update. The section appears in both modes because the audio config is device-scoped.
+- **Public Pages**: the lifetime of newly published links, unlimited or 1 to 8760 hours, with a note that it applies only to links created afterwards.
+- **Security**: passkey management in server mode: list, register, rename, and revoke, with an unsupported notice when the server reports no passkey support.
 - **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles and, when the build carries a Sentry DSN, the error-report consent switch in both. The page hosts the mode switch dialogs.
 - **Storage**: cache metrics (articles, bodies, pending writes, database, images, audio), the ZIP export and import card, and the maintenance actions. In standalone mode the cache action clears the image and audio caches only, because the cached bodies are the library itself; temporary audio of a transcription that is running right now is left untouched.
+- **App log**: the log switch, the display level, a live viewer, and the diagnostic archive share action.
+- **Server**: read-only deployment configuration from the last sync, grouped, with the timestamp of that sync. Server mode only.
 
-The library status line follows the mode: server mode shows the sync state, local mode shows processing progress, the offline queue, or a missing-provider hint that opens the model section.
+The library status line follows the mode: server mode shows the sync state, local mode shows processing progress, the offline queue, or a missing-provider hint that opens the LLM section.
 
 ## Share Sheet
 

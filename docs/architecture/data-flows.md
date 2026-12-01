@@ -10,7 +10,7 @@ stateDiagram-v2
     fetching --> blocked: Bot wall / captcha detected
     fetching --> fetched: Extracted, tokenized, lemmatized
     fetched --> enriching: Enrichment starts
-    enriching --> enrich_failed: Retries exhausted
+    enriching --> enrich_failed: A chunk failed permanently
     enriching --> enriched: Validated & saved
     enriched --> topup_queued: Re-enrich (topup)
     enriched --> fetched: Re-enrich (full)
@@ -20,22 +20,22 @@ stateDiagram-v2
     enrich_failed --> fetched: Manual retry
 ```
 
-1. **Ingestion (`internal/ingest`)**: Normalizes the URL, computes a URL hash for deduplication, inserts the article as `queued`, and notifies `enrich.Pool`.
+1. **Ingestion (`internal/ingest`)**: Normalizes the URL, computes a URL hash for deduplication, inserts the article as `queued` and pinned, and notifies `enrich.Pool`. A URL that already exists at a different `ENRICHMENT_VERSION` is re-queued in place instead of duplicated: the stale enrichment is dropped, the stored content is reused, and only an article without text restarts from the fetch stage.
 2. **Fetch stage (`internal/enrich`)**:
    - Claims an eligible article (`queued` or crash-stranded `fetching`) via an in-memory `inflight` set.
    - Runs `ports.Extractor` (Hacker News thread router, `markdown.new` chain, or `go-readability`).
-   - Checks extracted content against built-in and user-configured bot-wall signatures; if matched, transitions to `blocked` without calling the model provider.
+   - Checks short extracted pages (up to 120 words) against the bot-wall signatures. A user-configured list replaces the built-in one. Detection is skipped for comment threads, which also skip HTML-entity decoding and the optional normalization pass and are stored as Markdown.
    - Optionally normalizes text, runs `tokenize.Tokenize` to produce byte-offset tokens, and annotates each token with its dictionary lemma via `ports.Lemmatizer`.
    - Saves content and transitions to `fetched` (or `fetch_failed` on error).
 3. **Enrich stage (`internal/enrich`)**:
    - Picks up `fetched` (or crash-stranded `enriching`) articles.
-   - Optionally generates an English summary (unless `skip_summary` is set).
+   - Generates an English summary only when none is stored and `skip_summary` is off; a summary failure is non-terminal and does not block translation.
    - Splits tokens into chunks bounded by `chunk_tokens`, filters out words already present in the user's vocabulary (`internal/enrich/known.go`), and calls `ports.LLMClient` per chunk.
-   - Validates and merges sentence translations, difficult words, and multi-word phrases, updating `progress_stage` per chunk.
-   - Persists the enrichment payload and transitions to `enriched` (or `enrich_failed` with `raw_llm_response` captured for inspection after `LLMMaxRetries` exponential-backoff attempts).
+   - Retries each chunk independently with exponential backoff (`LLMMaxRetries`), validates and merges sentence translations, difficult words, and multi-word phrases, persists every successful chunk immediately, and advances `progress_stage` as chunks commit. A permanently failed chunk is skipped so later chunks still run.
+   - Persists the final enrichment and transitions to `enriched`, or to `enrich_failed` when at least one chunk never succeeded; `raw_llm_response` is captured for inspection and a retry resumes at the first uncovered chunk.
 4. **Re-enrichment**:
-   - `full` mode resets the article to `fetched` and re-runs enrichment from scratch.
-   - `topup` mode sets `topup_queued`, identifies token spans not covered by existing sentence translations, and merges new translations into the existing payload.
+   - `full` mode deletes the stored enrichment, resets coverage, moves the article to `fetched`, and re-runs enrichment from scratch (the stored summary is kept).
+   - `topup` mode sets `topup_queued`, identifies token spans not covered by existing sentence translations, widens them to whole sentences, applies the same known-vocabulary filtering, and merges new translations into the existing payload. With no uncovered spans it restores `enriched` without calling the provider.
 
 ## 2. On-Device Ingestion and Enrichment (Standalone Mode)
 
@@ -81,7 +81,7 @@ Settings > Processing selects a side for each stage in server mode: download (fe
 
 1. **Passive capture**: Tapping an annotated word or phrase in the reader records a lookup event. Server mode merges the entry locally and queues a `lookup` event in the outbox; standalone mode counts the span through `local_lookup_dedupe` and increments the stored count directly.
 2. **Manual save**: Long-pressing or right-clicking any word (or selecting a phrase range) saves the term at once. Server mode queues a `manual_lookup` when no translation is known and the drain calls `POST /api/translate`; standalone mode inserts a `pending_translations` row and schedules the translation worker.
-3. **Matching & overlay**: Entries are keyed canonically (`internal/vocab`, `frontend/src/lib/vocab/key.ts`, `core/vocab/VocabKey.kt`) by dictionary lemma (falling back to lowercased surface text). During future article enrichments, known lemmas are excluded from model prompts, and the reader overlays saved vocabulary hints directly onto matching tokens.
+3. **Matching & overlay**: Entries are keyed canonically (`internal/vocab`, `frontend/src/lib/vocab/key.ts`, `core/vocab/VocabKey.kt`) by dictionary lemma (falling back to lowercased surface text). During future article enrichments, with vocabulary assistance on, each prompt receives at most 200 known terms that actually occur in the chunk, and a post-pass drops already-known words and phrases from the stored enrichment (sentence translations are untouched). The reader overlays saved vocabulary hints directly onto matching tokens.
 4. **Deletion**: Deleting a word at `/words` removes the local entry, queues a soft-delete tombstone (`vocab_delete`) in server mode, and drops any pending translation in standalone mode.
 
 ## 4. Offline-First Sync (Server Mode)
@@ -154,7 +154,7 @@ flowchart TD
 
 ## 8. Public Page Publishing
 
-1. `POST /api/articles/:id/publish` renders an enriched article into a self-contained HTML file with Open Graph metadata (`internal/publish`) and stores a record in `publications` with an unguessable token and configured TTL.
+1. `POST /api/articles/:id/publish` renders an enriched article into a self-contained HTML file with Open Graph metadata (`internal/publish`) and stores a record in `publications` with an unguessable token and configured TTL. An article has at most one publication: publishing again mints a new token, stores it, and deletes the previous page file.
 2. `GET /p/:token` serves the static HTML file without authentication while valid, or `404` once expired or revoked (`DELETE /api/articles/:id/publish`).
 3. A background sweeper (`RunPublicationSweeper`) periodically removes expired and orphaned HTML files from disk.
 

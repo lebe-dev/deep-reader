@@ -8,29 +8,32 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 |---|---|
 | `cmd/server` | Startup, config loading, logging, Sentry setup, dependency wiring, graceful shutdown |
 | `internal/config` | Environment-driven configuration (`config.Load`) and `.env` loading |
-| `internal/ports` | Interfaces (`Store`, `Extractor`, `LLMClient`, `Ingestor`, `EnrichmentWorker`, `Lemmatizer`, `LLMProviderResolver`) and sentinel errors (`ErrNotFound`, `ErrDuplicate`, `ErrAlreadyInitialized`) |
+| `internal/ports` | Interfaces (`Store`, `Extractor`, `LLMClient`, `ChatStream`, `Ingestor`, `EnrichmentWorker`, `Lemmatizer`, `LLMProviderResolver`) and sentinel errors (`ErrNotFound`, `ErrDuplicate`, `ErrAlreadyInitialized`) |
 | `internal/model` | Domain models, pipeline status constants, validation bounds, API wire types |
-| `internal/store` | SQLite persistence, embedded `goose` migrations (`internal/store/migrations/`), connection management |
-| `internal/api` | Fiber v3 HTTP server, middleware, route handlers, embedded PWA static serving (`web.FS()`) |
-| `internal/auth` | Password hashing (bcrypt), bearer session tokens (SHA-256 hashed in DB), per-IP login lockout |
+| `internal/store` | SQLite persistence, embedded `goose` migrations (`internal/store/migrations/`), connection management, first-boot provider seeding |
+| `internal/api` | Fiber v3 HTTP server, middleware (request id, panic recovery, logging, CORS, rate limits, per-IP login lockout), route handlers, publication sweeper, embedded PWA static serving (`web.FS()`) |
+| `internal/auth` | Password hashing (bcrypt) and bearer session tokens (SHA-256 hashed in DB) |
 | `internal/passkey` | WebAuthn relying party for discoverable passkey login and device registration |
-| `internal/ingest` | URL normalization, deduplication by URL hash, article and pasted-text queueing, worker wakeup |
+| `internal/ingest` | URL normalization, deduplication by URL hash, enrichment-version requeue, article and pasted-text queueing, worker wakeup |
 | `internal/comments` | Extractor router (`comments.NewRouter`) and Hacker News thread fetcher/renderer |
 | `internal/markdown` | `markdown.new` extraction client with daily budget tracking and fallback chain |
 | `internal/extract` | HTTP fetcher with SSRF/private-IP guard and `go-readability` HTML extraction |
 | `internal/tokenize` | Deterministic sentence/word tokenizer preserving exact byte offsets and contractions |
 | `internal/lemma` | Pure-Go English lemmatizer (`golem` v4 + embedded dictionary) and background backfill |
-| `internal/normalize` | Text normalization helpers |
+| `internal/normalize` | Content-cleanup prompt, output guard (`MinKeepRatio`), and helpers for the optional normalization pass |
 | `internal/enrich` | Fixed-size worker pool driving fetch, chunked enrichment, top-up, and retries |
 | `internal/llm` | OpenAI-compatible Chat Completions client with dynamic provider resolution and format, temperature, and reasoning-effort fallback |
 | `internal/vocab` | Canonical vocabulary entry keys |
-| `internal/publish` | Standalone HTML + Open Graph page renderer, file store, and TTL sweeper |
-| `internal/obs` | Structured `slog` handler forwarding `ERROR`+ events to Sentry |
+| `internal/publish` | Standalone HTML + Open Graph page renderer and file store; the TTL/orphan sweep runs from `internal/api` |
+| `internal/obs` | Structured `slog` handler forwarding `WARN` and above to Sentry, skipping expected 4xx request lines |
+| `internal/deps` | Dependency anchor that blank-imports the required modules for `go mod tidy` |
 | `internal/version` | Build-time version string injected via `-ldflags` |
 
 ## HTTP API and Middleware
 
-`internal/api` configures Fiber v3 with panic recovery, structured request logging, CORS (open in dev mode, scoped to `capacitor://localhost` in production so iOS WebView streaming works while web origins stay closed), rate limiters (ingestion, translation, article Q&A, passkey login), and bearer token authentication.
+`internal/api` configures Fiber v3 with a correlation id (an incoming `X-Request-ID` is sanitized and echoed, otherwise one is generated), panic recovery, structured request logging, CORS (open in dev mode, scoped to `capacitor://localhost` in production so iOS WebView streaming works while web origins stay closed), rate limiters (ingestion, translation, article Q&A, passkey login), and bearer token authentication. `TRUST_PROXY` with `TRUSTED_PROXIES` makes `c.IP()` see the real client address behind a reverse proxy, which the login lockout, rate limiters, and request log all rely on; with an empty allowlist the loopback, private, and link-local ranges are trusted.
+
+Optional capabilities degrade per route rather than failing startup: passkey routes answer `501` when no relying party is configured, `POST /api/translate` and `POST /api/articles/extract` answer `503` without a model client or extractor, and publishing answers `503` when the public pages directory cannot be opened.
 
 - **Unauthenticated routes**:
   - `GET /healthz` - Liveness probe.
@@ -68,7 +71,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 - An optional client-supplied `id` ULID keeps the importing client's local row id. Without it the store assigns a fresh ULID; when deduplication matches another row the server returns that row's id.
 - Importing an already-enriched article is a no-op answered with `200` and the existing metadata. Importing over a not-yet-enriched record promotes it in place to `enriched`, keeping its id, creation time, pin, progress and folded branches, and is answered with `200`. A new record is answered with `201`.
 - Without an enrichment the article is stored as `fetched` so server workers can enrich it later; the import handler wakes the enrichment pool immediately. A `normalize` flag asks the pool to run the optional normalization pass once before summarizing and annotating the imported text, which is what a client does when it downloaded the page but left processing to the server. An `enrichment_version` below one resolves to the deployment's current version.
-- Validation rejects missing text or tokens, token offsets that do not index the text, out-of-range enrichment spans, a malformed `id`, and unknown `source_type` / `content_format` values with `400`. `source_type` accepts `"article"`, `"comments"`, and `"audio"`. The HTTP transport also caps a request body at 4 MiB, so a client sends larger articles through `POST /api/articles` instead.
+- Validation rejects missing text or tokens, token offsets that do not index the text, out-of-range enrichment spans, a malformed `id`, and unknown `source_type` / `content_format` values with `400`. `source_type` accepts `"article"`, `"comments"`, and `"audio"`. The whole API inherits Fiber's 4 MiB default body limit, so an oversized article is rejected on every route; the import model's larger text cap is therefore unreachable in practice.
 
 ### Fetch-only extraction
 
@@ -76,19 +79,31 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 
 ## Persistence (SQLite)
 
-`internal/store.NewSQLite` opens the SQLite database, applies embedded `goose` migrations, and seeds the singleton `settings` row.
+`internal/store.NewSQLite` opens the SQLite database, applies embedded `goose` migrations, and seeds the initial LLM provider profile from `LLM_API_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` on first boot when the table is empty and both the base URL and model are set.
 
 Main tables:
 - `app_user`, `sessions`, `webauthn_credentials` - Single-user account, active bearer token hashes, and registered passkeys.
-- `settings` - User preferences (CEFR level, target language, prompts, chunk token size, reader appearance, bot-wall signatures, markdown warn threshold).
-- `llm_providers` - Connection profiles (base URL, encrypted/stored API key, model, `force_json_object` flag, reasoning level, active indicator).
+- `settings` - User preferences (CEFR level, minimum highlighted difficulty, target language, prompts, chunk token size, vocabulary assistance, summary skip, reader appearance, bot-wall signatures, markdown warn threshold, public page TTL, chat prompt).
+- `llm_providers` - Connection profiles (base URL, plaintext API key masked on read, model, `force_json_object` flag, reasoning level defaulting to `medium`, active indicator).
 - `articles`, `enrichments` - Article metadata, pipeline status, progress stage, raw error/response diagnostics, tokenized content, and enrichment payloads.
 - `progress`, `thread_collapse`, `article_chats` - Per-article reading progress, folded comment branch state, and Q&A conversation threads (LWW by timestamp).
 - `lookup_events`, `vocab_entries` - Append-only lookup history and materialized vocabulary entries with soft-delete tombstones.
-- `publications` - Publicly shared article links with token, metadata, and expiration timestamp.
+- `publications` - Publicly shared article links with token, metadata, and expiration timestamp; one per article, so republishing replaces the previous link and its file.
 - `markdown_usage` - Daily conversion counter for `markdown.new` budget enforcement.
 
 ## Extraction and Model Client
 
 - **Extractor chain**: `comments.NewRouter` intercepts supported discussion URLs (Hacker News) and renders nested comment trees as Markdown. All other URLs pass to `markdown.NewChain` (when enabled, uses `markdown.new` within the daily limit and falls back to `extract.Extractor`) or directly to `extract.Extractor` (`go-readability` with SSRF protection).
 - **Model client (`internal/llm`)**: Resolves connection credentials per call from the active `llm_providers` profile via `ports.LLMProviderResolver` (falling back to environment config only when no resolver is configured). Supports both structured JSON completions (`json_schema` with a one-shot fallback to `json_object`) and Server-Sent Events streaming completions (`StartChatStream`) for reader Q&A, tracking `(base_url, model)` pairs that reject custom `temperature` or `reasoning_effort` values so subsequent requests omit them.
+
+## Startup, Configuration, and Background Work
+
+`cmd/server` loads configuration from the environment (after a best-effort `.env` read in development), initializes structured logging with Sentry forwarding when `SENTRY_DSN` is set, opens the store, and builds the extractor chain, model client, enrichment pool, and ingestor. Startup then launches:
+
+- The enrichment pool (`enrich.Pool.Start`), sized by `LLM_MAX_CONCURRENT`.
+- The lemma backfill that repairs tokens stored before lemmatization existed.
+- A best-effort prune of expired vocabulary tombstones.
+- The hourly publication sweeper that deletes expired pages and files orphaned by article deletion. Expiry itself is enforced on every `GET /p/:token`.
+- The Fiber listener.
+
+SIGINT or SIGTERM starts a graceful shutdown with a 15-second drain and flushes Sentry. `internal/config` reads every deployment setting from the environment; `.env.example` is the authoritative list. The `LLM_API_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` variables are only a first-boot seed for the `llm_providers` table.

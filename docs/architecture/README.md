@@ -29,5 +29,5 @@ flowchart LR
 
 - [backend.md](backend.md) - Go packages, dependency wiring, HTTP API, authentication, persistence, and background workers.
 - [frontend.md](frontend.md) - SvelteKit application, offline storage, sync engine, Service Worker, accessibility, and the iOS platform layer.
-- [android.md](android.md) - Native Android client modules, operating modes, Room schema, on-device pipeline, audio transcription, images, mode switching, backups, Compose reader, theme, telemetry, and release build.
+- [android.md](android.md) - Native Android client modules, operating modes, Room schema, on-device pipeline, audio transcription, images, mode switching, backups, Compose reader, library, settings sections, theme, telemetry, and release build.
 - [data-flows.md](data-flows.md) - Server and on-device ingestion and enrichment pipelines, audio transcription, vocabulary capture, offline sync, mode transitions, backup and restore, and public page publishing.
