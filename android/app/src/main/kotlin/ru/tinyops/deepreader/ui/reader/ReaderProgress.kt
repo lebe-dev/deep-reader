@@ -27,6 +27,9 @@ import kotlinx.coroutines.flow.drop
  * composition, and a pending write is flushed when the app leaves the
  * foreground, so leaving the article or the process being stopped never drops
  * the position.
+ *
+ * Returns whether the restore settled, so the chrome can withhold controls that
+ * describe the reading position until the saved one is on screen.
  */
 @Composable
 internal fun ReaderProgressEffects(
@@ -34,7 +37,7 @@ internal fun ReaderProgressEffects(
     state: ReaderUiState,
     listState: LazyListState,
     viewModel: ReaderViewModel
-) {
+): Boolean {
     var armed by remember(articleId) { mutableStateOf(false) }
     val items by rememberUpdatedState(state.items)
     val lifecycleOwner = LocalLifecycleOwner.current
@@ -42,17 +45,7 @@ internal fun ReaderProgressEffects(
     LaunchedEffect(articleId, state.load, state.items.isEmpty()) {
         if (armed || state.load !is ReaderLoad.Ready || items.isEmpty()) return@LaunchedEffect
         val position = state.article.progress?.position ?: 0
-        if (position > 0) {
-            val targetIndex = readerItemIndexForPosition(items, position)
-            listState.scrollToItem(targetIndex)
-            withFrameNanos { }
-            val targetItem = items.getOrNull(targetIndex)
-            val itemInfo = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex }
-            if (targetItem != null && itemInfo != null && position > targetItem.firstTokenIndex) {
-                val offset = readerScrollOffsetForPosition(targetItem, position, itemInfo.size)
-                if (offset > 0) listState.scrollToItem(targetIndex, offset)
-            }
-        }
+        if (position > 0) listState.scrollToReadingPosition(items, position)
         // Two frames let the restored scroll and the text layout settle.
         withFrameNanos { }
         withFrameNanos { }
@@ -82,4 +75,27 @@ internal fun ReaderProgressEffects(
             viewModel.flushProgress()
         }
     }
+
+    return armed
+}
+
+/**
+ * Scrolls the list to the row that covers [position], landing inside a tall
+ * block when the position falls in its middle.
+ */
+internal suspend fun LazyListState.scrollToReadingPosition(
+    items: List<ReaderListItem>,
+    position: Int,
+    smooth: Boolean = false
+) {
+    if (position <= 0 || items.isEmpty()) return
+    val targetIndex = readerItemIndexForPosition(items, position)
+    if (smooth) animateScrollToItem(targetIndex) else scrollToItem(targetIndex)
+    withFrameNanos { }
+    val targetItem = items.getOrNull(targetIndex) ?: return
+    val itemInfo = layoutInfo.visibleItemsInfo.firstOrNull { it.index == targetIndex } ?: return
+    if (position <= targetItem.firstTokenIndex) return
+    val offset = readerScrollOffsetForPosition(targetItem, position, itemInfo.size)
+    if (offset <= 0) return
+    if (smooth) animateScrollToItem(targetIndex, offset) else scrollToItem(targetIndex, offset)
 }

@@ -44,6 +44,7 @@ import androidx.compose.runtime.Composable
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -57,6 +58,7 @@ import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -204,6 +206,10 @@ private fun ReaderScreenContent(
             }
         }
     }
+    val resumeReading: (Int) -> Unit = { position ->
+        val smooth = motionPolicy(reducedMotion).smoothScroll
+        scope.launch { listState.scrollToReadingPosition(state.items, position, smooth) }
+    }
     val chrome = ReaderChromeUi(
         theme = state.theme,
         menuOpen = menuOpen,
@@ -256,7 +262,7 @@ private fun ReaderScreenContent(
         }
     )
 
-    ReaderProgressEffects(
+    val restored = ReaderProgressEffects(
         articleId = articleId,
         state = state,
         listState = listState,
@@ -264,12 +270,15 @@ private fun ReaderScreenContent(
     )
 
     ReaderLayout(
+        articleId = articleId,
         state = state,
         chrome = chrome,
         ui = bodyUi,
         listState = listState,
         onBack = onBack,
         onRetry = viewModel::retry,
+        onResume = resumeReading,
+        resumeReady = restored,
         overlay = { ReaderOverlaysHost(ui = overlayUi) },
         modifier = modifier
     )
@@ -426,38 +435,48 @@ private fun rememberReaderBodyUi(
 
 @Composable
 private fun ReaderLayout(
+    articleId: String,
     state: ReaderUiState,
     chrome: ReaderChromeUi,
     ui: ReaderBodyUi,
     listState: LazyListState,
     onBack: () -> Unit,
     onRetry: () -> Unit,
+    onResume: (Int) -> Unit,
+    resumeReady: Boolean,
     overlay: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
-    val readingProgress by remember(state.load, state.items, state.article.progress, listState) {
+    val tokenCount = state.article.payload?.tokens?.size ?: state.article.meta?.tokenCount ?: 0
+    val visiblePosition by remember(state.load, state.items, listState) {
+        derivedStateOf { readerVisiblePosition(state.load, state.items, listState) }
+    }
+    val readingProgress by remember(state.load, state.article.progress, visiblePosition, tokenCount) {
         derivedStateOf {
             if (state.load !is ReaderLoad.Ready) return@derivedStateOf 0f
             if (state.article.progress?.isRead == true) return@derivedStateOf 1f
-            val tokenCount = state.article.payload?.tokens?.size ?: state.article.meta?.tokenCount ?: 0
             if (tokenCount <= 0) return@derivedStateOf 0f
-            val visible = listState.layoutInfo.visibleItemsInfo.map {
-                ReaderVisibleItem(index = it.index, offset = it.offset, size = it.size)
-            }
-            val livePos = if (visible.isEmpty()) {
-                0
-            } else {
-                readerProgressPositionFromItems(state.items, visible, atEnd = !listState.canScrollForward)
-            }
-            val pos = maxOf(state.article.progress?.position ?: 0, livePos)
+            val pos = maxOf(state.article.progress?.position ?: 0, visiblePosition)
             if (pos <= 0) 0f else readingProgressPercent(pos, tokenCount) / 100f
         }
+    }
+    val resumeAnchor = rememberResumeAnchor(
+        articleId = articleId,
+        storedPosition = state.article.progress?.position ?: 0,
+        visiblePosition = visiblePosition
+    )
+    val resumePercent = if (resumeReady && state.article.progress?.isRead != true) {
+        readerResumePercent(resumeAnchor, visiblePosition, tokenCount)
+    } else {
+        null
     }
     Box(modifier = modifier.fillMaxSize()) {
         Column(modifier = Modifier.fillMaxSize()) {
             ReaderTopBar(
                 title = state.article.title,
                 readingProgress = readingProgress,
+                resumePercent = resumePercent,
+                onResume = { onResume(resumeAnchor) },
                 state = state,
                 chrome = chrome
             )
@@ -484,8 +503,40 @@ private fun ReaderLayout(
     }
 }
 
+/** Token at the top of the viewport, or zero while the article is not laid out. */
+private fun readerVisiblePosition(load: ReaderLoad, items: List<ReaderListItem>, listState: LazyListState): Int {
+    if (load !is ReaderLoad.Ready || items.isEmpty()) return 0
+    val visible = listState.layoutInfo.visibleItemsInfo.map {
+        ReaderVisibleItem(index = it.index, offset = it.offset, size = it.size)
+    }
+    if (visible.isEmpty()) return 0
+    return readerProgressPositionFromItems(items, visible, atEnd = !listState.canScrollForward)
+}
+
+/**
+ * The token the resume control returns to: the furthest position reached while
+ * the article stayed open, or the stored one when the article was just opened.
+ *
+ * Scrolling back lowers the visible position but never this anchor, and a reset
+ * of the stored progress drops it to the viewport.
+ */
 @Composable
-private fun ReaderTopBar(title: String, readingProgress: Float, state: ReaderUiState, chrome: ReaderChromeUi) {
+private fun rememberResumeAnchor(articleId: String, storedPosition: Int, visiblePosition: Int): Int {
+    var anchor by remember(articleId) { mutableIntStateOf(0) }
+    LaunchedEffect(storedPosition) { anchor = storedPosition }
+    LaunchedEffect(visiblePosition) { if (visiblePosition > anchor) anchor = visiblePosition }
+    return anchor
+}
+
+@Composable
+private fun ReaderTopBar(
+    title: String,
+    readingProgress: Float,
+    resumePercent: Int?,
+    onResume: () -> Unit,
+    state: ReaderUiState,
+    chrome: ReaderChromeUi
+) {
     val askLabel = stringResource(R.string.reader_ask_article)
     val options = stringResource(R.string.reader_article_options)
     val back = stringResource(R.string.action_back)
@@ -506,6 +557,9 @@ private fun ReaderTopBar(title: String, readingProgress: Float, state: ReaderUiS
                 maxLines = 1,
                 overflow = TextOverflow.Ellipsis
             )
+            if (resumePercent != null) {
+                ReaderResumeButton(percent = resumePercent, onClick = onResume)
+            }
             if (state.article.payload != null) {
                 IconButton(
                     onClick = chrome.onOpenChat,
@@ -710,6 +764,16 @@ private fun ReaderBody(
     ui: ReaderBodyUi,
     modifier: Modifier = Modifier
 ) {
+    val thresholdPx = with(LocalDensity.current) { BACK_TO_TOP_THRESHOLD_DP.dp.roundToPx() }
+    val showBackToTop by remember(listState, thresholdPx) {
+        derivedStateOf {
+            readerScrolledPastTop(
+                firstVisibleIndex = listState.firstVisibleItemIndex,
+                firstVisibleOffset = listState.firstVisibleItemScrollOffset,
+                thresholdPx = thresholdPx
+            )
+        }
+    }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val side = ((maxWidth - state.appearance.measure.width) / 2).coerceAtLeast(16.dp)
         LazyColumn(
@@ -721,6 +785,14 @@ private fun ReaderBody(
                 ReaderListItemContent(item = item, state = state, ui = ui)
             }
         }
+        ReaderBackToTopButton(
+            visible = showBackToTop,
+            onClick = ui.onBackToTop,
+            modifier = Modifier
+                .align(Alignment.BottomEnd)
+                .navigationBarsPadding()
+                .padding(end = 16.dp, bottom = 16.dp)
+        )
     }
 }
 

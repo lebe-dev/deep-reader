@@ -334,9 +334,9 @@ internal fun ChatGlyph(modifier: Modifier = Modifier, tint: Color = LocalContent
     }
 }
 
-/** Upward arrow icon for sending a question. */
+/** Upward arrow: sending a question, or returning to the top of the article. */
 @Composable
-internal fun SendGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+internal fun ArrowUpGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
     Canvas(modifier) {
         val stroke = size.minDimension * 0.11f
         val w = size.width
@@ -359,6 +359,44 @@ internal fun SendGlyph(modifier: Modifier = Modifier, tint: Color = LocalContent
             color = tint,
             start = Offset(w * 0.76f, h * 0.46f),
             end = Offset(w * 0.5f, h * 0.2f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+    }
+}
+
+/** Downward arrow onto a line: jumping into the text at the saved position. */
+@Composable
+internal fun ResumeGlyph(modifier: Modifier = Modifier, tint: Color = LocalContentColor.current) {
+    Canvas(modifier) {
+        val stroke = size.minDimension * 0.13f
+        val w = size.width
+        val h = size.height
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.5f, h * 0.16f),
+            end = Offset(w * 0.5f, h * 0.68f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.26f, h * 0.46f),
+            end = Offset(w * 0.5f, h * 0.7f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.74f, h * 0.46f),
+            end = Offset(w * 0.5f, h * 0.7f),
+            strokeWidth = stroke,
+            cap = StrokeCap.Round
+        )
+        drawLine(
+            color = tint,
+            start = Offset(w * 0.22f, h * 0.88f),
+            end = Offset(w * 0.78f, h * 0.88f),
             strokeWidth = stroke,
             cap = StrokeCap.Round
         )

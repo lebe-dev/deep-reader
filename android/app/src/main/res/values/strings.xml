@@ -216,6 +216,8 @@
     <string name="reader_mark_read">Mark as read</string>
     <string name="reader_mark_unread">Mark as unread</string>
     <string name="reader_back_to_top">Back to top</string>
+    <string name="reader_resume_reading">Continue reading from %1$d%%</string>
+    <string name="reader_resume_percent">%1$d%%</string>
     <string name="reader_read_badge">Read</string>
     <string name="reader_article_image">Article image</string>
 

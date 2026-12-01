@@ -466,7 +466,7 @@ private fun ChatInputBar(
                     enabled = state.canAsk && draft.isNotBlank(),
                     modifier = Modifier.size(48.dp).semantics { contentDescription = sendLabel }
                 ) {
-                    SendGlyph(modifier = Modifier.size(18.dp))
+                    ArrowUpGlyph(modifier = Modifier.size(18.dp))
                 }
             }
         }
