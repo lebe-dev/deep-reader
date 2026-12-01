@@ -408,11 +408,13 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         }
         if (!committed) throw CancellationException("Job was cancelled before handoff")
 
-        articleRepository.afterAudioHandoff(prepared)
+        // The transcript is committed, so its audio is finished work no matter
+        // what the follow-up scheduling or sync does.
+        reportedSuspendResult(OP_DELETE_HANDED_OFF_AUDIO) { deleteWorkDir(uploading.id) }
+        reportedResult(OP_SCHEDULE_AFTER_HANDOFF) { articleRepository.afterAudioHandoff(prepared) }
         if (prepared is PreparedAudioHandoff.Server && networkMonitor.isOnline.value) {
             syncQuietly()
         }
-        deleteWorkDir(uploading.id)
     }
 
     // Any sync failure is retried by the outbox and must not fail a finished transcript.
@@ -733,6 +735,8 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         private const val PROMPT_CHARACTERS = 200
 
         private const val OP_PIPELINE_FAILURE = "pipeline"
+        private const val OP_DELETE_HANDED_OFF_AUDIO = "delete_handed_off_audio"
+        private const val OP_SCHEDULE_AFTER_HANDOFF = "schedule_after_handoff"
         private const val OP_SYNC_AFTER_HANDOFF = "sync_after_handoff"
         private const val OP_CANCEL_PROCESS = "cancel_process"
         private const val OP_READ_CANCELLED_JOB = "read_cancelled_job"

@@ -61,9 +61,11 @@ internal class FakeSyncWorkScheduler : SyncWorkScheduler {
     var drainRequests = 0
     var periodicRequests = 0
     var cancellations = 0
+    var drainFailure: Throwable? = null
 
     override fun scheduleOutboxDrain() {
         drainRequests++
+        drainFailure?.let { throw it }
     }
 
     override suspend fun schedulePeriodicSync() {

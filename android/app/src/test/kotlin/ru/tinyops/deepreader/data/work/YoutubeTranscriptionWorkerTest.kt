@@ -243,6 +243,22 @@ class YoutubeTranscriptionWorkerTest {
     }
 
     @Test
+    fun aCommittedHandoffRemovesTemporaryAudioEvenWhenFollowUpSchedulingFails() = runBlocking {
+        whisperServer.enqueue(whisperAnswer("Welcome to the show."))
+        syncScheduler.drainFailure = IllegalStateException("WorkManager unavailable")
+        insertJob()
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        assertNull(database.transcriptionJobDao().getById(JOB_ID))
+        assertEquals(OutboxKind.ADD_TEXT, database.outboxDao().getAll().single().kind)
+        assertTrue(extractor.producedChunks.isNotEmpty())
+        assertTrue(extractor.producedChunks.none { it.exists() })
+        assertFalse(workDir(JOB_ID).exists())
+        assertTrue(telemetry.captures.any { it.attributes["operation"] == "schedule_after_handoff" })
+    }
+
+    @Test
     fun standaloneModeStoresTheTranscriptAsALocalAudioArticle() = runBlocking {
         authStore.enterLocalMode()
         whisperServer.enqueue(whisperAnswer("Welcome to the show."))
