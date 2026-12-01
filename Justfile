@@ -104,7 +104,7 @@ reset-env: stop-env
     @echo "Dev environment data removed. Run 'just start-env' to restart."
 
 # --- Image ---
-build-image tag=version: test && lint
+build-image tag=version:
     docker build --progress=plain --platform linux/amd64 -t {{ imageName }}:{{ tag }} .
 
 push-image tag=version:
@@ -112,10 +112,10 @@ push-image tag=version:
 
 release-image tag=version: (build-image tag) && (push-image tag)
 
-release: release-image
+release: test lint release-image
 
 # Same as release, but tagged {{ devVersion }}.
-release-dev: (release-image devVersion)
+release-dev: test lint (release-image devVersion)
 
 deploy tag=version:
     ssh kaiman "cd /opt/deep-reader && sed -i 's|{{ imageName }}:[^\"]*|{{ imageName }}:{{ tag }}|' docker-compose.yml && docker compose pull && docker compose down && docker compose up -d"
