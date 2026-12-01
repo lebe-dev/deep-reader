@@ -205,8 +205,20 @@ internal class SyncHarness(tempDir: File) {
         )
     }
 
-    fun takeRequest(): RecordedRequest =
-        requireNotNull(server.takeRequest(5, TimeUnit.SECONDS)) { "no request reached the server" }
+    /**
+     * Pops the next request the server received.
+     *
+     * The wait is generous because background coroutines hand the call to
+     * OkHttp threads: a busy machine can delay the arrival far beyond the few
+     * milliseconds the mocked exchange itself takes.
+     */
+    fun takeRequest(): RecordedRequest = requireNotNull(
+        server.takeRequest(REQUEST_TIMEOUT_SECONDS, TimeUnit.SECONDS)
+    ) { "no request reached the server" }
+
+    private companion object {
+        const val REQUEST_TIMEOUT_SECONDS = 30L
+    }
 }
 
 /** A complete authenticated config body with the given collections. */

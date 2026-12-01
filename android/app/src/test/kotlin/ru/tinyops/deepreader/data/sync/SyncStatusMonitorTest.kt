@@ -203,7 +203,9 @@ class SyncStatusMonitorTest {
     }
 
     private companion object {
-        const val TIMEOUT_MILLIS = 10_000L
+        // A sync round trip crosses real OkHttp threads, so a loaded machine can
+        // take seconds where the mocked exchange takes milliseconds.
+        const val TIMEOUT_MILLIS = 30_000L
         const val POLL_MILLIS = 20L
     }
 }

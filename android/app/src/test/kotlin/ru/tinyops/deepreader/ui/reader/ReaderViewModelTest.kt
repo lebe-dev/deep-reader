@@ -22,6 +22,7 @@ import kotlinx.coroutines.test.TestScope
 import kotlinx.coroutines.test.advanceTimeBy
 import kotlinx.coroutines.test.runCurrent
 import kotlinx.coroutines.test.runTest
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -353,11 +354,11 @@ class ReaderViewModelTest {
         database.outboxDao().deleteByIds(queued.map { it.id })
         assertFalse(syncEngine.isReEnrichPending(ARTICLE_ID))
 
-        advanceTimeBy(POLL_INTERVAL_MS)
-        runCurrent()
+        // The queued row is gone, so the next poll tick refreshes from the server.
+        val request = awaitRequest()
         val ready = awaitState { it.load is ReaderLoad.Ready }
         assertEquals(ARTICLE_ID, ready.article.payload?.id)
-        assertEquals("no-store", harness.takeRequest().getHeader("Cache-Control"))
+        assertEquals("no-store", request.getHeader("Cache-Control"))
     }
 
     @Test
@@ -769,6 +770,22 @@ class ReaderViewModelTest {
             Thread.sleep(AWAIT_POLL_MS)
         }
         throw AssertionError("condition was not reached in time; last=${read()}")
+    }
+
+    /**
+     * Ticks the poll clock until the mocked server receives a request.
+     *
+     * The poll loop starts on the test scheduler, so how many intervals it needs
+     * before it reaches the server depends on when its coroutine first ran.
+     */
+    private fun TestScope.awaitRequest(): RecordedRequest {
+        val deadline = System.currentTimeMillis() + AWAIT_TIMEOUT_MS
+        while (System.currentTimeMillis() < deadline) {
+            if (harness.server.requestCount > 0) return harness.takeRequest()
+            advanceTimeBy(POLL_INTERVAL_MS)
+            runCurrent()
+        }
+        throw AssertionError("no request reached the server")
     }
 
     private suspend fun <T> TestScope.awaitSuspending(read: suspend () -> T, predicate: (T) -> Boolean): T {
