@@ -80,6 +80,7 @@ internal class FakeSyncWorkScheduler : SyncWorkScheduler {
 /** Counts on-device pipeline requests without touching WorkManager. */
 internal class FakeLocalPipelineScheduler : LocalPipelineScheduler {
     var pipelineRequests = 0
+    var continuationRequests = 0
     var translationRequests = 0
     var cancellations = 0
 
@@ -87,6 +88,10 @@ internal class FakeLocalPipelineScheduler : LocalPipelineScheduler {
 
     override fun schedulePipeline() {
         pipelineRequests++
+    }
+
+    override fun schedulePipelineContinuation() {
+        continuationRequests++
     }
 
     override fun scheduleTranslation() {

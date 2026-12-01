@@ -464,7 +464,7 @@ class YoutubeTranscriptionWorker @AssistedInject constructor(
         reportedResult(OP_SCHEDULE_REMAINING_JOBS) {
             WorkManager.getInstance(applicationContext).enqueueUniqueWork(
                 TranscriptionRepository.QUEUE_NAME,
-                ExistingWorkPolicy.KEEP,
+                ExistingWorkPolicy.APPEND_OR_REPLACE,
                 TranscriptionRepository.drainWorkRequest(wifiOnly)
             )
         }

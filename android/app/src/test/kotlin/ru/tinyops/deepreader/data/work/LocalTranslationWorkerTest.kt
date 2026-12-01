@@ -9,6 +9,7 @@ import androidx.work.WorkerParameters
 import androidx.work.testing.TestListenableWorkerBuilder
 import java.io.File
 import kotlin.test.assertEquals
+import kotlin.test.assertTrue
 import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
@@ -171,6 +172,35 @@ class LocalTranslationWorkerTest {
         assertEquals(TelemetryArea.VOCAB, telemetrySink.captures.single().area)
         assertEquals("word", telemetrySink.captures.single().attributes["kind"])
         assertEquals(3, telemetrySink.captures.single().attributes["attempts"])
+    }
+
+    @Test
+    fun aBatchOfRejectedRowsDoesNotHideTheTailOfTheQueue() = runBlocking {
+        val total = 21
+        repeat(total) { index ->
+            database.pendingTranslationDao().insert(
+                PendingTranslationEntity(
+                    entryKey = "word:ru:term$index",
+                    kind = LookupKind.WORD,
+                    surface = "term$index",
+                    lemma = "term$index",
+                    context = CONTEXT,
+                    createdAt = "2026-01-03T00:00:00Z"
+                )
+            )
+        }
+        repeat(total - 1) {
+            chatServer.enqueue(MockResponse().setResponseCode(400).setBody("""{"error":"bad request"}"""))
+        }
+        chatServer.enqueue(completion(translationAnswer(TRANSLATION, cefrLevel = "B2")))
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val remaining = database.pendingTranslationDao().nextBatchAfter(0, 100)
+        assertEquals(total - 1, remaining.size)
+        assertTrue(remaining.all { it.attempts == 1 })
+        assertTrue(remaining.none { it.entryKey == "word:ru:term20" })
+        assertEquals(total, chatServer.requestCount)
     }
 
     private fun worker(): LocalTranslationWorker = TestListenableWorkerBuilder<LocalTranslationWorker>(

@@ -184,6 +184,16 @@ class ServerToLocalMigratorTest {
     }
 
     @Test
+    fun aRejectedLogoutStillCompletesTheSwitch() = runBlocking {
+        harness.enqueue("""{"error":"unauthorized"}""", code = 401)
+
+        migrator.disconnectToLocal(syncPendingFirst = false, downloadMissingFirst = false) { }
+
+        assertEquals(AppMode.LOCAL, harness.authStore.snapshot().mode)
+        assertEquals(1, scheduler.cancellations)
+    }
+
+    @Test
     fun disconnectDownloadsMissingBodiesWhenAsked() = runBlocking {
         database.articleMetaDao().upsert(enrichedMeta("a1"))
         harness.enqueue(articlePayloadJson("a1", enrichmentVersion = 1))

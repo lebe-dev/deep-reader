@@ -11,8 +11,13 @@ import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.joinAll
+import kotlinx.coroutines.launch
 import kotlinx.coroutines.runBlocking
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -65,6 +70,7 @@ import ru.tinyops.deepreader.data.sync.vocabJson
 
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
+@Suppress("LargeClass")
 class RepositoriesTest {
     @get:Rule
     val tempFolder = TemporaryFolder()
@@ -443,6 +449,28 @@ class RepositoriesTest {
     }
 
     @Test
+    fun refreshPayloadDoesNotCacheABodySupersededByAReEnrichment() = runBlocking {
+        database.articleMetaDao().upsert(articleMetaEntity("a", ArticleStatus.ENRICHED, "2026-02-03T00:00:00Z", 3))
+        harness.server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                runBlocking {
+                    database.articleMetaDao().upsert(
+                        articleMetaEntity("a", ArticleStatus.ENRICHED, "2026-02-04T00:00:00Z", 4)
+                    )
+                }
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody(articlePayloadJson("a", enrichmentVersion = 3))
+            }
+        }
+
+        articles.refreshPayload("a")
+
+        assertNull(database.articlePayloadDao().getById("a"))
+    }
+
+    @Test
     fun localAddByUrlStoresAQueuedRowAndSchedulesThePipeline() = runBlocking {
         harness.authStore.setMode(AppMode.LOCAL)
 
@@ -471,6 +499,17 @@ class RepositoriesTest {
 
         assertEquals(1, database.articleMetaDao().count())
         assertEquals(1, localScheduler.pipelineRequests)
+    }
+
+    @Test
+    fun concurrentAddsOfTheSameUrlCreateOneRow() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+
+        (1..8).map {
+            launch(Dispatchers.Default) { articles.addByUrl("https://example.com/post") }
+        }.joinAll()
+
+        assertEquals(1, database.articleMetaDao().count())
     }
 
     @Test

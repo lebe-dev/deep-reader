@@ -10,6 +10,8 @@ import kotlinx.serialization.json.JsonObject
 import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
+import okhttp3.mockwebserver.Dispatcher
+import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Before
@@ -101,6 +103,48 @@ class SyncEngineTest {
         assertEquals("", meta.localPipeline)
         assertEquals(ArticleStatus.ENRICHED, meta.status)
         assertEquals(0, database.outboxDao().count())
+    }
+
+    @Test
+    fun aPinToggledWhileTheImportIsInFlightIsNotLost() = runBlocking {
+        val articleId = "local-1"
+        database.articleMetaDao().upsert(
+            articleMetaEntity(articleId, status = ArticleStatus.ENRICHED).copy(localPipeline = LocalPipelineMode.ALL)
+        )
+        database.articlePayloadDao().upsert(
+            articlePayloadEntity(articleId).copy(
+                tokens = listOf(Token(index = 0, text = "body", start = 0, end = 4))
+            )
+        )
+        insertOutbox(OutboxKind.IMPORT_ARTICLE, OutboxPayload.ImportArticle(articleId, enriched = true))
+        server.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                if (request.path == "/api/articles/import") {
+                    runBlocking { database.articleMetaDao().setPinned(articleId, true) }
+                    return MockResponse()
+                        .setResponseCode(201)
+                        .setHeader("Content-Type", "application/json")
+                        .setBody(
+                            articleJson(
+                                articleId,
+                                status = ArticleStatus.ENRICHED,
+                                enrichedAt = "2026-08-01T00:00:00Z"
+                            )
+                        )
+                }
+                return MockResponse()
+                    .setResponseCode(200)
+                    .setHeader("Content-Type", "application/json")
+                    .setBody("""{"applied":true}""")
+            }
+        }
+
+        assertEquals(FlushStop.DRAINED, engine.flushOutbox())
+
+        assertTrue(requireNotNull(database.articleMetaDao().getById(articleId)).pinned)
+        val requests = (0 until server.requestCount).map { harness.takeRequest() }
+        val pinRequest = requests.single { it.path == "/api/articles/$articleId/pin" }
+        assertTrue(pinRequest.body.readUtf8().contains("\"pinned\":true"))
     }
 
     @Test

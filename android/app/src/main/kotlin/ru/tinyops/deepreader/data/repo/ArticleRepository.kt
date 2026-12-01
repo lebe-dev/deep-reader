@@ -103,10 +103,22 @@ class ArticleRepository @Inject constructor(
         val result = api.fetchArticle(id, version = version?.ifBlank { null }, noStore = noStore)
         if (result is ArticleFetchResult.Ready) {
             database.withTransaction {
-                val deletedMidFetch = existingMeta != null && database.articleMetaDao().getById(id) == null
-                if (!deletedMidFetch) {
-                    database.articlePayloadDao().upsert(result.payload.toEntity(syncedUpdatedAt = version.orEmpty()))
+                val current = database.articleMetaDao().getById(id)
+                // A row deleted mid-fetch must not come back as an orphan payload.
+                if (existingMeta != null && current == null) return@withTransaction
+                if (current != null) {
+                    // A local pipeline owns the body, and a re-enrichment that finished
+                    // mid-fetch makes this response older than the stored article.
+                    if (LocalPipelineMode.isSet(current.localPipeline)) return@withTransaction
+                    if (current.status == ArticleStatus.ENRICHED &&
+                        current.enrichedAt.orEmpty() != version.orEmpty()
+                    ) {
+                        return@withTransaction
+                    }
                 }
+                database.articlePayloadDao().upsert(
+                    result.payload.toEntity(syncedUpdatedAt = current?.enrichedAt.orEmpty())
+                )
             }
         }
         return result
@@ -141,14 +153,14 @@ class ArticleRepository @Inject constructor(
      * Inserts a queued library row for [url] and starts the pipeline.
      *
      * A repeated add of the same canonical URL keeps the existing row, matching
-     * the server-side deduplication by content hash.
+     * the server-side deduplication by content hash. The check and the insert
+     * share one transaction so a double tap cannot create two rows.
      */
     private suspend fun addLocalByUrl(url: String) {
         val normalized = runCatching { UrlNormalizer.normalizeUrl(url.trim()) }.getOrNull() ?: return
-        val urlHash = UrlNormalizer.urlHash(normalized)
-        if (database.articleMetaDao().getByUrlHash(urlHash) != null) return
-        database.articleMetaDao().upsert(queuedLocalArticle(normalized, urlHash, LocalPipelineMode.NONE))
-        localPipelineScheduler.schedulePipeline()
+        if (insertUniqueLocalArticle(normalized, LocalPipelineMode.NONE)) {
+            localPipelineScheduler.schedulePipeline()
+        }
     }
 
     /**
@@ -159,10 +171,22 @@ class ArticleRepository @Inject constructor(
      */
     private suspend fun addServerLocalByUrl(url: String, mode: String) {
         val normalized = runCatching { UrlNormalizer.normalizeUrl(url.trim()) }.getOrNull() ?: return
-        val urlHash = UrlNormalizer.urlHash(normalized)
-        if (database.articleMetaDao().getByUrlHash(urlHash) != null) return
-        database.articleMetaDao().upsert(queuedLocalArticle(normalized, urlHash, mode))
-        localPipelineScheduler.schedulePipeline()
+        if (insertUniqueLocalArticle(normalized, mode)) {
+            localPipelineScheduler.schedulePipeline()
+        }
+    }
+
+    /** Inserts the row unless the canonical URL is already in the library. */
+    private suspend fun insertUniqueLocalArticle(normalizedUrl: String, mode: String): Boolean {
+        val urlHash = UrlNormalizer.urlHash(normalizedUrl)
+        return database.withTransaction {
+            if (database.articleMetaDao().getByUrlHash(urlHash) != null) {
+                false
+            } else {
+                database.articleMetaDao().upsert(queuedLocalArticle(normalizedUrl, urlHash, mode))
+                true
+            }
+        }
     }
 
     /** Routing chosen for a new link in server mode. */
@@ -325,12 +349,11 @@ class ArticleRepository @Inject constructor(
         } else {
             UrlNormalizer.urlHash(TEXT_HASH_PREFIX + body)
         }
-        if (database.articleMetaDao().getByUrlHash(urlHash) != null) return
-
         val tokens = tokenize(body)
         val resolvedTitle = title.ifBlank { UrlNormalizer.deriveTitle(body) }
         val articleId = UlidGenerator.next()
-        database.withTransaction {
+        val inserted = database.withTransaction {
+            if (database.articleMetaDao().getByUrlHash(urlHash) != null) return@withTransaction false
             database.articleMetaDao().upsert(
                 fetchedLocalArticle(
                     id = articleId,
@@ -346,8 +369,9 @@ class ArticleRepository @Inject constructor(
             database.articlePayloadDao().upsert(
                 fetchedLocalPayload(articleId, resolvedTitle, body, tokens, cappedAuthor, sourceType)
             )
+            true
         }
-        localPipelineScheduler.schedulePipeline()
+        if (inserted) localPipelineScheduler.schedulePipeline()
     }
 
     /**

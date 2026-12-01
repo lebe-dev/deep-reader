@@ -237,7 +237,7 @@ class TranscriptionRepository @Inject constructor(
     private fun scheduleQueue(wifiOnly: Boolean) {
         workManager().enqueueUniqueWork(
             QUEUE_NAME,
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             drainWorkRequest(wifiOnly)
         )
     }

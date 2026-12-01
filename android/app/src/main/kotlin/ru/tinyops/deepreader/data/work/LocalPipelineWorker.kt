@@ -45,6 +45,7 @@ import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.core.tokenize.Tokenizer
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.DeepReaderApi
+import ru.tinyops.deepreader.data.api.safeApiCall
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
@@ -135,11 +136,25 @@ class LocalPipelineWorker @AssistedInject constructor(
         }
         if (!isStopped) {
             if (localMode && database.articleMetaDao().hasPendingWork()) {
-                scheduler.schedulePipeline()
-            } else if (!localMode && database.articleMetaDao().hasLocalPipelineWork()) {
-                scheduler.schedulePipeline()
+                scheduler.schedulePipelineContinuation()
+            } else if (!localMode && hasUnqueuedLocalPipelineWork()) {
+                scheduler.schedulePipelineContinuation()
             }
         }
+    }
+
+    /**
+     * Whether a server-mode article still needs a pipeline stage on this device.
+     *
+     * An article whose upload is already queued is left to the outbox: the row
+     * keeps its local pipeline marker until the server confirms the import, so
+     * counting it here would schedule runs that can do nothing.
+     */
+    private suspend fun hasUnqueuedLocalPipelineWork(): Boolean {
+        val queuedImports = database.outboxDao().getByKind(OutboxKind.IMPORT_ARTICLE)
+            .mapNotNull { entry -> runCatching { entry.decodeImportPayload().articleId }.getOrNull() }
+            .toSet()
+        return database.articleMetaDao().getLocalPipelineWork().any { it.id !in queuedImports }
     }
 
     private suspend fun processArticle(article: ArticleMetaEntity) {
@@ -267,7 +282,7 @@ class LocalPipelineWorker @AssistedInject constructor(
      * server is unreachable or has no extract endpoint.
      */
     private suspend fun remoteOrLocalExtract(url: String): ExtractedArticle = try {
-        api.extractArticle(ExtractArticleRequest(url = url)).toExtractedArticle(url)
+        safeApiCall { api.extractArticle(ExtractArticleRequest(url = url)) }.toExtractedArticle(url)
     } catch (error: ApiError) {
         when (error) {
             is ApiError.OfflineError,

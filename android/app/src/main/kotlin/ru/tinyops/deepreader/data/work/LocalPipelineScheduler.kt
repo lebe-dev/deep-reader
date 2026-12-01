@@ -18,14 +18,25 @@ import kotlinx.coroutines.flow.map
 /**
  * Schedules and cancels the on-device ingestion and translation jobs.
  *
- * Both jobs are unique one-time work: a request that arrives while a run is
- * queued or active is coalesced into it, so repeated triggers never stack up.
+ * Both jobs are unique one-time work, so repeated triggers never stack up. A
+ * pipeline request that arrives while a run is active is coalesced into it, and
+ * work still pending when that run ends is queued as a continuation. Translation
+ * requests append behind a running drain, so a late save is never swallowed.
  */
 interface LocalPipelineScheduler {
     /** Queues the article pipeline, keeping an already queued or running run. */
     fun schedulePipeline()
 
-    /** Queues the manual translation queue, keeping an already queued or running run. */
+    /**
+     * Queues the article pipeline behind the run that is draining the queue now.
+     *
+     * A worker cannot queue itself with [schedulePipeline] because the running
+     * unique work makes that call a no-op, which would strand articles added
+     * while the run was in flight.
+     */
+    fun schedulePipelineContinuation()
+
+    /** Queues the manual translation queue, appending behind a running drain. */
     fun scheduleTranslation()
 
     /** Stops both jobs, used when the library moves to a server. */
@@ -46,23 +57,33 @@ class WorkManagerLocalPipelineScheduler @Inject constructor(
         workManager.enqueueUniqueWork(
             PIPELINE_WORK_NAME,
             ExistingWorkPolicy.KEEP,
-            OneTimeWorkRequestBuilder<LocalPipelineWorker>()
-                .setConstraints(networkConstraints())
-                .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, INITIAL_BACKOFF_SECONDS, TimeUnit.SECONDS)
-                .build()
+            pipelineRequest()
+        )
+    }
+
+    override fun schedulePipelineContinuation() {
+        workManager.enqueueUniqueWork(
+            PIPELINE_WORK_NAME,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
+            pipelineRequest()
         )
     }
 
     override fun scheduleTranslation() {
         workManager.enqueueUniqueWork(
             TRANSLATION_WORK_NAME,
-            ExistingWorkPolicy.KEEP,
+            ExistingWorkPolicy.APPEND_OR_REPLACE,
             OneTimeWorkRequestBuilder<LocalTranslationWorker>()
                 .setConstraints(networkConstraints())
                 .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, INITIAL_BACKOFF_SECONDS, TimeUnit.SECONDS)
                 .build()
         )
     }
+
+    private fun pipelineRequest() = OneTimeWorkRequestBuilder<LocalPipelineWorker>()
+        .setConstraints(networkConstraints())
+        .setBackoffCriteria(BackoffPolicy.EXPONENTIAL, INITIAL_BACKOFF_SECONDS, TimeUnit.SECONDS)
+        .build()
 
     override fun cancelAllLocalWork() {
         workManager.cancelUniqueWork(PIPELINE_WORK_NAME)

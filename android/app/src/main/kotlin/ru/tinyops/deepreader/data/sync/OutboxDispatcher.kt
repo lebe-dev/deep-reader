@@ -156,13 +156,14 @@ internal class OutboxDispatcher(
     ) {
         database.withTransaction {
             val current = database.articleMetaDao().getById(local.id) ?: return@withTransaction
+            val pinned = current.pinned
             val enriched = stored.status == ArticleStatus.ENRICHED
             database.articleMetaDao().upsert(
                 stored.toEntity(
                     urlHash = current.urlHash,
                     updatedAt = nowIsoTimestamp(),
                     localPipeline = LocalPipelineMode.NONE
-                )
+                ).copy(pinned = pinned)
             )
             database.articlePayloadDao().upsert(
                 payload.copy(
@@ -174,7 +175,7 @@ internal class OutboxDispatcher(
                     syncedUpdatedAt = if (enriched && payload.enrichment != null) nowIsoTimestamp() else ""
                 )
             )
-            replayLocalState(local.id, stored.id)
+            replayLocalState(local.id, stored.id, pinned)
         }
     }
 
@@ -253,9 +254,9 @@ internal class OutboxDispatcher(
     }
 
     /** Replays pin, reading position, folded branches, and chat for a new server row. */
-    private suspend fun replayLocalState(localId: String, serverId: String) {
+    private suspend fun replayLocalState(localId: String, serverId: String, pinned: Boolean? = null) {
         val meta = database.articleMetaDao().getById(localId)
-        insertOutbox(OutboxKind.PIN, OutboxPayload.Pin(id = serverId, pinned = meta?.pinned == true))
+        insertOutbox(OutboxKind.PIN, OutboxPayload.Pin(id = serverId, pinned = pinned ?: (meta?.pinned == true)))
         database.progressDao().getById(localId)?.let { progress ->
             insertOutbox(
                 OutboxKind.PROGRESS,

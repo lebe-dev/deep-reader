@@ -64,14 +64,14 @@ class LocalTranslationWorker @AssistedInject constructor(
     /** Empties the queue, returning false when a row asks for a later retry. */
     private suspend fun drain(): Boolean {
         val settings = settingsRepository.current() ?: SettingsDefaults.defaultSettings()
-        val handled = HashSet<Long>()
+        var lastId = 0L
         while (true) {
             ensureActive()
-            val rows = pendingTranslations.nextBatch(BATCH_SIZE).filterNot { it.id in handled }
+            val rows = pendingTranslations.nextBatchAfter(lastId, BATCH_SIZE)
             if (rows.isEmpty()) return true
             for (row in rows) {
                 ensureActive()
-                handled.add(row.id)
+                lastId = row.id
                 if (translateRow(row, settings) == Outcome.RETRY) return false
             }
         }

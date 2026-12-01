@@ -408,6 +408,31 @@ class LocalToServerMigratorTest {
     }
 
     @Test
+    fun aRejectedVocabularyUploadLeavesTheInstallStandalone() = runBlocking {
+        database.vocabDao().upsert(vocabEntity("word:ru:resilient"))
+        harness.enqueue("""{"error":"unauthorized"}""", code = 401)
+
+        val report = migrator.merge(session, overwriteServerSettings = false) { }
+
+        assertTrue(report.vocabFailed)
+        assertFalse(report.finalized)
+        assertEquals(AppMode.LOCAL, harness.authStore.snapshot().mode)
+        assertEquals(1, harness.server.requestCount)
+    }
+
+    @Test
+    fun aRejectedSettingsUploadIsReportedButTheSwitchStillCompletes() = runBlocking {
+        harness.enqueue("""{"error":"invalid"}""", code = 400)
+        harness.enqueue(configJson())
+
+        val report = migrator.merge(session, overwriteServerSettings = true) { }
+
+        assertTrue(report.finalized)
+        assertFalse(report.settingsApplied)
+        assertEquals(AppMode.SERVER, harness.authStore.snapshot().mode)
+    }
+
+    @Test
     fun mergeLeavesSettingsAloneWhenNotRequested() = runBlocking {
         harness.enqueue(configJson())
 

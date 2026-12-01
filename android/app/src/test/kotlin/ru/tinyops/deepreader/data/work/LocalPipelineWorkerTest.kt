@@ -25,8 +25,10 @@ import kotlinx.serialization.json.put
 import kotlinx.serialization.json.putJsonArray
 import kotlinx.serialization.json.putJsonObject
 import okhttp3.OkHttpClient
+import okhttp3.mockwebserver.Dispatcher
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
+import okhttp3.mockwebserver.RecordedRequest
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -47,7 +49,11 @@ import ru.tinyops.deepreader.core.model.Token
 import ru.tinyops.deepreader.core.pipeline.PipelineDefaults
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.core.tokenize.Tokenizer
+import ru.tinyops.deepreader.data.api.AuthInterceptor
+import ru.tinyops.deepreader.data.api.BaseUrlInterceptor
 import ru.tinyops.deepreader.data.api.DeepReaderApi
+import ru.tinyops.deepreader.data.api.NetworkSession
+import ru.tinyops.deepreader.data.api.NetworkSessionProvider
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.ArticlePayloadEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
@@ -248,6 +254,62 @@ class LocalPipelineWorkerTest {
         val payload = OutboxPayloads.decode(entries.single().payloadJson) as OutboxPayload.ImportArticle
         assertEquals(ARTICLE_ID, payload.articleId)
         assertEquals(false, payload.enriched)
+        // The upload is the follow-up; the pipeline must not reschedule itself for it.
+        assertEquals(0, scheduler.continuationRequests)
+    }
+
+    @Test
+    fun anArticleAddedDuringARunIsQueuedAsAContinuation() = runBlocking {
+        markdownServer.dispatcher = object : Dispatcher() {
+            override fun dispatch(request: RecordedRequest): MockResponse {
+                val lateUrl = markdownServer.url("/late").toString()
+                runBlocking { insertArticle(id = SECOND_ARTICLE_ID, sourceUrl = lateUrl) }
+                return MockResponse().setResponseCode(500)
+            }
+        }
+        webServer.enqueue(htmlResponse())
+        chatServer.enqueue(completion(summaryAnswer("How compilers work.")))
+        chatServer.enqueue(completion(enrichmentAnswer(Enrichment())))
+        insertArticle(sourceUrl = webServer.url("/article").toString())
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        assertEquals(1, scheduler.continuationRequests)
+        assertEquals(0, scheduler.pipelineRequests)
+        assertEquals(ArticleStatus.QUEUED, requireNotNull(database.articleMetaDao().getById(SECOND_ARTICLE_ID)).status)
+    }
+
+    @Test
+    fun aFailedServerExtractFallsBackToTheOnDeviceExtractor() = runBlocking {
+        authStore.enterServerMode(webServer.url("/").toString(), "token", "user")
+        val session = NetworkSession(serverUrl = webServer.url("/").toString(), authToken = "token")
+        val sessionProvider = object : NetworkSessionProvider {
+            override suspend fun session(): NetworkSession = session
+        }
+        api = NetworkModule.provideDeepReaderApi(
+            OkHttpClient.Builder()
+                .addInterceptor(BaseUrlInterceptor(sessionProvider))
+                .addInterceptor(AuthInterceptor(sessionProvider))
+                .build(),
+            DeepReaderJson
+        )
+        webServer.enqueue(MockResponse().setResponseCode(500))
+        markdownServer.enqueue(MockResponse().setResponseCode(500))
+        webServer.enqueue(htmlResponse())
+        chatServer.enqueue(completion(summaryAnswer("How compilers work.")))
+        chatServer.enqueue(completion(enrichmentAnswer(Enrichment())))
+        insertArticle(
+            sourceUrl = webServer.url("/article").toString(),
+            localPipeline = LocalPipelineMode.ENRICH
+        )
+
+        assertEquals(ListenableWorker.Result.success(), worker().doWork())
+
+        val meta = requireNotNull(database.articleMetaDao().getById(ARTICLE_ID))
+        assertEquals(ArticleStatus.ENRICHED, meta.status)
+        assertEquals("How Compilers Work", meta.title)
+        assertEquals(2, webServer.requestCount)
+        assertEquals(1, markdownServer.requestCount)
     }
 
     @Test
@@ -491,11 +553,12 @@ class LocalPipelineWorkerTest {
         sourceUrl: String,
         status: String = ArticleStatus.QUEUED,
         title: String = "",
-        localPipeline: String = LocalPipelineMode.NONE
+        localPipeline: String = LocalPipelineMode.NONE,
+        id: String = ARTICLE_ID
     ) {
         database.articleMetaDao().upsert(
             ArticleMetaEntity(
-                id = ARTICLE_ID,
+                id = id,
                 sourceUrl = sourceUrl,
                 title = title,
                 author = "",
@@ -612,11 +675,16 @@ class LocalPipelineWorkerTest {
 
     private class RecordingLocalPipelineScheduler : LocalPipelineScheduler {
         var pipelineRequests = 0
+        var continuationRequests = 0
         var translationRequests = 0
         var cancellations = 0
 
         override fun schedulePipeline() {
             pipelineRequests++
+        }
+
+        override fun schedulePipelineContinuation() {
+            continuationRequests++
         }
 
         override fun scheduleTranslation() {
@@ -650,6 +718,7 @@ class LocalPipelineWorkerTest {
 
     private companion object {
         const val ARTICLE_ID = "a1"
+        const val SECOND_ARTICLE_ID = "a2"
         const val THREAD_URL = "https://news.ycombinator.com/item?id=42"
         const val TEST_MODEL = "test-model"
         const val CHUNK_TOKENS = 10

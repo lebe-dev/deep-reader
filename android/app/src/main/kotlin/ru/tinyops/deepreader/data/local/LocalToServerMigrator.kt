@@ -352,12 +352,10 @@ class LocalToServerMigrator @Inject constructor(
         for (batch in events.chunked(RequestLimits.MAX_LOOKUP_BATCH)) {
             coroutineContext.ensureActive()
             val response = try {
-                api.saveLookups(LookupBatchRequest(events = batch))
+                safeApiCall { api.saveLookups(LookupBatchRequest(events = batch)) }
             } catch (error: CancellationException) {
                 throw error
             } catch (_: ApiError) {
-                return VocabUpload(accepted = accepted, failed = true)
-            } catch (_: IOException) {
                 return VocabUpload(accepted = accepted, failed = true)
             }
             accepted += response.accepted
@@ -369,13 +367,11 @@ class LocalToServerMigrator @Inject constructor(
         val settings = settingsRepository.current() ?: return false
         onProgress(SETTINGS_MESSAGE)
         return try {
-            api.patchSettings(settings.toMigrationPatch())
+            safeApiCall { api.patchSettings(settings.toMigrationPatch()) }
             true
         } catch (error: CancellationException) {
             throw error
         } catch (_: ApiError) {
-            false
-        } catch (_: IOException) {
             false
         }
     }

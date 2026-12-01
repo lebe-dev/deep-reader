@@ -14,6 +14,7 @@ import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.data.api.ApiError
 import ru.tinyops.deepreader.data.api.ArticleFetchResult
 import ru.tinyops.deepreader.data.api.DeepReaderApi
+import ru.tinyops.deepreader.data.api.safeApiCall
 import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.DeepReaderDatabase
 import ru.tinyops.deepreader.data.db.OutboxKind
@@ -216,7 +217,7 @@ class ServerToLocalMigrator @Inject constructor(
     /** Ends the server session when reachable, ignoring every failure. */
     private suspend fun logoutBestEffort() {
         try {
-            withTimeoutOrNull(LOGOUT_TIMEOUT_MS) { api.logout() }
+            withTimeoutOrNull(LOGOUT_TIMEOUT_MS) { safeApiCall { api.logout() } }
         } catch (error: CancellationException) {
             throw error
         } catch (_: ApiError) {
