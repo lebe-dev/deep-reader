@@ -8,6 +8,7 @@ import javax.inject.Inject
 import javax.inject.Singleton
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.CoroutineStart
 import kotlinx.coroutines.channels.Channel
 import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
@@ -51,22 +52,27 @@ class SyncTriggers @Inject constructor(
     private val requests = Channel<Unit>(Channel.CONFLATED)
     private var lastForegroundRequestAt = Long.MIN_VALUE
 
+    /**
+     * Wires the triggers and returns once they are subscribed, so a state that
+     * changes right after [start] (the network coming back, a mode switch) is
+     * never lost to a collector that had not started yet.
+     */
     fun start(foregroundOwner: LifecycleOwner) {
         if (!started.compareAndSet(false, true)) return
-        scope.launch { runRequests() }
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) { runRequests() }
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             networkMonitor.isOnline
                 .drop(1)
                 .filter { it }
                 .collect { requestSync() }
         }
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             devicePrefsStore.prefs
                 .map { it.backgroundSyncIntervalMinutes }
                 .distinctUntilChanged()
                 .collect { schedulePeriodicSyncIfServer() }
         }
-        scope.launch {
+        scope.launch(start = CoroutineStart.UNDISPATCHED) {
             authStore.mode
                 .distinctUntilChanged()
                 .drop(1)
