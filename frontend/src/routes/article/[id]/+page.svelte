@@ -92,6 +92,9 @@
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import VideoIcon from '@lucide/svelte/icons/video';
 	import PublishDialog from '$lib/components/library/PublishDialog.svelte';
+	import { articleAgentJson, articleMarkdown } from '$lib/article-export';
+	import CopyIcon from '@lucide/svelte/icons/copy';
+	import BracesIcon from '@lucide/svelte/icons/braces';
 
 	// ---------------------------------------------------------------------------
 	// Route param
@@ -549,6 +552,30 @@
 	}
 
 	// ---------------------------------------------------------------------------
+	// Copy formats
+	// ---------------------------------------------------------------------------
+
+	async function handleCopyMarkdown() {
+		if (!payload) return;
+		try {
+			await navigator.clipboard.writeText(articleMarkdown(meta, payload));
+			toast('Article copied as Markdown.');
+		} catch {
+			toast.error('Could not copy the article.');
+		}
+	}
+
+	async function handleCopyForAgent() {
+		if (!payload) return;
+		try {
+			await navigator.clipboard.writeText(articleAgentJson(meta, payload, progress));
+			toast('Article copied for an agent.');
+		} catch {
+			toast.error('Could not copy the article.');
+		}
+	}
+
+	// ---------------------------------------------------------------------------
 	// Manual vocabulary saving (WORD-CACHE-ARCH.md §18)
 	// ---------------------------------------------------------------------------
 
@@ -980,6 +1007,16 @@
 								Reset reading progress
 							</DropdownMenu.Item>
 						{/if}
+						<DropdownMenu.Separator />
+						<DropdownMenu.Label>Copy</DropdownMenu.Label>
+						<DropdownMenu.Item onSelect={handleCopyMarkdown}>
+							<CopyIcon class="size-4" />
+							Copy as Markdown
+						</DropdownMenu.Item>
+						<DropdownMenu.Item onSelect={handleCopyForAgent}>
+							<BracesIcon class="size-4" />
+							Copy for agent
+						</DropdownMenu.Item>
 						{#if isEnriched}
 							<DropdownMenu.Separator />
 							<DropdownMenu.Label>Sharing</DropdownMenu.Label>

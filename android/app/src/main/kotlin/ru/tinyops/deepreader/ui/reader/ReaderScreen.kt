@@ -5,6 +5,7 @@ package ru.tinyops.deepreader.ui.reader
 import android.content.Context
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.layout.Arrangement
@@ -56,6 +57,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
@@ -72,7 +74,12 @@ import kotlin.math.roundToInt
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.launch
 import ru.tinyops.deepreader.R
+import ru.tinyops.deepreader.core.export.articleAgentJson
+import ru.tinyops.deepreader.core.export.articleMarkdown
 import ru.tinyops.deepreader.core.library.readingProgressPercent
+import ru.tinyops.deepreader.core.model.ArticleMeta
+import ru.tinyops.deepreader.core.model.ArticlePayload
+import ru.tinyops.deepreader.core.model.Progress
 import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.reader.isHttpUrl
 import ru.tinyops.deepreader.data.prefs.AppMode
@@ -597,11 +604,14 @@ private fun ReaderTopBar(
 
 @Composable
 private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: ReaderChromeUi) {
+    val clipboard = LocalClipboardManager.current
+    val context = LocalContext.current
+    val payload = state.article.payload
     val coverage = state.items.filterIsInstance<ArticleHeaderItem>().firstOrNull()?.header?.coverage
     val canTopUp = coverage != null && coverage < 1.0
     val isRead = state.article.progress?.isRead == true
     val position = state.article.progress?.position ?: 0
-    val isEnriched = state.article.payload?.enrichment != null
+    val isEnriched = payload?.enrichment != null
     val local = state.mode == AppMode.LOCAL
     val missingProvider = local && !state.hasActiveLocalProvider
     val canPublish = chrome.onPublish != null && isEnriched && !local
@@ -612,6 +622,17 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
             isRead = isRead,
             position = position
         )
+        if (payload != null) {
+            HorizontalDivider()
+            SectionLabel(text = stringResource(R.string.reader_menu_copy))
+            CopyItems(
+                meta = state.article.meta,
+                payload = payload,
+                progress = state.article.progress,
+                onCopied = { text, message -> copyArticleText(clipboard, context, text, message) },
+                onDismiss = chrome.onDismissMenu
+            )
+        }
         HorizontalDivider()
         SectionLabel(text = stringResource(R.string.reader_menu_translation))
         ReEnrichItems(
@@ -726,6 +747,35 @@ private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, position: Int)
             }
         )
     }
+}
+
+@Composable
+private fun CopyItems(
+    meta: ArticleMeta?,
+    payload: ArticlePayload,
+    progress: Progress?,
+    onCopied: (String, Int) -> Unit,
+    onDismiss: () -> Unit
+) {
+    DropdownMenuItem(
+        text = { Text(text = stringResource(R.string.reader_copy_markdown)) },
+        onClick = {
+            onDismiss()
+            onCopied(articleMarkdown(meta, payload), R.string.reader_copied_markdown)
+        }
+    )
+    DropdownMenuItem(
+        text = { Text(text = stringResource(R.string.reader_copy_agent)) },
+        onClick = {
+            onDismiss()
+            onCopied(articleAgentJson(meta, payload, progress), R.string.reader_copied_agent)
+        }
+    )
+}
+
+private fun copyArticleText(clipboard: ClipboardManager, context: Context, text: String, message: Int) {
+    clipboard.setText(AnnotatedString(text))
+    Toast.makeText(context, message, Toast.LENGTH_SHORT).show()
 }
 
 @Composable

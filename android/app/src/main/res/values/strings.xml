@@ -225,6 +225,11 @@
     <string name="reader_ask_article">Ask about article</string>
     <string name="reader_menu_translation">Improve translation</string>
     <string name="reader_menu_reading">Reading</string>
+    <string name="reader_menu_copy">Copy</string>
+    <string name="reader_copy_markdown">Copy as Markdown</string>
+    <string name="reader_copy_agent">Copy for agent</string>
+    <string name="reader_copied_markdown">Article copied as Markdown</string>
+    <string name="reader_copied_agent">Article copied for an agent</string>
     <string name="reader_reenrich_full">Re-translate from scratch</string>
     <string name="reader_reenrich_topup">Fill in missing parts</string>
     <string name="reader_reset_progress">Reset reading progress</string>
