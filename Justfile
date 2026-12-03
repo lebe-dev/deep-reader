@@ -41,17 +41,14 @@ build: build-frontend && format
     go build -ldflags="-s -w -X deep-reader/internal/version.Version={{ version }}" -o ./bin/deep-reader ./cmd/server
 
 # --- Lints ---
-lint-backend: format
+lint-backend: format-backend
     go vet ./...
     golangci-lint run ./cmd/... ./internal/...
 
-lint-frontend:
+lint-frontend: format-frontend
     cd frontend && npm run lint && npm run check
 
-lint: format
-    just lint-backend
-    just lint-frontend
-    just lint-android
+lint: lint-backend lint-frontend lint-android
 
 # --- Tests ---
 test-backend name="":
@@ -75,8 +72,12 @@ coverage:
     @echo "Coverage report generated at coverage.html"
 
 # --- Format ---
-format:
+format: format-backend format-frontend
+
+format-backend:
     go fmt ./...
+
+format-frontend:
     cd frontend && npm run format
 
 # --- Development ---
