@@ -62,6 +62,13 @@
 				]
 			},
 			{
+				title: 'Public API & MCP',
+				rows: [
+					{ label: 'PUBLIC_API_ENABLED', value: s.public_api_enabled },
+					{ label: 'MCP_ENABLED', value: s.mcp_enabled }
+				]
+			},
+			{
 				title: 'Auth',
 				rows: [
 					{ label: 'TRUST_PROXY', value: s.trust_proxy },

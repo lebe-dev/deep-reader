@@ -13,7 +13,7 @@ The frontend is a SvelteKit application (`frontend/`) compiled with `adapter-sta
 - `frontend/src/lib/article-export.ts` - Clipboard formats for the reader: the article as a Markdown document and a JSON bundle with its metadata and enrichment for an agent.
 - `frontend/src/lib/components/library/` - Library cards, article addition, deletion, publishing, raw-response inspection dialogs, and sorting/filtering rules (`library-utils.ts`).
 - `frontend/src/lib/components/vocabulary/` - Word list rows, the words toolbar, and `/words` filtering helpers.
-- `frontend/src/lib/components/settings/` - Settings tabs: reading (level, highlight threshold, budget, bot walls, font), appearance, LLM (providers with reasoning level, prompts, local pipeline settings), public pages, security (passkeys), device (server URL, connection test, sign out), storage, and read-only server information.
+- `frontend/src/lib/components/settings/` - Settings tabs: reading (level, highlight threshold, budget, bot walls, font), appearance, LLM (providers with reasoning level, prompts, local pipeline settings), public pages, security (passkeys), API (live `PUBLIC_API_ENABLED` / `MCP_ENABLED` feature status, personal API token CRUD with one-time secret reveal, MCP endpoint URL and JSON config snippet), device (server URL, connection test, sign out), storage, and read-only server information.
 - `frontend/src/lib/components/ui/` - Shared shadcn-svelte primitives used by every page.
 - `frontend/src/lib/auth/` - Auth session store and WebAuthn/passkey client helpers.
 - `frontend/src/lib/platform/` - Runtime platform abstraction isolating CapacitorJS plugins from the rest of the app.

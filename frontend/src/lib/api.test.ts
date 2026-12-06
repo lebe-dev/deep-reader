@@ -304,3 +304,81 @@ describe('getArticle cache options', () => {
 		expect(target).toBe('/api/articles/a%2Fb%20c');
 	});
 });
+
+// ---------------------------------------------------------------------------
+// API tokens (/api/tokens)
+// ---------------------------------------------------------------------------
+
+describe('API token endpoints', () => {
+	it('listApiTokens sends GET /api/tokens', async () => {
+		const items = [
+			{
+				id: 'tok-1',
+				name: 'Claude Desktop',
+				prefix: 'dr_abc123',
+				scope: 'read',
+				created_at: '2026-12-06T00:00:00Z',
+				updated_at: '2026-12-06T00:00:00Z',
+				last_used_at: null
+			}
+		];
+		fetchMock.mockResolvedValue(fakeResponse({ body: JSON.stringify(items) }));
+		const { listApiTokens } = await load();
+		await expect(listApiTokens()).resolves.toEqual(items);
+		const [target, init] = fetchMock.mock.calls[0];
+		expect(target).toBe('/api/tokens');
+		expect(init.method).toBe('GET');
+	});
+
+	it('createApiToken sends POST /api/tokens with name and scope', async () => {
+		const created = {
+			token: 'dr_abc123_secret',
+			item: {
+				id: 'tok-1',
+				name: 'CLI',
+				prefix: 'dr_abc123',
+				scope: 'write',
+				created_at: '2026-12-06T00:00:00Z',
+				updated_at: '2026-12-06T00:00:00Z',
+				last_used_at: null
+			}
+		};
+		fetchMock.mockResolvedValue(fakeResponse({ status: 201, body: JSON.stringify(created) }));
+		const { createApiToken } = await load();
+		await expect(createApiToken({ name: 'CLI', scope: 'write' })).resolves.toEqual(created);
+		const [target, init] = fetchMock.mock.calls[0];
+		expect(target).toBe('/api/tokens');
+		expect(init.method).toBe('POST');
+		expect(init.body).toBe(JSON.stringify({ name: 'CLI', scope: 'write' }));
+	});
+
+	it('updateApiToken sends PATCH /api/tokens/:id with encoded id', async () => {
+		const updated = {
+			id: 'tok/1',
+			name: 'Renamed',
+			prefix: 'dr_abc123',
+			scope: 'read',
+			created_at: '2026-12-06T00:00:00Z',
+			updated_at: '2026-12-06T01:00:00Z',
+			last_used_at: null
+		};
+		fetchMock.mockResolvedValue(fakeResponse({ body: JSON.stringify(updated) }));
+		const { updateApiToken } = await load();
+		await expect(updateApiToken('tok/1', { name: 'Renamed', scope: 'read' })).resolves.toEqual(
+			updated
+		);
+		const [target, init] = fetchMock.mock.calls[0];
+		expect(target).toBe('/api/tokens/tok%2F1');
+		expect(init.method).toBe('PATCH');
+		expect(init.body).toBe(JSON.stringify({ name: 'Renamed', scope: 'read' }));
+	});
+
+	it('deleteApiToken sends DELETE /api/tokens/:id with encoded id', async () => {
+		fetchMock.mockResolvedValue(fakeResponse({ status: 204 }));
+		const { deleteApiToken } = await load();
+		await expect(deleteApiToken('tok/1')).resolves.toBeUndefined();
+		const [target, init] = fetchMock.mock.calls[0];
+		expect(target).toBe('/api/tokens/tok%2F1');
+		expect(init.method).toBe('DELETE');
+	});
+});
