@@ -165,6 +165,29 @@ type Store interface {
 	// lock the user out.
 	DeletePasskey(ctx context.Context, id string) error
 
+	// CreateAPIToken persists a new personal API token. Returns ErrDuplicate if
+	// a token with the same PublicID already exists.
+	CreateAPIToken(ctx context.Context, token model.APIToken) error
+
+	// ListAPITokens returns all API tokens as client-safe views, newest first.
+	// It never returns nil on success.
+	ListAPITokens(ctx context.Context) ([]model.APITokenView, error)
+
+	// GetAPITokenByPublicID looks up a token by its public identifier, or
+	// returns ErrNotFound.
+	GetAPITokenByPublicID(ctx context.Context, publicID string) (*model.APIToken, error)
+
+	// UpdateAPIToken updates non-nil fields (name and/or scope) and updatedAt
+	// for the token with the given id, returning the updated view or ErrNotFound.
+	UpdateAPIToken(ctx context.Context, id string, name *string, scope *model.APITokenScope, updatedAt time.Time) (*model.APITokenView, error)
+
+	// DeleteAPIToken removes an API token by id, or returns ErrNotFound.
+	DeleteAPIToken(ctx context.Context, id string) error
+
+	// TouchAPITokenLastUsed stamps last_used_at with now if it is NULL or at
+	// least one minute older than now. Throttled no-ops return nil.
+	TouchAPITokenLastUsed(ctx context.Context, id string, now time.Time) error
+
 	// GetSettings returns the singleton settings row, seeding defaults if it
 	// was never written.
 	GetSettings(ctx context.Context) (model.Settings, error)

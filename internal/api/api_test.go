@@ -539,6 +539,19 @@ func (f *fakeStore) DeletePasskey(_ context.Context, id string) error {
 	return ports.ErrNotFound
 }
 
+func (f *fakeStore) CreateAPIToken(context.Context, model.APIToken) error { return nil }
+func (f *fakeStore) ListAPITokens(context.Context) ([]model.APITokenView, error) {
+	return nil, nil
+}
+func (f *fakeStore) GetAPITokenByPublicID(context.Context, string) (*model.APIToken, error) {
+	return nil, ports.ErrNotFound
+}
+func (f *fakeStore) UpdateAPIToken(context.Context, string, *string, *model.APITokenScope, time.Time) (*model.APITokenView, error) {
+	return nil, ports.ErrNotFound
+}
+func (f *fakeStore) DeleteAPIToken(context.Context, string) error                   { return nil }
+func (f *fakeStore) TouchAPITokenLastUsed(context.Context, string, time.Time) error { return nil }
+
 // fakeIngestor is an in-memory ports.Ingestor.
 type fakeIngestor struct {
 	add          func(string) (*model.Article, error)
