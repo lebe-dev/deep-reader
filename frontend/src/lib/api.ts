@@ -13,12 +13,15 @@ import { httpRequest, type HttpResponse } from './platform/http';
 import { isNative } from './platform';
 import type {
 	AddArticleResponse,
+	ApiTokenView,
 	ArticleChat,
 	ArticlePayload,
 	ArticleRaw,
 	AuthResponse,
 	ChatAskRequest,
 	ConfigResponse,
+	CreateApiTokenRequest,
+	CreateApiTokenResponse,
 	Progress,
 	ProgressUpdate,
 	ThreadCollapse,
@@ -36,7 +39,8 @@ import type {
 	SaveLookupsRequest,
 	SaveLookupsResponse,
 	TranslateRequest,
-	TranslateResponse
+	TranslateResponse,
+	UpdateApiTokenRequest
 } from './types';
 
 // ---------------------------------------------------------------------------
@@ -264,6 +268,45 @@ export function renamePasskey(id: string, name: string, signal?: AbortSignal): P
 /** `DELETE /api/passkeys/:id` — revoke a passkey. */
 export function deletePasskey(id: string, signal?: AbortSignal): Promise<void> {
 	return request<void>(`/api/passkeys/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
+}
+
+// ---------------------------------------------------------------------------
+// API token endpoints
+// ---------------------------------------------------------------------------
+
+/** `GET /api/tokens` — list personal API tokens (without secrets). */
+export function listApiTokens(signal?: AbortSignal): Promise<ApiTokenView[]> {
+	return request<ApiTokenView[]>('/api/tokens', { signal });
+}
+
+/** `POST /api/tokens` — create a personal API token and return its one-time secret. */
+export function createApiToken(
+	req: CreateApiTokenRequest,
+	signal?: AbortSignal
+): Promise<CreateApiTokenResponse> {
+	return request<CreateApiTokenResponse>('/api/tokens', {
+		method: 'POST',
+		body: req,
+		signal
+	});
+}
+
+/** `PATCH /api/tokens/:id` — update an API token's name or scope. */
+export function updateApiToken(
+	id: string,
+	req: UpdateApiTokenRequest,
+	signal?: AbortSignal
+): Promise<ApiTokenView> {
+	return request<ApiTokenView>(`/api/tokens/${encodeURIComponent(id)}`, {
+		method: 'PATCH',
+		body: req,
+		signal
+	});
+}
+
+/** `DELETE /api/tokens/:id` — revoke an API token. */
+export function deleteApiToken(id: string, signal?: AbortSignal): Promise<void> {
+	return request<void>(`/api/tokens/${encodeURIComponent(id)}`, { method: 'DELETE', signal });
 }
 
 /** `POST /api/passkeys/login/begin` — discoverable assertion challenge (no auth). */

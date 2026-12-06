@@ -453,6 +453,8 @@ export interface ServerInfo {
 	markdown_timeout: string;
 	markdown_daily_limit: number;
 	markdown_cost_per_article: number;
+	public_api_enabled: boolean;
+	mcp_enabled: boolean;
 	log_level: string;
 	log_format: string;
 	/** Masked backend Sentry DSN (asterisks); empty when unset. */
@@ -535,6 +537,42 @@ export interface AuthResponse {
 	/** Opaque session bearer token to store and send as `Authorization: Bearer`. */
 	token: string;
 	username: string;
+}
+
+// ---------------------------------------------------------------------------
+// API tokens
+// ---------------------------------------------------------------------------
+
+/** Permission scope granted to a personal API token. */
+export type ApiTokenScope = 'read' | 'write';
+
+/** One API token without its secret, as returned by list and update endpoints. */
+export interface ApiTokenView {
+	id: string;
+	name: string;
+	prefix: string;
+	scope: ApiTokenScope;
+	created_at: string;
+	updated_at: string;
+	last_used_at: string | null;
+}
+
+/** `POST /api/tokens` request body. */
+export interface CreateApiTokenRequest {
+	name: string;
+	scope: ApiTokenScope;
+}
+
+/** `POST /api/tokens` response; `token` is the one-time plaintext secret. */
+export interface CreateApiTokenResponse {
+	token: string;
+	item: ApiTokenView;
+}
+
+/** `PATCH /api/tokens/:id` request body. */
+export interface UpdateApiTokenRequest {
+	name?: string;
+	scope?: ApiTokenScope;
 }
 
 /**
