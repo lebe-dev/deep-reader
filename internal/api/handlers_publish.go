@@ -22,53 +22,61 @@ import (
 // Only enriched articles can be published — there is nothing to show for an
 // article the LLM has not translated yet.
 func (s *Server) publishArticle(c fiber.Ctx) error {
-	if s.pub == nil {
-		return sendError(c, fiber.StatusServiceUnavailable, "public pages are not available: the page directory could not be opened")
-	}
-
-	id := c.Params("id")
-	ctx := c.Context()
-
 	var req model.PublishRequest
 	if err := c.Bind().JSON(&req); err != nil {
 		return sendError(c, fiber.StatusBadRequest, "invalid JSON body")
 	}
 
+	pub, status, op, err := s.publishArticleCore(c.Context(), c.Params("id"), req, s.publicPageBaseURL(c))
+	if err != nil {
+		if status < 500 || status == fiber.StatusServiceUnavailable {
+			return sendError(c, status, err.Error())
+		}
+		return s.serverError(c, op, err)
+	}
+	return c.Status(fiber.StatusCreated).JSON(pub)
+}
+
+func (s *Server) publishArticleCore(ctx context.Context, id string, req model.PublishRequest, baseURL string) (*model.Publication, int, string, error) {
+	if s.pub == nil {
+		return nil, fiber.StatusServiceUnavailable, "publish", errors.New("public pages are not available: the page directory could not be opened")
+	}
+
 	article, err := s.store.GetArticle(ctx, id)
 	if err != nil {
 		if errors.Is(err, ports.ErrNotFound) {
-			return sendError(c, fiber.StatusNotFound, "article not found")
+			return nil, fiber.StatusNotFound, "publish: get article", errors.New("article not found")
 		}
-		return s.serverError(c, "publish: get article", err)
+		return nil, fiber.StatusInternalServerError, "publish: get article", err
 	}
 
 	payload, err := s.store.GetArticlePayload(ctx, id)
 	if err != nil {
-		return s.serverError(c, "publish: get article payload", err)
+		return nil, fiber.StatusInternalServerError, "publish: get article payload", err
 	}
 	if payload.Status != model.StatusEnriched || payload.Enrichment == nil {
-		return sendError(c, fiber.StatusConflict, "article is not enriched yet")
+		return nil, fiber.StatusConflict, "publish", errors.New("article is not enriched yet")
 	}
 
 	title, description, err := publicationMetadata(req, article)
 	if err != nil {
-		return sendError(c, fiber.StatusBadRequest, err.Error())
+		return nil, fiber.StatusBadRequest, "publish", err
 	}
 
 	settings, err := s.store.GetSettings(ctx)
 	if err != nil {
-		return s.serverError(c, "publish: get settings", err)
+		return nil, fiber.StatusInternalServerError, "publish: get settings", err
 	}
 
 	token, err := publish.NewToken()
 	if err != nil {
-		return s.serverError(c, "publish: mint token", err)
+		return nil, fiber.StatusInternalServerError, "publish: mint token", err
 	}
 
 	now := time.Now().UTC().Truncate(time.Second)
 	pub := model.Publication{
 		Token:       token,
-		URL:         s.publicPageURL(c, token),
+		URL:         baseURL + "/p/" + token,
 		ArticleID:   article.ID,
 		Title:       title,
 		Description: description,
@@ -89,14 +97,14 @@ func (s *Server) publishArticle(c fiber.Ctx) error {
 		Nodes:        publish.Nodes(payload),
 	})
 	if err != nil {
-		return s.serverError(c, "publish: render page", err)
+		return nil, fiber.StatusInternalServerError, "publish: render page", err
 	}
 
 	// Write the file first: a page on disk with no record is invisible (and the
 	// orphan sweep collects it), whereas a record with no page would hand out a
 	// link that 404s.
 	if err := s.pub.Write(token, html); err != nil {
-		return s.serverError(c, "publish: write page", err)
+		return nil, fiber.StatusInternalServerError, "publish: write page", err
 	}
 
 	previous, err := s.store.ReplacePublication(ctx, pub)
@@ -104,7 +112,7 @@ func (s *Server) publishArticle(c fiber.Ctx) error {
 		if rerr := s.pub.Remove(token); rerr != nil {
 			s.log.Warn("could not remove page file after a failed publish", slog.Any("error", rerr))
 		}
-		return s.serverError(c, "publish: record publication", err)
+		return nil, fiber.StatusInternalServerError, "publish: record publication", err
 	}
 	if previous != "" && previous != token {
 		if err := s.pub.Remove(previous); err != nil {
@@ -116,7 +124,7 @@ func (s *Server) publishArticle(c fiber.Ctx) error {
 		slog.String("article_id", article.ID),
 		slog.Time("expires_at", pub.ExpiresAt),
 	)
-	return c.Status(fiber.StatusCreated).JSON(pub)
+	return &pub, fiber.StatusCreated, "", nil
 }
 
 // getPublication handles GET /api/articles/:id/publish, reporting the article's
@@ -144,12 +152,22 @@ func (s *Server) getPublication(c fiber.Ctx) error {
 // unpublishArticle handles DELETE /api/articles/:id/publish: the link stops
 // working immediately and its page file is deleted.
 func (s *Server) unpublishArticle(c fiber.Ctx) error {
-	token, err := s.store.DeletePublicationByArticle(c.Context(), c.Params("id"))
-	if err != nil {
-		if errors.Is(err, ports.ErrNotFound) {
-			return sendError(c, fiber.StatusNotFound, "article is not published")
+	if status, err := s.unpublishArticleCore(c.Context(), c.Params("id")); err != nil {
+		if status == fiber.StatusNotFound {
+			return sendError(c, fiber.StatusNotFound, err.Error())
 		}
 		return s.serverError(c, "unpublish article", err)
+	}
+	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (s *Server) unpublishArticleCore(ctx context.Context, id string) (int, error) {
+	token, err := s.store.DeletePublicationByArticle(ctx, id)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return fiber.StatusNotFound, errors.New("article is not published")
+		}
+		return fiber.StatusInternalServerError, err
 	}
 
 	if s.pub != nil {
@@ -159,7 +177,7 @@ func (s *Server) unpublishArticle(c fiber.Ctx) error {
 			s.log.Warn("could not remove page file on unpublish", slog.Any("error", err))
 		}
 	}
-	return c.SendStatus(fiber.StatusNoContent)
+	return fiber.StatusNoContent, nil
 }
 
 // servePublicPage handles GET /p/:token — the only unauthenticated content
@@ -210,12 +228,16 @@ func (s *Server) sendPublicNotFound(c fiber.Ctx) error {
 // publicPageURL builds the absolute share link. It prefers the configured
 // public origin and otherwise derives one from the publishing request, which is
 // correct behind the documented reverse proxy.
-func (s *Server) publicPageURL(c fiber.Ctx, token string) string {
-	base := s.cfg.PublicBaseURL
-	if base == "" {
+func (s *Server) publicPageBaseURL(c fiber.Ctx) string {
+	base := strings.TrimRight(s.cfg.PublicBaseURL, "/")
+	if base == "" && c != nil {
 		base = strings.TrimRight(c.BaseURL(), "/")
 	}
-	return base + "/p/" + token
+	return base
+}
+
+func (s *Server) publicPageURL(c fiber.Ctx, token string) string {
+	return s.publicPageBaseURL(c) + "/p/" + token
 }
 
 // publicationMetadata resolves and validates the page's title and description,

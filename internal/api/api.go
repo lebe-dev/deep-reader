@@ -63,6 +63,8 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/limiter"
 
 	"deep-reader/internal/config"
+	"deep-reader/internal/mcp"
+	"deep-reader/internal/model"
 	"deep-reader/internal/passkey"
 	"deep-reader/internal/ports"
 	"deep-reader/internal/publish"
@@ -297,6 +299,25 @@ func (s *Server) buildApp(siteFS fs.FS) *fiber.App {
 	v1.All("/*", func(c fiber.Ctx) error {
 		return sendError(c, fiber.StatusNotFound, "not found")
 	})
+
+	// MCP Streamable HTTP endpoint (/api/mcp), registered directly on app ahead
+	// of the session-authenticated /api group so session middleware does not run.
+	mcpHandler := mcp.NewHandler(
+		&mcpServiceAdapter{srv: s},
+		mcp.WithScopeFunc(func(c fiber.Ctx) (model.APITokenScope, bool) {
+			tok, ok := apiTokenOf(c)
+			if !ok {
+				return "", false
+			}
+			return tok.Scope, true
+		}),
+	)
+	app.All("/api/mcp",
+		s.requireMCPEnabled,
+		s.requireAPIToken,
+		s.mcpToolRateLimiter(s.ingestRateLimiter(), s.translateRateLimiter()),
+		mcpHandler.Handle,
+	)
 
 	// All other /api/* routes require a valid session token.
 	api := app.Group("/api", s.requireAuth)

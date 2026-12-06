@@ -12,7 +12,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 | `internal/model` | Domain models, pipeline status constants, validation bounds, API wire types |
 | `internal/store` | SQLite persistence, embedded `goose` migrations (`internal/store/migrations/`), connection management, first-boot provider seeding |
 | `internal/api` | Fiber v3 HTTP server, middleware (request id, panic recovery, logging, CORS, rate limits, per-IP login lockout), route handlers, publication sweeper, embedded PWA static serving (`web.FS()`) |
-| `internal/auth` | Password hashing (bcrypt) and bearer session tokens (SHA-256 hashed in DB) |
+| `internal/auth` | Password hashing (bcrypt), bearer session tokens (SHA-256 hashed in DB), and salted personal API tokens (`dr_` prefix, HMAC-SHA-256) |
 | `internal/passkey` | WebAuthn relying party for discoverable passkey login and device registration |
 | `internal/ingest` | URL normalization, deduplication by URL hash, enrichment-version requeue, article and pasted-text queueing, worker wakeup |
 | `internal/comments` | Extractor router (`comments.NewRouter`) and Hacker News thread fetcher/renderer |
@@ -23,6 +23,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 | `internal/normalize` | Content-cleanup prompt, output guard (`MinKeepRatio`), and helpers for the optional normalization pass |
 | `internal/enrich` | Fixed-size worker pool driving fetch, chunked enrichment, top-up, and retries |
 | `internal/llm` | OpenAI-compatible Chat Completions client with dynamic provider resolution and format, temperature, and reasoning-effort fallback |
+| `internal/mcp` | Stateless Streamable HTTP MCP server (JSON-RPC 2.0) and scope-filtered tool registry |
 | `internal/vocab` | Canonical vocabulary entry keys |
 | `internal/publish` | Standalone HTML + Open Graph page renderer and file store; the TTL/orphan sweep runs from `internal/api` |
 | `internal/obs` | Structured `slog` handler forwarding `WARN` and above to Sentry, skipping expected 4xx request lines |
@@ -33,7 +34,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 
 `internal/api` configures Fiber v3 with a correlation id (an incoming `X-Request-ID` is sanitized and echoed, otherwise one is generated), panic recovery, structured request logging, CORS (open in dev mode, scoped to `capacitor://localhost` in production so iOS WebView streaming works while web origins stay closed), rate limiters (ingestion, translation, article Q&A, passkey login), and bearer token authentication. `TRUST_PROXY` with `TRUSTED_PROXIES` makes `c.IP()` see the real client address behind a reverse proxy, which the login lockout, rate limiters, and request log all rely on; with an empty allowlist the loopback, private, and link-local ranges are trusted.
 
-Optional capabilities degrade per route rather than failing startup: passkey routes answer `501` when no relying party is configured, `POST /api/translate` and `POST /api/articles/extract` answer `503` without a model client or extractor, and publishing answers `503` when the public pages directory cannot be opened.
+Optional capabilities degrade per route rather than failing startup: passkey routes answer `501` when no relying party is configured, `POST /api/translate` and `POST /api/articles/extract` answer `503` without a model client or extractor, publishing answers `503` when the public pages directory cannot be opened, `/api/v1/*` answers `503` when `PUBLIC_API_ENABLED` is false, and `/api/mcp` answers `503` when `MCP_ENABLED` is false.
 
 - **Unauthenticated routes**:
   - `GET /healthz` - Liveness probe.
@@ -50,7 +51,13 @@ Optional capabilities degrade per route rather than failing startup: passkey rou
   - Publishing: `GET /api/articles/:id/publish`, `POST /api/articles/:id/publish`, `DELETE /api/articles/:id/publish`.
   - Vocabulary & translation: `POST /api/lookups`, `POST /api/vocab/delete`, `POST /api/translate`.
   - Settings & providers: `PATCH /api/settings`, `GET /api/llm-providers`, `POST /api/llm-providers`, `PATCH /api/llm-providers/:id`, `DELETE /api/llm-providers/:id`, `POST /api/llm-providers/:id/activate`.
+  - API tokens: `GET /api/tokens`, `POST /api/tokens`, `PATCH /api/tokens/:id`, `DELETE /api/tokens/:id`.
   - Stats: `GET /api/stats`.
+- **Public REST API** (`/api/v1/*` with `Authorization: Bearer <api_token>`, gated by `PUBLIC_API_ENABLED`):
+  - Read (`read` or `write` scope): `GET /api/v1/articles`, `GET /api/v1/articles/:id`, `GET /api/v1/vocab`, `GET /api/v1/stats`.
+  - Write (`write` scope): `POST /api/v1/articles` (ingestion rate-limited), `POST /api/v1/articles/:id/retry`, `POST /api/v1/articles/:id/reenrich`, `PUT /api/v1/articles/:id/pin`, `POST /api/v1/articles/:id/publish`, `DELETE /api/v1/articles/:id/publish`, `POST /api/v1/vocab` (translation rate-limited when `translate=true`), `POST /api/v1/vocab/delete`.
+- **MCP endpoint** (`POST /api/mcp` with `Authorization: Bearer <api_token>`, gated by `MCP_ENABLED`):
+  - Stateless Streamable HTTP JSON-RPC 2.0 server (`initialize`, `ping`, `tools/list`, `tools/call`). Filters `tools/list` and enforces `read` vs `write` token scope across 12 tools (`list_articles`, `get_article`, `list_vocabulary`, `get_stats`, `add_article`, `retry_article`, `reenrich_article`, `pin_article`, `publish_article`, `unpublish_article`, `add_vocab`, `delete_vocab`), sharing backend validation, lemmatization, and rate limits with `/api/v1/*`. Non-POST requests answer `405`.
 
 ### Article text ingestion and the audio source type
 
@@ -83,6 +90,7 @@ Optional capabilities degrade per route rather than failing startup: passkey rou
 
 Main tables:
 - `app_user`, `sessions`, `webauthn_credentials` - Single-user account, active bearer token hashes, and registered passkeys.
+- `api_tokens` - Scoped personal API tokens (public id, prefix, per-token salt, HMAC-SHA-256 hash, `read`/`write` scope, last-used timestamp).
 - `settings` - User preferences (CEFR level, minimum highlighted difficulty, target language, prompts, chunk token size, vocabulary assistance, summary skip, reader appearance, bot-wall signatures, markdown warn threshold, public page TTL, chat prompt).
 - `llm_providers` - Connection profiles (base URL, plaintext API key masked on read, model, `force_json_object` flag, reasoning level defaulting to `medium`, active indicator).
 - `articles`, `enrichments` - Article metadata, pipeline status, progress stage, raw error/response diagnostics, tokenized content, and enrichment payloads.

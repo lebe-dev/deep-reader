@@ -157,6 +157,14 @@ func (s *Server) requirePublicAPIEnabled(c fiber.Ctx) error {
 	return c.Next()
 }
 
+// requireMCPEnabled gates /api/mcp behind cfg.MCPEnabled.
+func (s *Server) requireMCPEnabled(c fiber.Ctx) error {
+	if !s.cfg.MCPEnabled {
+		return sendError(c, fiber.StatusServiceUnavailable, "MCP is disabled")
+	}
+	return c.Next()
+}
+
 // requireAPIToken authenticates a personal API token from Authorization: Bearer
 // using constant-time HMAC verification against the stored per-token salt.
 // Session tokens and malformed tokens are rejected with 401.

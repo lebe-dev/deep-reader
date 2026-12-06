@@ -203,23 +203,8 @@ func (s *Server) addArticle(c fiber.Ctx) error {
 		return sendError(c, fiber.StatusBadRequest, "invalid JSON body")
 	}
 
-	var (
-		article *model.Article
-		err     error
-	)
-	switch {
-	case strings.TrimSpace(req.Text) != "":
-		article, err = s.ingest.AddText(c.Context(), req.Title, req.URL, req.Text, ports.AddTextOptions{
-			Author:     req.Author,
-			SourceType: req.SourceType,
-		})
-	case req.URL != "":
-		article, err = s.ingest.Add(c.Context(), req.URL)
-	default:
-		return sendError(c, fiber.StatusBadRequest, "url or text is required")
-	}
+	res, status, msg, err := s.ingestArticleCore(c.Context(), req)
 	if err != nil {
-		status, msg := mapAddError(err)
 		if status >= 500 {
 			s.log.Error("ingest add failed",
 				slog.String("url", req.URL),
@@ -232,10 +217,34 @@ func (s *Server) addArticle(c fiber.Ctx) error {
 		return sendError(c, status, msg)
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(model.AddArticleResponse{
+	return c.Status(fiber.StatusCreated).JSON(res)
+}
+
+func (s *Server) ingestArticleCore(ctx context.Context, req model.AddArticleRequest) (*model.AddArticleResponse, int, string, error) {
+	var (
+		article *model.Article
+		err     error
+	)
+	switch {
+	case strings.TrimSpace(req.Text) != "":
+		article, err = s.ingest.AddText(ctx, req.Title, req.URL, req.Text, ports.AddTextOptions{
+			Author:     req.Author,
+			SourceType: req.SourceType,
+		})
+	case req.URL != "":
+		article, err = s.ingest.Add(ctx, req.URL)
+	default:
+		return nil, fiber.StatusBadRequest, "url or text is required", errors.New("url or text is required")
+	}
+	if err != nil {
+		status, msg := mapAddError(err)
+		return nil, status, msg, err
+	}
+
+	return &model.AddArticleResponse{
 		ID:     article.ID,
 		Status: article.Status,
-	})
+	}, fiber.StatusCreated, "", nil
 }
 
 // importArticle handles POST /api/articles/import: an article a client already
@@ -484,23 +493,34 @@ func (s *Server) deleteArticle(c fiber.Ctx) error {
 func (s *Server) retryArticle(c fiber.Ctx) error {
 	id := c.Params("id")
 
-	if err := s.ingest.Retry(c.Context(), id); err != nil {
-		if errors.Is(err, ports.ErrNotFound) {
+	res, status, err := s.retryArticleCore(c.Context(), id)
+	if err != nil {
+		if status == fiber.StatusNotFound {
 			return sendError(c, fiber.StatusNotFound, "article not found")
 		}
 		return s.serverError(c, "retry article", err)
+	}
+	return c.Status(fiber.StatusAccepted).JSON(res)
+}
+
+func (s *Server) retryArticleCore(ctx context.Context, id string) (*model.AddArticleResponse, int, error) {
+	if err := s.ingest.Retry(ctx, id); err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return nil, fiber.StatusNotFound, errors.New("article not found")
+		}
+		return nil, fiber.StatusInternalServerError, err
 	}
 
 	// Reflect the post-retry status (queued for a re-fetch, fetched for a
 	// re-enrich) so the client can update its optimistic state.
 	status := model.StatusQueued
-	if a, err := s.store.GetArticle(c.Context(), id); err == nil {
+	if a, err := s.store.GetArticle(ctx, id); err == nil {
 		status = a.Status
 	}
-	return c.Status(fiber.StatusAccepted).JSON(model.AddArticleResponse{
+	return &model.AddArticleResponse{
 		ID:     id,
 		Status: status,
-	})
+	}, fiber.StatusAccepted, nil
 }
 
 // reEnrichArticle handles POST /api/articles/:id/reenrich, re-running enrichment
@@ -515,28 +535,40 @@ func (s *Server) reEnrichArticle(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return sendError(c, fiber.StatusBadRequest, "invalid JSON body")
 	}
-	if req.Mode != model.ReEnrichModeFull && req.Mode != model.ReEnrichModeTopup {
-		return sendError(c, fiber.StatusBadRequest, "mode must be \"full\" or \"topup\"")
-	}
 
-	if err := s.ingest.ReEnrich(c.Context(), id, req.Mode); err != nil {
-		if errors.Is(err, ports.ErrNotFound) {
-			return sendError(c, fiber.StatusNotFound, "article not found")
+	res, status, err := s.reEnrichArticleCore(c.Context(), id, req.Mode)
+	if err != nil {
+		if status < 500 {
+			return sendError(c, status, err.Error())
 		}
 		return s.serverError(c, "re-enrich article", err)
+	}
+	return c.Status(fiber.StatusAccepted).JSON(res)
+}
+
+func (s *Server) reEnrichArticleCore(ctx context.Context, id, mode string) (*model.AddArticleResponse, int, error) {
+	if mode != model.ReEnrichModeFull && mode != model.ReEnrichModeTopup {
+		return nil, fiber.StatusBadRequest, errors.New("mode must be \"full\" or \"topup\"")
+	}
+
+	if err := s.ingest.ReEnrich(ctx, id, mode); err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return nil, fiber.StatusNotFound, errors.New("article not found")
+		}
+		return nil, fiber.StatusInternalServerError, err
 	}
 
 	// Reflect the post-trigger status (fetched for a full re-translate,
 	// topup_queued for an incremental fill) so the client can update its
 	// optimistic state.
 	status := model.StatusFetched
-	if a, err := s.store.GetArticle(c.Context(), id); err == nil {
+	if a, err := s.store.GetArticle(ctx, id); err == nil {
 		status = a.Status
 	}
-	return c.Status(fiber.StatusAccepted).JSON(model.AddArticleResponse{
+	return &model.AddArticleResponse{
 		ID:     id,
 		Status: status,
-	})
+	}, fiber.StatusAccepted, nil
 }
 
 // putProgress handles PUT /api/articles/:id/progress. Body:
@@ -618,13 +650,23 @@ func (s *Server) setPinned(c fiber.Ctx) error {
 		return sendError(c, fiber.StatusBadRequest, "invalid JSON body")
 	}
 
-	if err := s.store.SetPinned(c.Context(), id, body.Pinned); err != nil {
-		if errors.Is(err, ports.ErrNotFound) {
+	if status, err := s.setPinnedCore(c.Context(), id, body.Pinned); err != nil {
+		if status == fiber.StatusNotFound {
 			return sendError(c, fiber.StatusNotFound, "article not found")
 		}
 		return s.serverError(c, "set pinned", err)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (s *Server) setPinnedCore(ctx context.Context, id string, pinned bool) (int, error) {
+	if err := s.store.SetPinned(ctx, id, pinned); err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return fiber.StatusNotFound, errors.New("article not found")
+		}
+		return fiber.StatusInternalServerError, err
+	}
+	return fiber.StatusNoContent, nil
 }
 
 // patchSettings handles PATCH /api/settings with a partial settings body. Nil
