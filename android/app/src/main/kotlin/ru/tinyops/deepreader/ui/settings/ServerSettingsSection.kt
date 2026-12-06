@@ -63,11 +63,11 @@ private fun ServerGroupCard(group: ServerGroup) {
     }
 }
 
-private data class ServerRow(val label: String, val value: String)
+internal data class ServerRow(val label: String, val value: String)
 
-private data class ServerGroup(@param:StringRes val titleRes: Int, val rows: List<ServerRow>)
+internal data class ServerGroup(@param:StringRes val titleRes: Int, val rows: List<ServerRow>)
 
-private fun serverGroups(info: ServerInfo): List<ServerGroup> = serverCoreGroups(info) + serverIntegrationGroups(info)
+internal fun serverGroups(info: ServerInfo): List<ServerGroup> = serverCoreGroups(info) + serverIntegrationGroups(info)
 
 private fun serverCoreGroups(info: ServerInfo): List<ServerGroup> = listOf(
     ServerGroup(
@@ -134,6 +134,13 @@ private fun serverIntegrationGroups(info: ServerInfo): List<ServerGroup> = listO
             ServerRow("SENTRY_DSN", info.sentryDsn.display()),
             ServerRow("SENTRY_FRONTEND_DSN", info.sentryFrontendDsn.display()),
             ServerRow("SENTRY_ENVIRONMENT", info.sentryEnvironment.display())
+        )
+    ),
+    ServerGroup(
+        R.string.settings_server_group_api,
+        listOf(
+            ServerRow("PUBLIC_API_ENABLED", info.publicApiEnabled.toString()),
+            ServerRow("MCP_ENABLED", info.mcpEnabled.toString())
         )
     )
 )

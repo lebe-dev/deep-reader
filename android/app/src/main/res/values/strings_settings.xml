@@ -27,6 +27,7 @@
     <string name="settings_tab_processing">Processing</string>
     <string name="settings_tab_public">Public Pages</string>
     <string name="settings_tab_security">Security</string>
+    <string name="settings_tab_api">API &amp; MCP</string>
     <string name="settings_tab_device">Device</string>
     <string name="settings_tab_storage">Storage</string>
     <string name="settings_tab_app_log">App log</string>
@@ -44,6 +45,7 @@
     <string name="settings_summary_audio">Whisper provider for on-device video transcription.</string>
     <string name="settings_summary_public">Lifetime of shared article links.</string>
     <string name="settings_summary_security">Passkeys registered for this account.</string>
+    <string name="settings_summary_api">Personal API tokens and MCP server setup.</string>
     <string name="settings_summary_device">Account, server address, and background sync.</string>
     <string name="settings_summary_storage">Cache usage, offline downloads, and backups.</string>
     <string name="settings_summary_app_log">Read and share the application log.</string>
@@ -176,6 +178,7 @@
     <string name="settings_server_group_markdown">markdown.new</string>
     <string name="settings_server_group_logging">Logging</string>
     <string name="settings_server_group_sentry">Sentry</string>
+    <string name="settings_server_group_api">Public API and MCP</string>
 
     <string name="settings_llm_description">Manage translation providers, the active model, and the prompts.</string>
     <string name="settings_security_description">Register and manage passkeys for this account.</string>

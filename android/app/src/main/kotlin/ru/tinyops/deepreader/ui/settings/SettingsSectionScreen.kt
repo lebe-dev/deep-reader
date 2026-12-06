@@ -44,6 +44,7 @@ fun SettingsSectionScreen(section: SettingsSection, onBack: () -> Unit, modifier
             SettingsSection.LLM -> LlmSettingsSection(modifier = contentModifier)
             SettingsSection.AUDIO -> AudioSettingsSection(modifier = contentModifier)
             SettingsSection.SECURITY -> SecuritySettingsSection(modifier = contentModifier)
+            SettingsSection.API -> ApiSettingsScreen(modifier = contentModifier)
             SettingsSection.APP_LOG -> AppLogSettingsSection(modifier = contentModifier)
             else -> SyncedSettingsSection(section = section, modifier = contentModifier)
         }
@@ -103,6 +104,7 @@ private fun SettingsSectionContent(
         SettingsSection.LLM,
         SettingsSection.AUDIO,
         SettingsSection.SECURITY,
+        SettingsSection.API,
         SettingsSection.APP_LOG -> Unit
     }
 }

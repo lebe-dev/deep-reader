@@ -1,0 +1,58 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="settings_api_description">Manage personal API tokens and connect MCP clients to this server.</string>
+
+    <string name="settings_api_status_title">Server features</string>
+    <string name="settings_api_status_public_api">Public API (/api/v1)</string>
+    <string name="settings_api_status_mcp">MCP server (/api/mcp)</string>
+    <string name="settings_api_status_enabled">Enabled</string>
+    <string name="settings_api_status_disabled">Disabled</string>
+    <string name="settings_api_both_disabled_notice">Both Public API and MCP are disabled on this server. You can still create and manage tokens here; set PUBLIC_API_ENABLED=true or MCP_ENABLED=true on the server to accept API requests.</string>
+
+    <string name="settings_api_tokens_title">API tokens</string>
+    <string name="settings_api_offline">You are offline. Connect to the server to manage API tokens.</string>
+    <string name="settings_api_loading">Loading API tokens</string>
+    <string name="settings_api_load_failed">Could not load API tokens.</string>
+    <string name="settings_api_empty">No API tokens yet. Create one to authenticate scripts or MCP clients.</string>
+    <string name="settings_api_action_retry">Retry</string>
+    <string name="settings_api_action_create">Create token</string>
+    <string name="settings_api_action_edit">Edit</string>
+    <string name="settings_api_action_revoke">Revoke</string>
+    <string name="settings_api_action_copy">Copy</string>
+    <string name="settings_api_action_cancel">Cancel</string>
+    <string name="settings_api_action_save">Save</string>
+    <string name="settings_api_action_done">Done</string>
+
+    <string name="settings_api_scope_label">Scope</string>
+    <string name="settings_api_scope_read">Read</string>
+    <string name="settings_api_scope_write">Read and write</string>
+    <string name="settings_api_scope_read_badge">read</string>
+    <string name="settings_api_scope_write_badge">write</string>
+
+    <string name="settings_api_created_on">Created %1$s</string>
+    <string name="settings_api_created_unknown">Created at an unknown date</string>
+    <string name="settings_api_last_used">Last used %1$s</string>
+    <string name="settings_api_never_used">Never used</string>
+
+    <string name="settings_api_create_title">Create API token</string>
+    <string name="settings_api_name_label">Name</string>
+    <string name="settings_api_name_placeholder">e.g. Claude Desktop</string>
+    <string name="settings_api_edit_title">Edit \"%1$s\"</string>
+    <string name="settings_api_revoke_title">Revoke \"%1$s\"?</string>
+    <string name="settings_api_revoke_body">Any client using this token will lose access immediately. This cannot be undone.</string>
+
+    <string name="settings_api_reveal_title">Token created</string>
+    <string name="settings_api_reveal_warning">Copy this token now. For security, it will not be shown again after you close this dialog.</string>
+
+    <string name="settings_api_mcp_title">MCP setup</string>
+    <string name="settings_api_mcp_endpoint_label">Endpoint</string>
+    <string name="settings_api_mcp_snippet_label">Client configuration (JSON)</string>
+    <string name="settings_api_mcp_hint">Replace &lt;YOUR_TOKEN&gt; with a personal API token created above.</string>
+
+    <string name="settings_api_notice_created">API token created</string>
+    <string name="settings_api_notice_updated">API token updated</string>
+    <string name="settings_api_notice_revoked">API token revoked</string>
+    <string name="settings_api_notice_copied">Copied to clipboard</string>
+    <string name="settings_api_notice_offline">You are offline. Connect to the server to manage API tokens.</string>
+    <string name="settings_api_notice_failed">The API token action failed. Try again.</string>
+</resources>

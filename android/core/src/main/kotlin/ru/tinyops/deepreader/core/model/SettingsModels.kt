@@ -139,5 +139,7 @@ data class ServerInfo(
     @SerialName("sentry_dsn") val sentryDsn: String,
     @SerialName("sentry_frontend_dsn") val sentryFrontendDsn: String,
     @SerialName("sentry_environment") val sentryEnvironment: String,
+    @SerialName("public_api_enabled") val publicApiEnabled: Boolean = false,
+    @SerialName("mcp_enabled") val mcpEnabled: Boolean = false,
     val version: String
 )
