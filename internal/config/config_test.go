@@ -61,6 +61,8 @@ func TestLoadDefaults(t *testing.T) {
 		"SENTRY_DSN":                "",
 		"SENTRY_FRONTEND_DSN":       "",
 		"SENTRY_ENVIRONMENT":        "",
+		"PUBLIC_API_ENABLED":        "",
+		"MCP_ENABLED":               "",
 	})
 
 	cfg, err := Load()
@@ -92,6 +94,8 @@ func TestLoadDefaults(t *testing.T) {
 		{"EnrichmentVersion", cfg.EnrichmentVersion, 2},
 		{"LogLevel", cfg.LogLevel, "info"},
 		{"LogFormat", cfg.LogFormat, "json"},
+		{"PublicAPIEnabled", cfg.PublicAPIEnabled, false},
+		{"MCPEnabled", cfg.MCPEnabled, false},
 	}
 	for _, c := range checks {
 		if c.got != c.want {
@@ -131,6 +135,8 @@ func TestLoadValidEnvOverrides(t *testing.T) {
 		"SENTRY_DSN":                "https://dsn@sentry/1",
 		"SENTRY_FRONTEND_DSN":       "https://fe@sentry/2",
 		"SENTRY_ENVIRONMENT":        "staging",
+		"PUBLIC_API_ENABLED":        "true",
+		"MCP_ENABLED":               "true",
 	})
 
 	cfg, err := Load()
@@ -207,6 +213,56 @@ func TestLoadValidEnvOverrides(t *testing.T) {
 	}
 	if cfg.SentryDSN != "https://dsn@sentry/1" || cfg.SentryFrontendDSN != "https://fe@sentry/2" || cfg.SentryEnvironment != "staging" {
 		t.Errorf("Sentry = (%q,%q,%q)", cfg.SentryDSN, cfg.SentryFrontendDSN, cfg.SentryEnvironment)
+	}
+	if !cfg.PublicAPIEnabled {
+		t.Error("PublicAPIEnabled = false, want true")
+	}
+	if !cfg.MCPEnabled {
+		t.Error("MCPEnabled = false, want true")
+	}
+}
+
+func TestLoadPublicAPIAndMCPFlags(t *testing.T) {
+	tests := []struct {
+		name          string
+		publicAPI     string
+		mcp           string
+		wantPublicAPI bool
+		wantMCP       bool
+		wantErr       bool
+	}{
+		{name: "defaults", wantPublicAPI: false, wantMCP: false},
+		{name: "explicit false", publicAPI: "false", mcp: "false", wantPublicAPI: false, wantMCP: false},
+		{name: "public api only", publicAPI: "true", mcp: "false", wantPublicAPI: true, wantMCP: false},
+		{name: "mcp only", publicAPI: "false", mcp: "true", wantPublicAPI: false, wantMCP: true},
+		{name: "both true", publicAPI: "true", mcp: "true", wantPublicAPI: true, wantMCP: true},
+		{name: "invalid public api", publicAPI: "maybe", wantErr: true},
+		{name: "invalid mcp", mcp: "maybe", wantErr: true},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			setEnv(t, map[string]string{
+				"PUBLIC_API_ENABLED": tc.publicAPI,
+				"MCP_ENABLED":        tc.mcp,
+			})
+			cfg, err := Load()
+			if tc.wantErr {
+				if err == nil {
+					t.Fatal("Load: want error, got nil")
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("Load: unexpected error: %v", err)
+			}
+			if cfg.PublicAPIEnabled != tc.wantPublicAPI {
+				t.Errorf("PublicAPIEnabled = %v, want %v", cfg.PublicAPIEnabled, tc.wantPublicAPI)
+			}
+			if cfg.MCPEnabled != tc.wantMCP {
+				t.Errorf("MCPEnabled = %v, want %v", cfg.MCPEnabled, tc.wantMCP)
+			}
+		})
 	}
 }
 

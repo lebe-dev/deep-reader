@@ -837,6 +837,9 @@ type ServerInfo struct {
 	SentryFrontendDSN string `json:"sentry_frontend_dsn"`
 	SentryEnvironment string `json:"sentry_environment"`
 
+	PublicAPIEnabled bool `json:"public_api_enabled"`
+	MCPEnabled       bool `json:"mcp_enabled"`
+
 	Version string `json:"version"`
 }
 

@@ -723,6 +723,8 @@ func serverInfoFromConfig(cfg *config.Config) model.ServerInfo {
 		SentryDSN:                maskSecret(cfg.SentryDSN),
 		SentryFrontendDSN:        maskSecret(cfg.SentryFrontendDSN),
 		SentryEnvironment:        cfg.SentryEnvironment,
+		PublicAPIEnabled:         cfg.PublicAPIEnabled,
+		MCPEnabled:               cfg.MCPEnabled,
 		Version:                  version.Version,
 	}
 }
