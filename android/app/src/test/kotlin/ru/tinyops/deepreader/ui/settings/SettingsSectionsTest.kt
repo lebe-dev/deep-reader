@@ -18,7 +18,12 @@ class SettingsSectionsTest {
     fun standaloneHidesTheServerGroup() {
         assertEquals(emptyList(), settingsSectionsIn(SettingsGroup.SERVER, AppMode.LOCAL))
         assertEquals(
-            listOf(SettingsSection.PUBLIC_PAGES, SettingsSection.SECURITY, SettingsSection.SERVER),
+            listOf(
+                SettingsSection.PUBLIC_PAGES,
+                SettingsSection.SECURITY,
+                SettingsSection.API,
+                SettingsSection.SERVER
+            ),
             settingsSectionsIn(SettingsGroup.SERVER, AppMode.UNCONFIGURED)
         )
     }

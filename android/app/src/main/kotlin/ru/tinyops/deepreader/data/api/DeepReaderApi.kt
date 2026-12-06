@@ -22,12 +22,15 @@ import retrofit2.http.Query
 import ru.tinyops.deepreader.core.model.AddArticleRequest
 import ru.tinyops.deepreader.core.model.AddArticleResponse
 import ru.tinyops.deepreader.core.model.AddTextRequest
+import ru.tinyops.deepreader.core.model.ApiTokenView
 import ru.tinyops.deepreader.core.model.ArticleChat
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.AuthInfo
 import ru.tinyops.deepreader.core.model.AuthResponse
 import ru.tinyops.deepreader.core.model.ConfigResponse
+import ru.tinyops.deepreader.core.model.CreateApiTokenRequest
+import ru.tinyops.deepreader.core.model.CreateApiTokenResponse
 import ru.tinyops.deepreader.core.model.ExtractArticleRequest
 import ru.tinyops.deepreader.core.model.ExtractArticleResponse
 import ru.tinyops.deepreader.core.model.ImportArticleRequest
@@ -53,6 +56,7 @@ import ru.tinyops.deepreader.core.model.SetupRequest
 import ru.tinyops.deepreader.core.model.StatsResponse
 import ru.tinyops.deepreader.core.model.TranslateRequest
 import ru.tinyops.deepreader.core.model.TranslateResponse
+import ru.tinyops.deepreader.core.model.UpdateApiTokenRequest
 import ru.tinyops.deepreader.core.model.VocabDeleteRequest
 import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.core.serialization.IntListSerializer
@@ -129,6 +133,20 @@ interface DeepReaderApi {
 
     @DELETE("api/passkeys/{id}")
     suspend fun deletePasskey(@Path("id") id: String)
+
+    // Personal API tokens.
+
+    @GET("api/tokens")
+    suspend fun listApiTokens(): List<ApiTokenView>
+
+    @POST("api/tokens")
+    suspend fun createApiToken(@Body request: CreateApiTokenRequest): CreateApiTokenResponse
+
+    @PATCH("api/tokens/{id}")
+    suspend fun updateApiToken(@Path("id") id: String, @Body request: UpdateApiTokenRequest): ApiTokenView
+
+    @DELETE("api/tokens/{id}")
+    suspend fun deleteApiToken(@Path("id") id: String)
 
     // Articles.
 

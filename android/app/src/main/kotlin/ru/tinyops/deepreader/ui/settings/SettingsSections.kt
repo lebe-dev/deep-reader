@@ -11,6 +11,7 @@ enum class SettingsSection {
     AUDIO,
     PUBLIC_PAGES,
     SECURITY,
+    API,
     DEVICE,
     STORAGE,
     APP_LOG,
@@ -41,6 +42,7 @@ internal val SettingsSection.group: SettingsGroup
 
         SettingsSection.PUBLIC_PAGES,
         SettingsSection.SECURITY,
+        SettingsSection.API,
         SettingsSection.SERVER -> SettingsGroup.SERVER
     }
 
@@ -49,6 +51,7 @@ internal val ServerOnlySettingsSections = setOf(
     SettingsSection.PROCESSING,
     SettingsSection.PUBLIC_PAGES,
     SettingsSection.SECURITY,
+    SettingsSection.API,
     SettingsSection.SERVER
 )
 

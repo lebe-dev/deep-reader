@@ -20,6 +20,7 @@ internal val SettingsSection.labelRes: Int
         SettingsSection.AUDIO -> R.string.settings_tab_audio
         SettingsSection.PUBLIC_PAGES -> R.string.settings_tab_public
         SettingsSection.SECURITY -> R.string.settings_tab_security
+        SettingsSection.API -> R.string.settings_tab_api
         SettingsSection.DEVICE -> R.string.settings_tab_device
         SettingsSection.STORAGE -> R.string.settings_tab_storage
         SettingsSection.APP_LOG -> R.string.settings_tab_app_log
@@ -37,6 +38,7 @@ internal val SettingsSection.summaryRes: Int
         SettingsSection.AUDIO -> R.string.settings_summary_audio
         SettingsSection.PUBLIC_PAGES -> R.string.settings_summary_public
         SettingsSection.SECURITY -> R.string.settings_summary_security
+        SettingsSection.API -> R.string.settings_summary_api
         SettingsSection.DEVICE -> R.string.settings_summary_device
         SettingsSection.STORAGE -> R.string.settings_summary_storage
         SettingsSection.APP_LOG -> R.string.settings_summary_app_log

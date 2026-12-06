@@ -17,11 +17,15 @@ import kotlinx.serialization.json.jsonArray
 import kotlinx.serialization.json.jsonObject
 import kotlinx.serialization.json.jsonPrimitive
 import ru.tinyops.deepreader.core.model.AddTextRequest
+import ru.tinyops.deepreader.core.model.ApiTokenScope
+import ru.tinyops.deepreader.core.model.ApiTokenView
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.ArticleStatus
 import ru.tinyops.deepreader.core.model.ConfigResponse
 import ru.tinyops.deepreader.core.model.ContentFormat
+import ru.tinyops.deepreader.core.model.CreateApiTokenRequest
+import ru.tinyops.deepreader.core.model.CreateApiTokenResponse
 import ru.tinyops.deepreader.core.model.DifficultWord
 import ru.tinyops.deepreader.core.model.Enrichment
 import ru.tinyops.deepreader.core.model.ImportArticleRequest
@@ -29,6 +33,7 @@ import ru.tinyops.deepreader.core.model.ServerInfo
 import ru.tinyops.deepreader.core.model.SourceType
 import ru.tinyops.deepreader.core.model.ThreadCollapse
 import ru.tinyops.deepreader.core.model.Token
+import ru.tinyops.deepreader.core.model.UpdateApiTokenRequest
 import ru.tinyops.deepreader.core.model.VocabEntry
 import ru.tinyops.deepreader.core.model.lemmaOf
 import ru.tinyops.deepreader.core.readFixture
@@ -304,6 +309,82 @@ class WireSerializationTest {
         val payload = DeepReaderJson.decodeFromJsonElement<ArticlePayload>(extended)
 
         assertEquals("a1", payload.id)
+    }
+
+    @Test
+    fun defaultsApiAndMcpFlagsOnOlderServerInfo() {
+        val config = DeepReaderJson.decodeFromString<ConfigResponse>(readFixture("config_authenticated.json"))
+        assertFalse(config.serverInfo.publicApiEnabled)
+        assertFalse(config.serverInfo.mcpEnabled)
+
+        val base = DeepReaderJson.parseToJsonElement(
+            DeepReaderJson.encodeToString(config.serverInfo)
+        ) as JsonObject
+        val withFlags = JsonObject(
+            base + ("public_api_enabled" to JsonPrimitive(true)) + ("mcp_enabled" to JsonPrimitive(true))
+        )
+        val decoded = DeepReaderJson.decodeFromJsonElement<ServerInfo>(withFlags)
+        assertTrue(decoded.publicApiEnabled)
+        assertTrue(decoded.mcpEnabled)
+    }
+
+    @Test
+    fun serializesApiTokenDtos() {
+        val createBody = DeepReaderJson.parseToJsonElement(
+            DeepReaderJson.encodeToString(CreateApiTokenRequest(name = "CLI", scope = ApiTokenScope.WRITE))
+        ).jsonObject
+        assertEquals("CLI", createBody.text("name"))
+        assertEquals("write", createBody.text("scope"))
+
+        val createdJson = """
+            {
+              "token": "dr_abc123_secret",
+              "item": {
+                "id": "tok-1",
+                "name": "CLI",
+                "prefix": "dr_abc123",
+                "scope": "write",
+                "created_at": "2026-12-01T10:00:00Z",
+                "updated_at": "2026-12-01T10:00:00Z",
+                "last_used_at": null
+              }
+            }
+        """.trimIndent()
+        val created = DeepReaderJson.decodeFromString<CreateApiTokenResponse>(createdJson)
+        assertEquals("dr_abc123_secret", created.token)
+        assertEquals("tok-1", created.item.id)
+        assertEquals("dr_abc123", created.item.prefix)
+        assertEquals(ApiTokenScope.WRITE, created.item.scope)
+        assertNull(created.item.lastUsedAt)
+
+        val listJson = """
+            [
+              {
+                "id": "tok-1",
+                "name": "CLI",
+                "prefix": "dr_abc123",
+                "scope": "read",
+                "created_at": "2026-12-01T10:00:00Z",
+                "updated_at": "2026-12-01T10:00:00Z",
+                "last_used_at": "2026-12-02T12:00:00Z"
+              }
+            ]
+        """.trimIndent()
+        val listed = DeepReaderJson.decodeFromString<List<ApiTokenView>>(listJson)
+        assertEquals(ApiTokenScope.READ, listed.single().scope)
+        assertEquals("2026-12-02T12:00:00Z", listed.single().lastUsedAt)
+
+        val patchNameOnly = DeepReaderJson.parseToJsonElement(
+            DeepReaderJson.encodeToString(UpdateApiTokenRequest(name = "Renamed"))
+        ).jsonObject
+        assertEquals(setOf("name"), patchNameOnly.keys)
+        assertEquals("Renamed", patchNameOnly.text("name"))
+
+        val patchScopeOnly = DeepReaderJson.parseToJsonElement(
+            DeepReaderJson.encodeToString(UpdateApiTokenRequest(scope = ApiTokenScope.READ))
+        ).jsonObject
+        assertEquals(setOf("scope"), patchScopeOnly.keys)
+        assertEquals("read", patchScopeOnly.text("scope"))
     }
 
     private fun JsonObject.value(key: String): JsonElement = requireNotNull(get(key)) { "no $key in $this" }

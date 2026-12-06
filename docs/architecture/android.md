@@ -267,7 +267,7 @@ Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Basker
 
 ## Settings
 
-`SettingsScreen` is a hub of grouped section rows; each row opens its section as a separate page with a back arrow. The groups follow the operation mode: a standalone install hides the connected server group (Processing, Public Pages, Security, Server) entirely. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
+`SettingsScreen` is a hub of grouped section rows; each row opens its section as a separate page with a back arrow. The groups follow the operation mode: a standalone install hides the connected server group (Processing, Public Pages, Security, API & MCP, Server) entirely. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
 
 - **Reading**: CEFR level, the minimum difficulty that gets highlighted, vocabulary assistance, the Markdown budget warning threshold, the bot-wall signature list with a reset to the built-in set, and the reader typeface.
 - **Appearance**: theme, font size, line spacing, column width, reading marks, and a live preview. Theme, typeface, column width, and marks are device preferences; size and spacing sync.
@@ -276,6 +276,7 @@ Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Basker
 - **Audio**: the Whisper provider (presets, base URL, model, outline model, API key, test connection), transcript language, timestamp links, and the Wi-Fi-only option, plus the installed yt-dlp version with a one-tap update. The section appears in both modes because the audio config is device-scoped.
 - **Public Pages**: the lifetime of newly published links, unlimited or 1 to 8760 hours, with a note that it applies only to links created afterwards.
 - **Security**: passkey management in server mode: list, register, rename, and revoke, with an unsupported notice when the server reports no passkey support.
+- **API & MCP**: server-mode personal API token management (list, create with one-time plaintext reveal, edit name or scope, revoke) via `ApiTokensRepository` and `/api/tokens*`, live `PUBLIC_API_ENABLED` and `MCP_ENABLED` status indicators, and the `/api/mcp` endpoint with a copyable bearer-token JSON configuration snippet.
 - **Device**: account, server URL, connection test, sync, and background interval in server mode; the standalone notice and a Connect to Server action in local mode; the image prefetch toggles and, when the build carries a Sentry DSN, the error-report consent switch in both. The page hosts the mode switch dialogs.
 - **Storage**: cache metrics (articles, bodies, pending writes, database, images, audio), the ZIP export and import card, and the maintenance actions. In standalone mode the cache action clears the image and audio caches only, because the cached bodies are the library itself; temporary audio of a transcription that is running right now is left untouched.
 - **App log**: the log switch, the display level, a live viewer, and the diagnostic archive share action.
