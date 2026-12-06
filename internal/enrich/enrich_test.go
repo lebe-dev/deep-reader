@@ -424,6 +424,19 @@ func (f *fakeStore) TouchPasskey(context.Context, string, []byte, time.Time) err
 func (f *fakeStore) RenamePasskey(context.Context, string, string) error           { return nil }
 func (f *fakeStore) DeletePasskey(context.Context, string) error                   { return nil }
 
+func (f *fakeStore) CreateAPIToken(context.Context, model.APIToken) error { return nil }
+func (f *fakeStore) ListAPITokens(context.Context) ([]model.APITokenView, error) {
+	return nil, nil
+}
+func (f *fakeStore) GetAPITokenByPublicID(context.Context, string) (*model.APIToken, error) {
+	return nil, ports.ErrNotFound
+}
+func (f *fakeStore) UpdateAPIToken(context.Context, string, *string, *model.APITokenScope, time.Time) (*model.APITokenView, error) {
+	return nil, ports.ErrNotFound
+}
+func (f *fakeStore) DeleteAPIToken(context.Context, string) error                   { return nil }
+func (f *fakeStore) TouchAPITokenLastUsed(context.Context, string, time.Time) error { return nil }
+
 // status is a helper for tests to read article status without the mutex.
 func (f *fakeStore) status(id string) string {
 	f.mu.Lock()
