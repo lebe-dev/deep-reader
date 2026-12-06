@@ -104,6 +104,10 @@ type Server struct {
 	// It is nil in tests and in builds that drive the pool directly.
 	enrich ports.EnrichmentWorker
 
+	// lemmatizer auto-lemmatizes words saved via POST /api/v1/vocab when lemma
+	// is omitted. Nil falls back to normalized lowercase text.
+	lemmatizer ports.Lemmatizer
+
 	// ingestMax overrides the POST /api/articles per-minute limit. Zero means
 	// use the default; tests set a small value to trip the 429 deterministically.
 	ingestMax int
@@ -124,12 +128,13 @@ type Server struct {
 type Option func(*serverOptions)
 
 type serverOptions struct {
-	siteFS    fs.FS
-	log       *slog.Logger
-	llm       ports.LLMClient
-	passkey   *passkey.Service
-	extractor ports.Extractor
-	enrich    ports.EnrichmentWorker
+	siteFS     fs.FS
+	log        *slog.Logger
+	llm        ports.LLMClient
+	passkey    *passkey.Service
+	extractor  ports.Extractor
+	enrich     ports.EnrichmentWorker
+	lemmatizer ports.Lemmatizer
 }
 
 // WithPasskeys supplies the WebAuthn relying party. Without it the passkey
@@ -157,6 +162,12 @@ func WithExtractor(extractor ports.Extractor) Option {
 // fetched until the next pool start or another notify.
 func WithEnrichmentWorker(worker ports.EnrichmentWorker) Option {
 	return func(o *serverOptions) { o.enrich = worker }
+}
+
+// WithLemmatizer supplies the lemmatizer used by POST /api/v1/vocab when
+// lemma is omitted.
+func WithLemmatizer(lem ports.Lemmatizer) Option {
+	return func(o *serverOptions) { o.lemmatizer = lem }
 }
 
 // WithStaticFS overrides the embedded PWA filesystem (used in tests).
@@ -188,6 +199,7 @@ func New(cfg *config.Config, st ports.Store, ing ports.Ingestor, opts ...Option)
 		llm:        o.llm,
 		extractor:  o.extractor,
 		enrich:     o.enrich,
+		lemmatizer: o.lemmatizer,
 		passkey:    o.passkey,
 		log:        o.log,
 		loginGuard: newLoginGuard(cfg.LoginMaxAttempts, cfg.LoginAttemptWindow, cfg.LoginLockoutDuration),
@@ -266,6 +278,26 @@ func (s *Server) buildApp(siteFS fs.FS) *fiber.App {
 	app.Post("/api/passkeys/login/begin", s.passkeyRateLimiter(), s.beginPasskeyLogin)
 	app.Post("/api/passkeys/login/finish", s.passkeyRateLimiter(), s.finishPasskeyLogin)
 
+	// Public REST API (/api/v1/*), registered directly on app ahead of the
+	// session-authenticated /api group so session middleware does not run.
+	v1 := app.Group("/api/v1", s.requirePublicAPIEnabled, s.requireAPIToken)
+	v1.Get("/articles", s.v1ListArticles)
+	v1.Get("/articles/:id", s.v1GetArticle)
+	v1.Get("/vocab", s.v1ListVocab)
+	v1.Get("/stats", s.getStats)
+
+	v1.Post("/articles", s.requireWriteScope, s.ingestRateLimiter(), s.addArticle)
+	v1.Post("/articles/:id/retry", s.requireWriteScope, s.retryArticle)
+	v1.Post("/articles/:id/reenrich", s.requireWriteScope, s.reEnrichArticle)
+	v1.Put("/articles/:id/pin", s.requireWriteScope, s.setPinned)
+	v1.Post("/articles/:id/publish", s.requireWriteScope, s.publishArticle)
+	v1.Delete("/articles/:id/publish", s.requireWriteScope, s.unpublishArticle)
+	v1.Post("/vocab", s.requireWriteScope, s.vocabTranslateRateLimiter(s.translateRateLimiter()), s.v1AddVocab)
+	v1.Post("/vocab/delete", s.requireWriteScope, s.deleteVocabEntry)
+	v1.All("/*", func(c fiber.Ctx) error {
+		return sendError(c, fiber.StatusNotFound, "not found")
+	})
+
 	// All other /api/* routes require a valid session token.
 	api := app.Group("/api", s.requireAuth)
 
@@ -324,6 +356,11 @@ func (s *Server) buildApp(siteFS fs.FS) *fiber.App {
 	api.Patch("/llm-providers/:id", s.updateLLMProvider)
 	api.Delete("/llm-providers/:id", s.deleteLLMProvider)
 	api.Post("/llm-providers/:id/activate", s.activateLLMProvider)
+
+	api.Get("/tokens", s.listAPITokens)
+	api.Post("/tokens", s.createAPIToken)
+	api.Patch("/tokens/:id", s.updateAPIToken)
+	api.Delete("/tokens/:id", s.deleteAPIToken)
 
 	// Native app association, no auth. Both are read by the OS over plain HTTPS
 	// before the app is ever signed in, and they must be registered ahead of the

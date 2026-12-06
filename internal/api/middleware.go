@@ -3,6 +3,7 @@ package api
 import (
 	"crypto/rand"
 	"encoding/hex"
+	"errors"
 	"log/slog"
 	"runtime/debug"
 	"strings"
@@ -13,6 +14,8 @@ import (
 	"github.com/gofiber/fiber/v3/middleware/recover"
 
 	"deep-reader/internal/auth"
+	"deep-reader/internal/model"
+	"deep-reader/internal/ports"
 )
 
 // bearerPrefix is the case-insensitive scheme expected in the Authorization
@@ -133,6 +136,71 @@ func (s *Server) requireAuth(c fiber.Ctx) error {
 	}
 	if !authed {
 		return sendError(c, fiber.StatusUnauthorized, "authentication required")
+	}
+	return c.Next()
+}
+
+// apiTokenLocalsKey stores the authenticated *model.APIToken on the request.
+const apiTokenLocalsKey = "api_token"
+
+// apiTokenOf returns the authenticated API token attached by requireAPIToken.
+func apiTokenOf(c fiber.Ctx) (*model.APIToken, bool) {
+	tok, ok := c.Locals(apiTokenLocalsKey).(*model.APIToken)
+	return tok, ok && tok != nil
+}
+
+// requirePublicAPIEnabled gates /api/v1/* behind cfg.PublicAPIEnabled.
+func (s *Server) requirePublicAPIEnabled(c fiber.Ctx) error {
+	if !s.cfg.PublicAPIEnabled {
+		return sendError(c, fiber.StatusServiceUnavailable, "public API is disabled")
+	}
+	return c.Next()
+}
+
+// requireAPIToken authenticates a personal API token from Authorization: Bearer
+// using constant-time HMAC verification against the stored per-token salt.
+// Session tokens and malformed tokens are rejected with 401.
+func (s *Server) requireAPIToken(c fiber.Ctx) error {
+	raw, ok := bearerToken(c)
+	if !ok {
+		return sendError(c, fiber.StatusUnauthorized, "authentication required")
+	}
+	parsed, ok := auth.ParseAPIToken(raw)
+	if !ok {
+		return sendError(c, fiber.StatusUnauthorized, "invalid API token")
+	}
+
+	tok, err := s.store.GetAPITokenByPublicID(c.Context(), parsed.PublicID)
+	if err != nil {
+		if errors.Is(err, ports.ErrNotFound) {
+			return sendError(c, fiber.StatusUnauthorized, "invalid API token")
+		}
+		s.log.Error("api token lookup failed",
+			slog.String("request_id", requestIDOf(c)),
+			slog.Any("error", err),
+		)
+		return sendError(c, fiber.StatusServiceUnavailable, "authentication temporarily unavailable")
+	}
+	if !auth.VerifyAPIToken(tok.Salt, tok.TokenHash, parsed.Secret) {
+		return sendError(c, fiber.StatusUnauthorized, "invalid API token")
+	}
+
+	if err := s.store.TouchAPITokenLastUsed(c.Context(), tok.ID, time.Now().UTC()); err != nil {
+		s.log.Warn("touch api token last_used_at failed",
+			slog.String("token_id", tok.ID),
+			slog.String("request_id", requestIDOf(c)),
+			slog.Any("error", err),
+		)
+	}
+	c.Locals(apiTokenLocalsKey, tok)
+	return c.Next()
+}
+
+// requireWriteScope rejects read-only API tokens with 403 Forbidden.
+func (s *Server) requireWriteScope(c fiber.Ctx) error {
+	tok, ok := apiTokenOf(c)
+	if !ok || tok.Scope != model.APITokenScopeWrite {
+		return sendError(c, fiber.StatusForbidden, "write scope required")
 	}
 	return c.Next()
 }
