@@ -173,6 +173,13 @@ type Config struct {
 	// to both backend and frontend events. Empty leaves it unset. Env:
 	// SENTRY_ENVIRONMENT (empty).
 	SentryEnvironment string
+
+	// PublicAPIEnabled enables the public REST API (/api/v1/*) authenticated via
+	// bearer API keys. Env: PUBLIC_API_ENABLED (false).
+	PublicAPIEnabled bool
+	// MCPEnabled enables the MCP HTTP server (/mcp) authenticated via bearer API
+	// keys. Env: MCP_ENABLED (false).
+	MCPEnabled bool
 }
 
 // Load reads configuration from the process environment, applies defaults, and
@@ -310,6 +317,18 @@ func Load() (*Config, error) {
 	cfg.SentryDSN = envStr("SENTRY_DSN", "")
 	cfg.SentryFrontendDSN = envStr("SENTRY_FRONTEND_DSN", "")
 	cfg.SentryEnvironment = envStr("SENTRY_ENVIRONMENT", "")
+
+	publicAPIEnabled, err := envBool("PUBLIC_API_ENABLED", false)
+	if err != nil {
+		return nil, err
+	}
+	cfg.PublicAPIEnabled = publicAPIEnabled
+
+	mcpEnabled, err := envBool("MCP_ENABLED", false)
+	if err != nil {
+		return nil, err
+	}
+	cfg.MCPEnabled = mcpEnabled
 
 	if err := cfg.validate(); err != nil {
 		return nil, err
