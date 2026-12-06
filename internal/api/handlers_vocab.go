@@ -4,6 +4,8 @@
 package api
 
 import (
+	"context"
+	"errors"
 	"log/slog"
 	"strings"
 
@@ -71,17 +73,27 @@ func (s *Server) deleteVocabEntry(c fiber.Ctx) error {
 	if err := c.Bind().Body(&req); err != nil {
 		return sendError(c, fiber.StatusBadRequest, "invalid JSON body")
 	}
-	if req.EntryKey == "" {
-		return sendError(c, fiber.StatusBadRequest, "entry_key must not be empty")
-	}
-	if len(req.EntryKey) > maxEntryKeyLen {
-		return sendError(c, fiber.StatusBadRequest, "entry_key is too long")
-	}
 
-	if err := s.store.DeleteVocabEntry(c.Context(), req.EntryKey); err != nil {
+	if status, err := s.deleteVocabEntryCore(c.Context(), req.EntryKey); err != nil {
+		if status < 500 {
+			return sendError(c, status, err.Error())
+		}
 		return s.serverError(c, "delete vocab entry", err)
 	}
 	return c.SendStatus(fiber.StatusNoContent)
+}
+
+func (s *Server) deleteVocabEntryCore(ctx context.Context, entryKey string) (int, error) {
+	if entryKey == "" {
+		return fiber.StatusBadRequest, errors.New("entry_key must not be empty")
+	}
+	if len(entryKey) > maxEntryKeyLen {
+		return fiber.StatusBadRequest, errors.New("entry_key is too long")
+	}
+	if err := s.store.DeleteVocabEntry(ctx, entryKey); err != nil {
+		return fiber.StatusInternalServerError, err
+	}
+	return fiber.StatusNoContent, nil
 }
 
 // translateTerm translates one word or phrase the user saved from the reader.

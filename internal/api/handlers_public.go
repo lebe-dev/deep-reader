@@ -1,6 +1,7 @@
 package api
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"hash/fnv"
@@ -92,34 +93,80 @@ func (s *Server) v1ListArticles(c fiber.Ctx) error {
 		return sendError(c, fiber.StatusBadRequest, err.Error())
 	}
 
-	statusFilter := strings.TrimSpace(c.Query("status"))
-	sourceTypeFilter := strings.TrimSpace(c.Query("source_type"))
-	queryFilter := strings.ToLower(strings.TrimSpace(c.Query("q")))
+	items, total, op, err := s.listArticlesCore(
+		c.Context(),
+		s.publicPageBaseURL(c),
+		c.Query("status"),
+		c.Query("source_type"),
+		pinnedFilter,
+		hasPinned,
+		c.Query("q"),
+		limit,
+		offset,
+	)
+	if err != nil {
+		return s.serverError(c, op, err)
+	}
 
-	ctx := c.Context()
+	out := make([]publicArticleListItem, len(items))
+	for i := range items {
+		out[i] = publicArticleListItem{
+			ArticleMeta: items[i].ArticleMeta,
+			Progress:    items[i].Progress,
+		}
+	}
+
+	return c.JSON(publicArticlesResponse{
+		Items:  out,
+		Total:  total,
+		Limit:  limit,
+		Offset: offset,
+	})
+}
+
+type articleListEntry struct {
+	model.ArticleMeta
+	Progress *model.Progress
+}
+
+func (s *Server) listArticlesCore(
+	ctx context.Context,
+	baseURL string,
+	status string,
+	sourceType string,
+	pinnedFilter bool,
+	hasPinned bool,
+	query string,
+	limit int,
+	offset int,
+) ([]articleListEntry, int, string, error) {
+	statusFilter := strings.TrimSpace(status)
+	sourceTypeFilter := strings.TrimSpace(sourceType)
+	queryFilter := strings.ToLower(strings.TrimSpace(query))
+
 	metas, err := s.store.ListArticleMeta(ctx, time.Time{})
 	if err != nil {
-		return s.serverError(c, "list article meta", err)
+		return nil, 0, "list article meta", err
 	}
 	progressList, err := s.store.ListProgress(ctx, time.Time{})
 	if err != nil {
-		return s.serverError(c, "list progress", err)
+		return nil, 0, "list progress", err
 	}
 	progressByID := make(map[string]model.Progress, len(progressList))
 	for i := range progressList {
 		progressByID[progressList[i].ArticleID] = progressList[i]
 	}
 
-	filtered := make([]publicArticleListItem, 0, len(metas))
+	filtered := make([]articleListEntry, 0, len(metas))
 	for i := range metas {
 		m := metas[i]
 		if !matchesArticleFilters(m, statusFilter, sourceTypeFilter, pinnedFilter, hasPinned, queryFilter) {
 			continue
 		}
 		if m.PublicToken != "" {
-			m.PublicURL = s.publicPageURL(c, m.PublicToken)
+			m.PublicURL = baseURL + "/p/" + m.PublicToken
 		}
-		item := publicArticleListItem{ArticleMeta: m}
+		item := articleListEntry{ArticleMeta: m}
 		if p, ok := progressByID[m.ID]; ok {
 			pCopy := p
 			item.Progress = &pCopy
@@ -130,15 +177,9 @@ func (s *Server) v1ListArticles(c fiber.Ctx) error {
 	total := len(filtered)
 	paged := paginateSlice(filtered, offset, limit)
 	if paged == nil {
-		paged = []publicArticleListItem{}
+		paged = []articleListEntry{}
 	}
-
-	return c.JSON(publicArticlesResponse{
-		Items:  paged,
-		Total:  total,
-		Limit:  limit,
-		Offset: offset,
-	})
+	return paged, total, "", nil
 }
 
 // v1GetArticle handles GET /api/v1/articles/:id, returning metadata, read-only
@@ -150,28 +191,76 @@ func (s *Server) v1GetArticle(c fiber.Ctx) error {
 		return sendError(c, fiber.StatusBadRequest, err.Error())
 	}
 
-	id := c.Params("id")
-	ctx := c.Context()
+	res, status, op, err := s.getArticleCore(c.Context(), c.Params("id"), s.publicPageBaseURL(c))
+	if err != nil {
+		if status == fiber.StatusNotFound {
+			return sendError(c, fiber.StatusNotFound, err.Error())
+		}
+		return s.serverError(c, op, err)
+	}
 
+	detail := publicArticleDetail{
+		ID:                 res.Article.ID,
+		Status:             res.Payload.Status,
+		SourceURL:          res.Article.SourceURL,
+		SourceDomain:       res.Article.SourceDomain,
+		SourceType:         res.Payload.SourceType,
+		ContentFormat:      res.Payload.ContentFormat,
+		Title:              res.Payload.Title,
+		Author:             res.Payload.Author,
+		Lang:               res.Payload.Lang,
+		Pinned:             res.Article.Pinned,
+		OriginalText:       res.Payload.OriginalText,
+		Summary:            res.Payload.Summary,
+		Enrichment:         res.Payload.Enrichment,
+		EnrichmentVersion:  res.Payload.EnrichmentVersion,
+		EnrichmentCoverage: res.Payload.EnrichmentCoverage,
+		LLMModel:           res.Payload.LLMModel,
+		Error:              res.Article.Error,
+		PublicURL:          res.PublicURL,
+		Progress:           res.Progress,
+		CreatedAt:          res.Article.CreatedAt,
+		EnrichedAt:         res.Article.EnrichedAt,
+		UpdatedAt:          res.Article.UpdatedAt,
+	}
+	if includeTokens {
+		toks := res.Payload.Tokens
+		if toks == nil {
+			toks = []model.Token{}
+		}
+		detail.Tokens = &toks
+	}
+
+	return c.JSON(detail)
+}
+
+type articleDetailCore struct {
+	Article   *model.Article
+	Payload   *model.ArticlePayload
+	Progress  *model.Progress
+	PublicURL string
+}
+
+func (s *Server) getArticleCore(ctx context.Context, id, baseURL string) (*articleDetailCore, int, string, error) {
 	payload, err := s.store.GetArticlePayload(ctx, id)
 	if err != nil {
 		if errors.Is(err, ports.ErrNotFound) {
-			return sendError(c, fiber.StatusNotFound, "article not found")
+			return nil, fiber.StatusNotFound, "get article payload", errors.New("article not found")
 		}
-		return s.serverError(c, "get article payload", err)
+		return nil, fiber.StatusInternalServerError, "get article payload", err
 	}
 	article, err := s.store.GetArticle(ctx, id)
 	if err != nil {
 		if errors.Is(err, ports.ErrNotFound) {
-			return sendError(c, fiber.StatusNotFound, "article not found")
+			return nil, fiber.StatusNotFound, "get article", errors.New("article not found")
 		}
-		return s.serverError(c, "get article", err)
+		return nil, fiber.StatusInternalServerError, "get article", err
 	}
 
 	var progressPtr *model.Progress
 	progressList, err := s.store.ListProgress(ctx, time.Time{})
 	if err != nil {
-		return s.serverError(c, "list progress", err)
+		return nil, fiber.StatusInternalServerError, "list progress", err
 	}
 	for i := range progressList {
 		if progressList[i].ArticleID == id {
@@ -184,45 +273,18 @@ func (s *Server) v1GetArticle(c fiber.Ctx) error {
 	var publicURL string
 	if pub, err := s.store.GetPublicationByArticle(ctx, id); err == nil {
 		if pub.ExpiresAt.IsZero() || pub.ExpiresAt.After(time.Now().UTC()) {
-			publicURL = s.publicPageURL(c, pub.Token)
+			publicURL = baseURL + "/p/" + pub.Token
 		}
 	} else if !errors.Is(err, ports.ErrNotFound) {
-		return s.serverError(c, "get publication", err)
+		return nil, fiber.StatusInternalServerError, "get publication", err
 	}
 
-	detail := publicArticleDetail{
-		ID:                 article.ID,
-		Status:             payload.Status,
-		SourceURL:          article.SourceURL,
-		SourceDomain:       article.SourceDomain,
-		SourceType:         payload.SourceType,
-		ContentFormat:      payload.ContentFormat,
-		Title:              payload.Title,
-		Author:             payload.Author,
-		Lang:               payload.Lang,
-		Pinned:             article.Pinned,
-		OriginalText:       payload.OriginalText,
-		Summary:            payload.Summary,
-		Enrichment:         payload.Enrichment,
-		EnrichmentVersion:  payload.EnrichmentVersion,
-		EnrichmentCoverage: payload.EnrichmentCoverage,
-		LLMModel:           payload.LLMModel,
-		Error:              article.Error,
-		PublicURL:          publicURL,
-		Progress:           progressPtr,
-		CreatedAt:          article.CreatedAt,
-		EnrichedAt:         article.EnrichedAt,
-		UpdatedAt:          article.UpdatedAt,
-	}
-	if includeTokens {
-		toks := payload.Tokens
-		if toks == nil {
-			toks = []model.Token{}
-		}
-		detail.Tokens = &toks
-	}
-
-	return c.JSON(detail)
+	return &articleDetailCore{
+		Article:   article,
+		Payload:   payload,
+		Progress:  progressPtr,
+		PublicURL: publicURL,
+	}, fiber.StatusOK, "", nil
 }
 
 // v1ListVocab handles GET /api/v1/vocab, listing live vocabulary entries
@@ -232,11 +294,26 @@ func (s *Server) v1ListVocab(c fiber.Ctx) error {
 	if err != nil {
 		return sendError(c, fiber.StatusBadRequest, err.Error())
 	}
-	queryFilter := strings.ToLower(strings.TrimSpace(c.Query("q")))
 
-	entries, err := s.store.ListKnownVocab(c.Context())
+	paged, total, err := s.listVocabCore(c.Context(), c.Query("q"), limit, offset)
 	if err != nil {
 		return s.serverError(c, "list vocab", err)
+	}
+
+	return c.JSON(publicVocabResponse{
+		Items:  paged,
+		Total:  total,
+		Limit:  limit,
+		Offset: offset,
+	})
+}
+
+func (s *Server) listVocabCore(ctx context.Context, query string, limit, offset int) ([]model.VocabEntry, int, error) {
+	queryFilter := strings.ToLower(strings.TrimSpace(query))
+
+	entries, err := s.store.ListKnownVocab(ctx)
+	if err != nil {
+		return nil, 0, err
 	}
 
 	filtered := make([]model.VocabEntry, 0, len(entries))
@@ -251,13 +328,7 @@ func (s *Server) v1ListVocab(c fiber.Ctx) error {
 	if paged == nil {
 		paged = []model.VocabEntry{}
 	}
-
-	return c.JSON(publicVocabResponse{
-		Items:  paged,
-		Total:  total,
-		Limit:  limit,
-		Offset: offset,
-	})
+	return paged, total, nil
 }
 
 // vocabTranslateRateLimiter applies rl only when a POST /api/v1/vocab request
@@ -285,6 +356,40 @@ func (s *Server) v1AddVocab(c fiber.Ctx) error {
 		return sendError(c, fiber.StatusBadRequest, "invalid JSON body")
 	}
 
+	res, status, op, err := s.addVocabCore(c.Context(), req)
+	if err != nil {
+		if status < 500 || status == fiber.StatusServiceUnavailable || status == fiber.StatusBadGateway {
+			return sendError(c, status, err.Error())
+		}
+		return s.serverError(c, op, err)
+	}
+
+	entries, err := s.store.ListKnownVocab(c.Context())
+	if err != nil {
+		return s.serverError(c, "add vocab: read entry", err)
+	}
+	for i := range entries {
+		if entries[i].EntryKey == res.EntryKey {
+			return c.Status(fiber.StatusCreated).JSON(entries[i])
+		}
+	}
+
+	return c.Status(fiber.StatusCreated).JSON(res.FallbackEntry)
+}
+
+type addVocabOutcome struct {
+	EntryKey      string
+	Kind          string
+	Lemma         string
+	Surface       string
+	Translation   string
+	CEFRLevel     string
+	PhraseType    string
+	Accepted      int
+	FallbackEntry model.VocabEntry
+}
+
+func (s *Server) addVocabCore(ctx context.Context, req publicAddVocabRequest) (*addVocabOutcome, int, string, error) {
 	req.Kind = strings.TrimSpace(req.Kind)
 	if req.Kind == "" {
 		req.Kind = model.LookupKindWord
@@ -299,13 +404,12 @@ func (s *Server) v1AddVocab(c fiber.Ctx) error {
 	req.ArticleTitle = strings.TrimSpace(req.ArticleTitle)
 
 	if msg, ok := validatePublicAddVocab(req); !ok {
-		return sendError(c, fiber.StatusBadRequest, msg)
+		return nil, fiber.StatusBadRequest, "add vocab: validate", errors.New(msg)
 	}
 
-	ctx := c.Context()
 	settings, err := s.store.GetSettings(ctx)
 	if err != nil {
-		return s.serverError(c, "add vocab: read settings", err)
+		return nil, fiber.StatusInternalServerError, "add vocab: read settings", err
 	}
 
 	lemma := req.Lemma
@@ -314,7 +418,7 @@ func (s *Server) v1AddVocab(c fiber.Ctx) error {
 	}
 	normLemma := vocab.Normalize(lemma)
 	if normLemma == "" {
-		return sendError(c, fiber.StatusBadRequest, "text must contain letters or digits")
+		return nil, fiber.StatusBadRequest, "add vocab: normalize", errors.New("text must contain letters or digits")
 	}
 
 	translation := req.Translation
@@ -323,7 +427,7 @@ func (s *Server) v1AddVocab(c fiber.Ctx) error {
 
 	if req.Translate && translation == "" {
 		if s.llm == nil {
-			return sendError(c, fiber.StatusServiceUnavailable, "translation is not available on this server")
+			return nil, fiber.StatusServiceUnavailable, "add vocab: translate", errors.New("translation is not available on this server")
 		}
 		out, usage, err := s.llm.Translate(ctx, model.TranslateRequest{
 			Kind:    req.Kind,
@@ -337,7 +441,7 @@ func (s *Server) v1AddVocab(c fiber.Ctx) error {
 				slog.Int("text_bytes", len(req.Text)),
 				slog.Any("error", err),
 			)
-			return sendError(c, fiber.StatusBadGateway, "the translation provider failed; try again")
+			return nil, fiber.StatusBadGateway, "add vocab: translate", errors.New("the translation provider failed; try again")
 		}
 		s.log.Debug("public vocab term translated",
 			slog.String("kind", req.Kind),
@@ -354,6 +458,7 @@ func (s *Server) v1AddVocab(c fiber.Ctx) error {
 	}
 
 	entryKey := vocab.Key(req.Kind, settings.TargetLanguage, normLemma)
+	normSurface := vocab.Normalize(req.Text)
 	eventID := ulid.Make().String()
 	spanStart := vocabSpanStart(eventID)
 	now := time.Now().UTC()
@@ -366,7 +471,7 @@ func (s *Server) v1AddVocab(c fiber.Ctx) error {
 		ArticleTitle: req.ArticleTitle,
 		SpanStart:    spanStart,
 		SpanEnd:      spanStart,
-		Surface:      vocab.Normalize(req.Text),
+		Surface:      normSurface,
 		Lemma:        normLemma,
 		Translation:  translation,
 		CEFRLevel:    cefrLevel,
@@ -375,38 +480,39 @@ func (s *Server) v1AddVocab(c fiber.Ctx) error {
 		Source:       model.LookupSourceManual,
 		OccurredAt:   now,
 	}
-	if _, err := s.store.SaveLookups(ctx, []model.LookupEvent{event}); err != nil {
-		return s.serverError(c, "add vocab: save lookup", err)
-	}
-
-	entries, err := s.store.ListKnownVocab(ctx)
+	accepted, err := s.store.SaveLookups(ctx, []model.LookupEvent{event})
 	if err != nil {
-		return s.serverError(c, "add vocab: read entry", err)
-	}
-	for i := range entries {
-		if entries[i].EntryKey == entryKey {
-			return c.Status(fiber.StatusCreated).JSON(entries[i])
-		}
+		return nil, fiber.StatusInternalServerError, "add vocab: save lookup", err
 	}
 
-	return c.Status(fiber.StatusCreated).JSON(model.VocabEntry{
-		EntryKey:           entryKey,
-		Kind:               req.Kind,
-		Lemma:              normLemma,
-		TargetLang:         settings.TargetLanguage,
-		SurfaceForms:       []string{vocab.Normalize(req.Text)},
-		Count:              1,
-		FirstSeen:          now,
-		LastSeen:           now,
-		LatestTranslation:  translation,
-		LatestCEFRLevel:    cefrLevel,
-		LatestPhraseType:   phraseType,
-		LatestContext:      req.Context,
-		LatestArticleID:    req.ArticleID,
-		LatestArticleTitle: req.ArticleTitle,
-		LatestSource:       model.LookupSourceManual,
-		UpdatedAt:          now,
-	})
+	return &addVocabOutcome{
+		EntryKey:    entryKey,
+		Kind:        req.Kind,
+		Lemma:       normLemma,
+		Surface:     normSurface,
+		Translation: translation,
+		CEFRLevel:   cefrLevel,
+		PhraseType:  phraseType,
+		Accepted:    accepted,
+		FallbackEntry: model.VocabEntry{
+			EntryKey:           entryKey,
+			Kind:               req.Kind,
+			Lemma:              normLemma,
+			TargetLang:         settings.TargetLanguage,
+			SurfaceForms:       []string{normSurface},
+			Count:              1,
+			FirstSeen:          now,
+			LastSeen:           now,
+			LatestTranslation:  translation,
+			LatestCEFRLevel:    cefrLevel,
+			LatestPhraseType:   phraseType,
+			LatestContext:      req.Context,
+			LatestArticleID:    req.ArticleID,
+			LatestArticleTitle: req.ArticleTitle,
+			LatestSource:       model.LookupSourceManual,
+			UpdatedAt:          now,
+		},
+	}, fiber.StatusCreated, "", nil
 }
 
 func validatePublicAddVocab(req publicAddVocabRequest) (string, bool) {
