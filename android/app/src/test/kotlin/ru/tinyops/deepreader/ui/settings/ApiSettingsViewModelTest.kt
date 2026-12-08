@@ -236,7 +236,7 @@ class ApiSettingsViewModelTest {
     fun viewModelCreatesUpdatesAndRevokesTokens() = runBlocking {
         server.enqueue(MockResponse().setResponseCode(200).setBody("[]"))
         val viewModel = createViewModel()
-        dispatcher.scheduler.advanceUntilIdle()
+        awaitState(viewModel) { it.loaded && !it.loading }
 
         server.enqueue(
             MockResponse().setResponseCode(201).setBody(
