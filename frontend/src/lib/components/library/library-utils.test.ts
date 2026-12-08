@@ -6,9 +6,31 @@ import {
 	sortLibrary,
 	isDiscussion,
 	isVideo,
+	isYouTubeVideoUrl,
 	filterLibrary,
 	type LibraryFilter
 } from './library-utils';
+
+describe('isYouTubeVideoUrl', () => {
+	it('recognizes supported video links and excludes other YouTube pages', () => {
+		const id = 'dQw4w9WgXcQ';
+		for (const url of [
+			`https://youtu.be/${id}`,
+			`https://www.youtube.com/watch?v=${id}`,
+			`https://m.youtube.com/shorts/${id}`,
+			`https://music.youtube.com/live/${id}`,
+			`https://youtube.com/embed/${id}`
+		])
+			expect(isYouTubeVideoUrl(url)).toBe(true);
+		for (const url of [
+			'https://youtube.com/@creator',
+			'https://youtube.com/playlist?list=abc',
+			'https://youtube.com/watch?v=short',
+			`https://example.com/watch?v=${id}`
+		])
+			expect(isYouTubeVideoUrl(url)).toBe(false);
+	});
+});
 
 // Minimal ArticleMeta factory — only the fields the helpers read matter; the
 // rest are filled with sane defaults.

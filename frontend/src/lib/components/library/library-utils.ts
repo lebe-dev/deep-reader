@@ -78,6 +78,29 @@ const VIDEO_HOSTS = new Set([
 	'music.youtube.com'
 ]);
 
+export function isYouTubeVideoUrl(raw: string): boolean {
+	let url: URL;
+	try {
+		url = new URL(raw.trim());
+	} catch {
+		return false;
+	}
+	if (
+		(url.protocol !== 'http:' && url.protocol !== 'https:') ||
+		url.port ||
+		url.username ||
+		!VIDEO_HOSTS.has(url.hostname.toLowerCase())
+	)
+		return false;
+	const parts = url.pathname.split('/').filter(Boolean);
+	let id = '';
+	if (url.hostname.toLowerCase() === 'youtu.be' && parts.length === 1) id = parts[0];
+	else if (parts.length === 1 && parts[0] === 'watch') id = url.searchParams.get('v') ?? '';
+	else if (parts.length === 2 && ['shorts', 'live', 'embed', 'v', 'e'].includes(parts[0]))
+		id = parts[1];
+	return /^[A-Za-z0-9_-]{11}$/.test(id);
+}
+
 /**
  * Whether the domain belongs to YouTube. Transcripts produced before the
  * `audio` source type existed were saved as ordinary articles, so the domain

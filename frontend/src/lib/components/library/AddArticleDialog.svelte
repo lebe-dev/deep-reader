@@ -6,6 +6,7 @@
 	import { Textarea } from '$lib/components/ui/textarea';
 	import { enqueueAddArticle, enqueueAddArticleText } from '$lib/sync/engine';
 	import { syncStatus } from '$lib/sync/store.svelte';
+	import { isYouTubeVideoUrl } from './library-utils';
 	import { toast } from 'svelte-sonner';
 	import PlusIcon from '@lucide/svelte/icons/plus';
 	import Loader2Icon from '@lucide/svelte/icons/loader-2';
@@ -25,6 +26,12 @@
 	const budgetExhausted = $derived(budgetActive && articlesLeft <= 0);
 
 	let url = $state('');
+	const youtubeVideo = $derived(isYouTubeVideoUrl(url));
+	const audioReady = $derived(
+		!!syncStatus.serverInfo?.audio_configured &&
+			!!syncStatus.serverInfo?.yt_dlp_available &&
+			!!syncStatus.serverInfo?.ffmpeg_available
+	);
 	let text = $state('');
 	let title = $state('');
 	// Optional link back to the original article, stored as metadata (text mode).
@@ -177,6 +184,20 @@
 								<p id="add-error" class="text-destructive text-xs">{validationError}</p>
 							{/if}
 						</div>
+						{#if youtubeVideo}
+							{#if audioReady}
+								<p class="text-muted-foreground text-xs">
+									YouTube audio will be transcribed on the server.
+								</p>
+							{:else}
+								<p class="text-amber-600 text-xs" role="status">
+									YouTube transcription is not set up on the server. <a
+										href="/settings?tab=audio"
+										class="underline">Open Audio settings</a
+									>
+								</p>
+							{/if}
+						{/if}
 
 						{#if budgetActive}
 							{#if budgetExhausted}

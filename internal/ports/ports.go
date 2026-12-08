@@ -109,6 +109,8 @@ var (
 // that touch the DB take a context for cancellation/timeouts. Concrete
 // constructor: store.NewSQLite(ctx, cfg) (*store.SQLite, error).
 type Store interface {
+	GetAudioConfig(ctx context.Context) (model.AudioConfig, error)
+	UpdateAudioConfig(ctx context.Context, patch model.AudioConfigPatch) (model.AudioConfig, error)
 	// IsInitialized reports whether the single built-in account has been created.
 	// The service is "initialized" once a user exists; until then the client is
 	// directed to the setup flow.
@@ -470,6 +472,26 @@ type Store interface {
 	// day's budget (e.g. when a markdown.new call ultimately failed and the work
 	// fell back to local extraction). It never drives the counter below zero.
 	RefundMarkdownUnits(ctx context.Context, cost int) error
+}
+
+type AudioConfigResolver interface {
+	GetAudioConfig(ctx context.Context) (model.AudioConfig, error)
+}
+
+type AudioTester interface {
+	TestConnection(ctx context.Context, cfg model.AudioConfig) model.AudioTestResult
+}
+
+type progressReporterKey struct{}
+
+func WithProgressReporter(ctx context.Context, report func(string)) context.Context {
+	return context.WithValue(ctx, progressReporterKey{}, report)
+}
+
+func ReportProgress(ctx context.Context, stage string) {
+	if report, ok := ctx.Value(progressReporterKey{}).(func(string)); ok && report != nil {
+		report(stage)
+	}
 }
 
 // Lemmatizer maps an inflected English word form to its dictionary lemma. It

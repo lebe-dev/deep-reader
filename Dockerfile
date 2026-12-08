@@ -50,7 +50,7 @@ RUN CGO_ENABLED=0 GOOS=linux \
 FROM alpine:3.24 AS runtime
 
 # ca-certificates: HTTPS calls to LLM providers; tzdata: correct timestamps
-RUN apk add --no-cache ca-certificates tzdata wget
+RUN apk add --no-cache ca-certificates tzdata wget ffmpeg python3 yt-dlp
 
 # Non-root user for security
 RUN addgroup -g 10001 app && adduser -u 10001 -G app -s /sbin/nologin -D app

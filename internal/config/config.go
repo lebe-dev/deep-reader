@@ -21,6 +21,16 @@ import (
 // Config is the fully-resolved runtime configuration. All fields are populated
 // by Load from environment variables with the defaults documented below.
 type Config struct {
+	AudioAPIBaseURL     string
+	AudioAPIKey         string
+	AudioModel          string
+	AudioOutlineModel   string
+	AudioLanguage       string
+	YtDlpPath           string
+	FFmpegPath          string
+	YtDlpCookiesFile    string
+	YtDlpProxy          string
+	YtDlpMaxDurationSec int
 	// HTTPPort is the port the HTTP server listens on. Env: HTTP_PORT (8080).
 	HTTPPort int
 	// DatabasePath is the filesystem path to the SQLite file. Env:
@@ -195,6 +205,20 @@ func Load() (*Config, error) {
 	}
 
 	cfg := &Config{}
+	cfg.AudioAPIBaseURL = envStr("AUDIO_API_BASE_URL", "")
+	cfg.AudioAPIKey = envStr("AUDIO_API_KEY", "")
+	cfg.AudioModel = envStr("AUDIO_MODEL", "")
+	cfg.AudioOutlineModel = envStr("AUDIO_OUTLINE_MODEL", "")
+	cfg.AudioLanguage = envStr("AUDIO_LANGUAGE", "")
+	cfg.YtDlpPath = envStr("YT_DLP_PATH", "yt-dlp")
+	cfg.FFmpegPath = envStr("FFMPEG_PATH", "ffmpeg")
+	cfg.YtDlpCookiesFile = envStr("YT_DLP_COOKIES_FILE", "")
+	cfg.YtDlpProxy = envStr("YT_DLP_PROXY", "")
+	maxAudioDuration, err := envInt("YT_DLP_MAX_DURATION_SEC", 14400)
+	if err != nil {
+		return nil, err
+	}
+	cfg.YtDlpMaxDurationSec = maxAudioDuration
 
 	port, err := envInt("HTTP_PORT", 8080)
 	if err != nil {
@@ -339,6 +363,9 @@ func Load() (*Config, error) {
 // validate enforces required fields and value ranges.
 func (c *Config) validate() error {
 	var errs []error
+	if c.YtDlpMaxDurationSec <= 0 {
+		errs = append(errs, fmt.Errorf("YT_DLP_MAX_DURATION_SEC must be > 0, got %d", c.YtDlpMaxDurationSec))
+	}
 
 	// The LLM connection (base URL, API key, model) is configured per-profile in
 	// the UI (Settings > LLM) and stored in the DB; the LLM_* connection env vars

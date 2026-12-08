@@ -12,6 +12,10 @@ import { captureError } from './sentry';
 import { httpRequest, type HttpResponse } from './platform/http';
 import { isNative } from './platform';
 import type {
+	AudioConfigPatch,
+	AudioConfigView,
+	AudioTestRequest,
+	AudioTestResult,
 	AddArticleResponse,
 	ApiTokenView,
 	ArticleChat,
@@ -185,6 +189,18 @@ async function request<T>(path: string, opts: RequestOptions = {}): Promise<T> {
 /** `GET /api/config` — bootstrap / delta sync. Pass `since` for a delta cursor. */
 export function getConfig(since?: string, signal?: AbortSignal): Promise<ConfigResponse> {
 	return request<ConfigResponse>('/api/config', { query: { since }, signal });
+}
+
+export function getAudioConfig(): Promise<AudioConfigView> {
+	return request<AudioConfigView>('/api/audio-config');
+}
+
+export function updateAudioConfig(patch: AudioConfigPatch): Promise<AudioConfigView> {
+	return request<AudioConfigView>('/api/audio-config', { method: 'PATCH', body: patch });
+}
+
+export function testAudioConfig(input: AudioTestRequest): Promise<AudioTestResult> {
+	return request<AudioTestResult>('/api/audio-config/test', { method: 'POST', body: input });
 }
 
 // ---------------------------------------------------------------------------

@@ -44,6 +44,7 @@ const (
 // fakeStore is an in-memory ports.Store for handler tests. Each field lets a
 // test stub the behaviour of one method; unset behaviours return zero values.
 type fakeStore struct {
+	audioConfig model.AudioConfig
 	// Vocabulary (word cache) recording — see WORD-CACHE-ARCH.md §7.
 	savedLookups     []model.LookupEvent
 	saveLookupsErr   error
@@ -119,6 +120,40 @@ type fakeStore struct {
 	sessions      map[string]bool
 	user          *model.User
 	createUserErr error
+}
+
+func (f *fakeStore) GetAudioConfig(context.Context) (model.AudioConfig, error) {
+	if f.audioConfig.BaseURL == "" {
+		return model.AudioConfig{BaseURL: model.DefaultAudioBaseURL, Model: model.DefaultAudioModel, Language: model.DefaultAudioLanguage, IncludeTimestamps: true}, nil
+	}
+	return f.audioConfig, nil
+}
+
+func (f *fakeStore) UpdateAudioConfig(ctx context.Context, patch model.AudioConfigPatch) (model.AudioConfig, error) {
+	c, _ := f.GetAudioConfig(ctx)
+	if patch.BaseURL != nil {
+		c.BaseURL = *patch.BaseURL
+	}
+	if patch.Model != nil {
+		c.Model = *patch.Model
+	}
+	if patch.OutlineModel != nil {
+		c.OutlineModel = *patch.OutlineModel
+	}
+	if patch.APIKey != nil {
+		c.APIKey = *patch.APIKey
+	}
+	if patch.Language != nil {
+		c.Language = *patch.Language
+	}
+	if patch.IncludeTimestamps != nil {
+		c.IncludeTimestamps = *patch.IncludeTimestamps
+	}
+	if err := c.Validate(); err != nil {
+		return model.AudioConfig{}, err
+	}
+	f.audioConfig = c
+	return c, nil
 }
 
 func (f *fakeStore) GetSettings(context.Context) (model.Settings, error) { return f.settings, nil }

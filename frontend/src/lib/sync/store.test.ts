@@ -37,7 +37,13 @@ const hookUnsubscribe = vi.fn();
 const hook = Object.assign(vi.fn(), {
 	creating: { unsubscribe: hookUnsubscribe }
 });
-const getSyncState = vi.fn<() => Promise<{ id: string; markdownBudget?: unknown }>>();
+const getSyncState = vi.fn<
+	() => Promise<{
+		id: string;
+		markdownBudget?: unknown;
+		serverInfo?: { audio_configured: boolean };
+	}>
+>();
 
 vi.mock('$lib/db', () => ({
 	db: {
@@ -156,7 +162,11 @@ describe('initSync lifecycle wiring', () => {
 		stubWindow();
 		vi.stubGlobal('navigator', { onLine: false });
 		const budget = { remaining: 7, limit: 10 };
-		getSyncState.mockResolvedValue({ id: 'singleton', markdownBudget: budget });
+		getSyncState.mockResolvedValue({
+			id: 'singleton',
+			markdownBudget: budget,
+			serverInfo: { audio_configured: true }
+		});
 		sync.mockResolvedValue(undefined);
 		const mod = await loadModule();
 
@@ -165,6 +175,7 @@ describe('initSync lifecycle wiring', () => {
 
 		expect(mod.syncStatus.online).toBe(false);
 		expect(mod.syncStatus.markdownBudget).toEqual(budget);
+		expect(mod.syncStatus.serverInfo?.audio_configured).toBe(true);
 	});
 
 	it('cleanup removes every listener, clears the interval, and unsubscribes the Dexie hook', async () => {

@@ -7,6 +7,7 @@
 	import AppearanceSettings from '$lib/components/settings/AppearanceSettings.svelte';
 	import LlmSettings from '$lib/components/settings/LlmSettings.svelte';
 	import LlmProvidersSettings from '$lib/components/settings/LlmProvidersSettings.svelte';
+	import AudioSettings from '$lib/components/settings/AudioSettings.svelte';
 	import PublicPagesSettings from '$lib/components/settings/PublicPagesSettings.svelte';
 	import PasskeySettings from '$lib/components/settings/PasskeySettings.svelte';
 	import ApiSettings from '$lib/components/settings/ApiSettings.svelte';
@@ -27,6 +28,19 @@
 	let tabsListEl: HTMLElement | null = $state(null);
 	let canScrollLeft = $state(false);
 	let canScrollRight = $state(false);
+	let selectedTab = $state('reading');
+	const validTabs = new Set([
+		'reading',
+		'appearance',
+		'llm',
+		'audio',
+		'public',
+		'security',
+		'api',
+		'device',
+		'storage',
+		'server'
+	]);
 
 	function updateTabScroll() {
 		const el = tabsListEl;
@@ -36,6 +50,8 @@
 	}
 
 	onMount(() => {
+		const requestedTab = new URLSearchParams(window.location.search).get('tab');
+		if (requestedTab && validTabs.has(requestedTab)) selectedTab = requestedTab;
 		updateTabScroll();
 		window.addEventListener('resize', updateTabScroll);
 		return () => window.removeEventListener('resize', updateTabScroll);
@@ -65,7 +81,7 @@
 		</p>
 	</div>
 
-	<Tabs.Root value="reading">
+	<Tabs.Root value={selectedTab} onValueChange={(value) => (selectedTab = value)}>
 		<div class="relative">
 			<Tabs.List
 				bind:ref={tabsListEl}
@@ -75,6 +91,7 @@
 				<Tabs.Trigger value="reading" class="shrink-0 sm:flex-1">Reading</Tabs.Trigger>
 				<Tabs.Trigger value="appearance" class="shrink-0 sm:flex-1">Appearance</Tabs.Trigger>
 				<Tabs.Trigger value="llm" class="shrink-0 sm:flex-1">LLM</Tabs.Trigger>
+				<Tabs.Trigger value="audio" class="shrink-0 sm:flex-1">Audio</Tabs.Trigger>
 				<Tabs.Trigger value="public" class="shrink-0 sm:flex-1">Public Pages</Tabs.Trigger>
 				<Tabs.Trigger value="security" class="shrink-0 sm:flex-1">Security</Tabs.Trigger>
 				<Tabs.Trigger value="api" class="shrink-0 sm:flex-1">API</Tabs.Trigger>
@@ -110,6 +127,7 @@
 			<LlmProvidersSettings />
 			<LlmSettings />
 		</Tabs.Content>
+		<Tabs.Content value="audio" class="mt-4 space-y-4"><AudioSettings /></Tabs.Content>
 
 		<Tabs.Content value="public" class="mt-4">
 			<PublicPagesSettings />

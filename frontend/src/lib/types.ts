@@ -420,6 +420,12 @@ export interface LLMProviderInput {
  * Secrets (LLM_API_KEY, password hashes) are intentionally omitted.
  */
 export interface ServerInfo {
+	audio_configured: boolean;
+	yt_dlp_available: boolean;
+	ffmpeg_available: boolean;
+	yt_dlp_max_duration_sec: number;
+	yt_dlp_cookies_configured: boolean;
+	yt_dlp_proxy_configured: boolean;
 	http_port: number;
 	database_path: string;
 	trust_proxy: boolean;
@@ -464,6 +470,41 @@ export interface ServerInfo {
 	/** Sentry environment tag (verbatim); empty when unset. */
 	sentry_environment: string;
 	version: string;
+}
+
+export interface AudioConfigView {
+	base_url: string;
+	model: string;
+	outline_model: string;
+	has_key: boolean;
+	key_preview: string;
+	language: string;
+	include_timestamps: boolean;
+	is_configured: boolean;
+	yt_dlp_available: boolean;
+	ffmpeg_available: boolean;
+	updated_at: string;
+}
+
+export interface AudioConfigPatch {
+	base_url?: string;
+	model?: string;
+	outline_model?: string;
+	api_key?: string;
+	language?: string;
+	include_timestamps?: boolean;
+}
+
+export interface AudioTestRequest {
+	base_url: string;
+	model: string;
+	api_key?: string;
+	language?: string;
+}
+
+export interface AudioTestResult {
+	status: 'ok' | 'unauthorized' | 'model_not_found' | 'unreachable' | 'error';
+	message?: string;
 }
 
 /**

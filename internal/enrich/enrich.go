@@ -486,7 +486,8 @@ func (p *Pool) runFetch(ctx context.Context, log *slog.Logger, a *model.Article)
 			return false
 		}
 
-		result, err := p.ex.Extract(ctx, a.SourceURL)
+		extractCtx := ports.WithProgressReporter(ctx, func(stage string) { p.setStage(ctx, log, a.ID, stage) })
+		result, err := p.ex.Extract(extractCtx, a.SourceURL)
 		if err != nil {
 			// Graceful shutdown: a cancelled context is not a real fetch failure.
 			// Bail out before logging ERROR / persisting fetch_failed / firing
@@ -513,8 +514,8 @@ func (p *Pool) runFetch(ctx context.Context, log *slog.Logger, a *model.Article)
 		// A comment thread comes from a site API, not from a scraped page, so
 		// there is no interstitial to detect — and a short thread discussing
 		// captchas would otherwise trip the signature match.
-		isComments := result.SourceType == model.SourceTypeComments
-		if !isComments {
+		skipHTMLCleanup := result.SourceType == model.SourceTypeComments || result.SourceType == model.SourceTypeAudio
+		if !skipHTMLCleanup {
 			if reason := detectBotWall(result, signatures); reason != "" {
 				log.Warn("enrich: bot-wall/captcha detected, aborting before LLM", "reason", reason)
 				p.setFailed(ctx, a, model.StatusBlocked, fmt.Errorf("%w: %s", ErrBotWall, reason))
@@ -529,9 +530,11 @@ func (p *Pool) runFetch(ctx context.Context, log *slog.Logger, a *model.Article)
 		// an entity would collapse to "&").
 		text := result.Text
 		title := result.Title
-		if !isComments {
+		author := result.Author
+		if !skipHTMLCleanup {
 			text = html.UnescapeString(text)
 			title = html.UnescapeString(title)
+			author = html.UnescapeString(author)
 		}
 
 		// Normalize the extracted body — strip leftover navigation / chrome /
@@ -541,7 +544,7 @@ func (p *Pool) runFetch(ctx context.Context, log *slog.Logger, a *model.Article)
 		// pass entirely: it was assembled field by field from an API, so there is
 		// no chrome to strip, and the LLM would flatten the Markdown structure
 		// (the author headings and reply nesting) that IS the content there.
-		if !isComments {
+		if !skipHTMLCleanup {
 			p.setStage(ctx, log, a.ID, stageNormalizing)
 			text = p.runNormalize(ctx, log, title, text, settings)
 		}
@@ -550,7 +553,7 @@ func (p *Pool) runFetch(ctx context.Context, log *slog.Logger, a *model.Article)
 		update := ports.ContentUpdate{
 			SourceURL:     result.CanonicalURL,
 			Title:         title,
-			Author:        html.UnescapeString(result.Author),
+			Author:        author,
 			SourceDomain:  result.Domain,
 			Lang:          result.Lang,
 			Text:          text,

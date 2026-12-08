@@ -73,6 +73,22 @@ afterEach(() => {
 // ---------------------------------------------------------------------------
 
 describe('request base URL', () => {
+	it('uses direct audio settings routes with a write-only patch', async () => {
+		fetchMock.mockResolvedValue(fakeResponse({ body: '{}' }));
+		const { getAudioConfig, updateAudioConfig, testAudioConfig } = await load();
+		await getAudioConfig();
+		await updateAudioConfig({ model: 'speech' });
+		await testAudioConfig({ base_url: 'https://provider.example/v1', model: 'speech' });
+		expect(fetchMock.mock.calls.map(([target]) => target)).toEqual([
+			'/api/audio-config',
+			'/api/audio-config',
+			'/api/audio-config/test'
+		]);
+		const patch = fetchMock.mock.calls[1][1];
+		expect(patch.method).toBe('PATCH');
+		expect(JSON.parse(patch.body)).toEqual({ model: 'speech' });
+		expect(fetchMock.mock.calls[2][1].method).toBe('POST');
+	});
 	it('keeps the request relative (same-origin) when no serverUrl is configured', async () => {
 		fetchMock.mockResolvedValue(fakeResponse({ body: '{}' }));
 		const { getConfig } = await load();

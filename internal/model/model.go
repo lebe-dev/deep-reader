@@ -183,6 +183,8 @@ var DefaultBotWallSignatures = []string{
 	"ddos protection by cloudflare",
 	"performance & security by cloudflare",
 	"needs to review the security of your connection",
+	"about press copyright contact us creators advertise developers",
+	"youtube, a google company",
 }
 
 // ParseBotWallSignatures splits a newline-separated signature list into the
@@ -781,8 +783,14 @@ type ArticleRaw struct {
 // ServerInfo holds the non-secret deployment configuration sent to the client
 // on bootstrap. Secrets (LLM_API_KEY, password hashes) are intentionally omitted.
 type ServerInfo struct {
-	HTTPPort     int    `json:"http_port"`
-	DatabasePath string `json:"database_path"`
+	AudioConfigured        bool   `json:"audio_configured"`
+	YtDlpAvailable         bool   `json:"yt_dlp_available"`
+	FFmpegAvailable        bool   `json:"ffmpeg_available"`
+	YtDlpMaxDurationSec    int    `json:"yt_dlp_max_duration_sec"`
+	YtDlpCookiesConfigured bool   `json:"yt_dlp_cookies_configured"`
+	YtDlpProxyConfigured   bool   `json:"yt_dlp_proxy_configured"`
+	HTTPPort               int    `json:"http_port"`
+	DatabasePath           string `json:"database_path"`
 
 	TrustProxy     bool     `json:"trust_proxy"`
 	TrustedProxies []string `json:"trusted_proxies"`

@@ -7,6 +7,7 @@ import (
 	"fmt"
 	"log/slog"
 	"reflect"
+	"slices"
 	"strings"
 	"sync"
 	"testing"
@@ -18,6 +19,7 @@ import (
 	"deep-reader/internal/model"
 	"deep-reader/internal/ports"
 	"deep-reader/internal/tokenize"
+	"deep-reader/internal/youtube"
 )
 
 // ---------------------------------------------------------------------------
@@ -25,6 +27,7 @@ import (
 // ---------------------------------------------------------------------------
 
 type fakeStore struct {
+	ports.Store
 	// knownVocab is what ListKnownVocab returns: the user's collected
 	// vocabulary that narrows the prompt and drives the post-filter (§9).
 	knownVocab    []model.VocabEntry
@@ -1694,6 +1697,38 @@ func TestFetchFailedMarksFetchFailed(t *testing.T) {
 	}
 }
 
+func TestYouTubeUnconfiguredFailsFetchWithoutRetry(t *testing.T) {
+	st := newFakeStore(queuedArticle("video-unconfigured", "https://youtu.be/dQw4w9WgXcQ"))
+	ex := &fakeExtractor{err: youtube.ErrAudioNotConfigured}
+	pool := enrich.NewPool(testCfg(1, 5), st, ex, &fakeLLM{}, nil)
+	if !runPool(t, pool, 3*time.Second, func() bool { return st.status("video-unconfigured") == model.StatusFetchFailed }) {
+		t.Fatal("fetch did not fail")
+	}
+	if ex.callCount() != 1 || !strings.Contains(st.errMsg("video-unconfigured"), "Audio settings") {
+		t.Fatalf("calls=%d error=%q", ex.callCount(), st.errMsg("video-unconfigured"))
+	}
+}
+
+type stageExtractor struct{}
+
+func (stageExtractor) Extract(ctx context.Context, raw string) (*ports.ExtractResult, error) {
+	ports.ReportProgress(ctx, "Transcribing (1/1)")
+	return &ports.ExtractResult{CanonicalURL: raw, Title: "Video", Domain: "youtube.com", Lang: "en", Text: "spoken words", SourceType: model.SourceTypeAudio, ContentFormat: model.ContentFormatMarkdown}, nil
+}
+
+func TestFetchPersistsAudioProgressStage(t *testing.T) {
+	st := newFakeStore(queuedArticle("video-stage", "https://youtu.be/dQw4w9WgXcQ"))
+	pool := enrich.NewPool(testCfg(1, 0), st, stageExtractor{}, &fakeLLM{result: &model.Enrichment{}}, nil)
+	if !runPool(t, pool, 3*time.Second, func() bool { return st.status("video-stage") == model.StatusEnriched }) {
+		t.Fatal("video not enriched")
+	}
+	st.mu.Lock()
+	defer st.mu.Unlock()
+	if !slices.Contains(st.stages["video-stage"], "Transcribing (1/1)") {
+		t.Fatalf("missing progress: %v", st.stages["video-stage"])
+	}
+}
+
 // TestFetchContextCanceledNotMarkedFailed verifies graceful-shutdown handling in
 // the fetch stage: when Extract returns context.Canceled (the worker's context
 // was cancelled mid-call), the article must NOT be persisted as fetch_failed and
@@ -1793,6 +1828,11 @@ func TestDetectBotWall(t *testing.T) {
 			name:   "real article",
 			result: &ports.ExtractResult{Title: "On AI safety", Text: "This essay argues that alignment is hard and important."},
 			want:   false,
+		},
+		{
+			name:   "youtube footer regression",
+			result: &ports.ExtractResult{Title: "Converted Content", Text: "About Press Copyright Contact us Creators Advertise Developers YouTube, a Google company"},
+			want:   true,
 		},
 		{
 			name:   "long article mentioning cloudflare is not flagged",
@@ -2048,6 +2088,26 @@ func TestClaimLifecycle(t *testing.T) {
 // flatten the author headings and reply nesting that carry the discussion
 // structure) and no second entity decode — and the article must be stamped as a
 // comment thread so the library can badge and filter it.
+func TestFetchAudioKeepsMarkdownVerbatim(t *testing.T) {
+	const transcript = "## [00:00](https://youtu.be/dQw4w9WgXcQ?t=0) Intro\n\n[00:02](https://youtu.be/dQw4w9WgXcQ?t=2) Talk about &amp; entities."
+	st := newFakeStore(queuedArticle("article-audio", "https://youtu.be/dQw4w9WgXcQ"))
+	ex := &fakeExtractor{result: &ports.ExtractResult{CanonicalURL: "https://www.youtube.com/watch?v=dQw4w9WgXcQ", Title: "Talk", Domain: "youtube.com", Lang: "en", Text: transcript, SourceType: model.SourceTypeAudio, ContentFormat: model.ContentFormatMarkdown}}
+	llm := &fakeLLM{result: &model.Enrichment{}}
+	pool := enrich.NewPool(testCfg(1, 0), st, ex, llm, nil)
+	if !runPool(t, pool, 3*time.Second, func() bool { return st.status("article-audio") == model.StatusEnriched }) {
+		t.Fatalf("status: %s", st.status("article-audio"))
+	}
+	if got := st.originalText("article-audio"); got != transcript {
+		t.Fatalf("transcript changed: %q", got)
+	}
+	if llm.normalizeCalls != 0 {
+		t.Fatalf("audio normalized %d times", llm.normalizeCalls)
+	}
+	if source, format := st.contentKind("article-audio"); source != model.SourceTypeAudio || format != model.ContentFormatMarkdown {
+		t.Fatalf("kind: %s %s", source, format)
+	}
+}
+
 func TestFetchCommentThreadKeepsMarkdownVerbatim(t *testing.T) {
 	const thread = "## alice\n\nUse the &amp; entity here.\n\n### bob\n\n> *Use the &amp; entity here.*\n\nAgreed."
 	st := newFakeStore(queuedArticle("article-thread", "https://news.ycombinator.com/item?id=1"))

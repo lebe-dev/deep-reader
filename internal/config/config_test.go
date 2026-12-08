@@ -63,6 +63,8 @@ func TestLoadDefaults(t *testing.T) {
 		"SENTRY_ENVIRONMENT":        "",
 		"PUBLIC_API_ENABLED":        "",
 		"MCP_ENABLED":               "",
+		"AUDIO_API_BASE_URL":        "", "AUDIO_API_KEY": "", "AUDIO_MODEL": "", "AUDIO_OUTLINE_MODEL": "", "AUDIO_LANGUAGE": "",
+		"YT_DLP_PATH": "", "FFMPEG_PATH": "", "YT_DLP_COOKIES_FILE": "", "YT_DLP_PROXY": "", "YT_DLP_MAX_DURATION_SEC": "",
 	})
 
 	cfg, err := Load()
@@ -299,6 +301,7 @@ func TestValidate(t *testing.T) {
 			MarkdownCostPerArticle: 50,
 			LogLevel:               "info",
 			LogFormat:              "json",
+			YtDlpMaxDurationSec:    14400,
 		}
 	}
 
@@ -339,6 +342,8 @@ func TestValidate(t *testing.T) {
 		},
 		{"invalid log level", func(c *Config) { c.LogLevel = "trace" }, "LOG_LEVEL"},
 		{"invalid log format", func(c *Config) { c.LogFormat = "yaml" }, "LOG_FORMAT"},
+		{"audio duration zero", func(c *Config) { c.YtDlpMaxDurationSec = 0 }, "YT_DLP_MAX_DURATION_SEC"},
+		{"audio duration negative", func(c *Config) { c.YtDlpMaxDurationSec = -1 }, "YT_DLP_MAX_DURATION_SEC"},
 	}
 
 	for _, tc := range cases {
@@ -366,16 +371,17 @@ func TestValidate(t *testing.T) {
 // independent violations are all reported, not just the first.
 func TestValidateAggregatesErrors(t *testing.T) {
 	c := &Config{
-		HTTPPort:          0,  // out of range
-		DatabasePath:      "", // empty
-		LLMMaxConcurrent:  0,  // too low
-		LLMMaxRetries:     0,  // ok
-		LLMChunkTokens:    1,  // ok
-		EnrichmentVersion: 1,  // ok
-		LoginMaxAttempts:  0,  // guard off -> windows ignored
-		MarkdownEnabled:   false,
-		LogLevel:          "nope", // invalid
-		LogFormat:         "json",
+		HTTPPort:            0,  // out of range
+		DatabasePath:        "", // empty
+		LLMMaxConcurrent:    0,  // too low
+		LLMMaxRetries:       0,  // ok
+		LLMChunkTokens:      1,  // ok
+		EnrichmentVersion:   1,  // ok
+		LoginMaxAttempts:    0,  // guard off -> windows ignored
+		MarkdownEnabled:     false,
+		LogLevel:            "nope", // invalid
+		LogFormat:           "json",
+		YtDlpMaxDurationSec: 14400,
 	}
 
 	err := c.validate()

@@ -20,6 +20,7 @@ import (
 	"deep-reader/internal/normalize"
 	"deep-reader/internal/ports"
 	"deep-reader/internal/version"
+	"deep-reader/internal/youtube"
 )
 
 // getConfig handles GET /api/config — the single bootstrap / delta-sync
@@ -104,6 +105,14 @@ func (s *Server) getConfig(c fiber.Ctx) error {
 		return s.serverError(c, "list vocab", err)
 	}
 
+	serverInfo := serverInfoFromConfig(s.cfg)
+	audioConfig, audioErr := s.store.GetAudioConfig(ctx)
+	if audioErr != nil {
+		return s.serverError(c, "get audio config", audioErr)
+	}
+	serverInfo.AudioConfigured = audioConfig.IsConfigured()
+	serverInfo.YtDlpAvailable = youtube.YtDlpAvailable(s.cfg)
+	serverInfo.FFmpegAvailable = youtube.FFmpegAvailable(s.cfg)
 	return c.JSON(model.ConfigResponse{
 		Auth:           model.AuthStatus{Initialized: true, Authenticated: true, PasskeyEnabled: s.passkey != nil},
 		Settings:       settings,
@@ -113,7 +122,7 @@ func (s *Server) getConfig(c fiber.Ctx) error {
 		Chats:          chats,
 		MarkdownBudget: budget,
 		Vocab:          vocabulary,
-		ServerInfo:     serverInfoFromConfig(s.cfg),
+		ServerInfo:     serverInfo,
 		Sentry:         sentryConfigFromConfig(s.cfg),
 		ServerTime:     time.Now().UTC(),
 	})
@@ -352,6 +361,12 @@ func (s *Server) extractArticle(c fiber.Ctx) error {
 // mapExtractError classifies extractor failures for the fetch-only endpoint.
 func mapExtractError(err error) (status int, msg string) {
 	switch {
+	case errors.Is(err, youtube.ErrAudioNotConfigured), errors.Is(err, youtube.ErrExtractorUnavailable):
+		return fiber.StatusServiceUnavailable, err.Error()
+	case errors.Is(err, youtube.ErrLiveStreamNotSupported), errors.Is(err, youtube.ErrAudioTooLong):
+		return fiber.StatusBadRequest, err.Error()
+	case errors.Is(err, youtube.ErrVideoUnavailable), errors.Is(err, youtube.ErrDownloadFailed), errors.Is(err, youtube.ErrTranscodeFailed), errors.Is(err, youtube.ErrUnauthorized), errors.Is(err, youtube.ErrModelNotFound), errors.Is(err, youtube.ErrPayloadTooLarge):
+		return fiber.StatusBadGateway, err.Error()
 	case errors.Is(err, extract.ErrBlockedHost):
 		return fiber.StatusBadRequest, "the URL points to a blocked host"
 	case errors.Is(err, extract.ErrTooLarge):
@@ -731,8 +746,11 @@ func sentryConfigFromConfig(cfg *config.Config) model.SentryConfig {
 // serverInfoFromConfig maps non-secret config fields into the wire type.
 func serverInfoFromConfig(cfg *config.Config) model.ServerInfo {
 	return model.ServerInfo{
-		HTTPPort:     cfg.HTTPPort,
-		DatabasePath: cfg.DatabasePath,
+		YtDlpMaxDurationSec:    cfg.YtDlpMaxDurationSec,
+		YtDlpCookiesConfigured: cfg.YtDlpCookiesFile != "",
+		YtDlpProxyConfigured:   cfg.YtDlpProxy != "",
+		HTTPPort:               cfg.HTTPPort,
+		DatabasePath:           cfg.DatabasePath,
 
 		TrustProxy:     cfg.TrustProxy,
 		TrustedProxies: cfg.TrustedProxies,

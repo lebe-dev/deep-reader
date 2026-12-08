@@ -32,6 +32,7 @@ import (
 	"deep-reader/internal/ports"
 	"deep-reader/internal/store"
 	"deep-reader/internal/version"
+	"deep-reader/internal/youtube"
 )
 
 // shutdownTimeout bounds how long graceful shutdown waits for in-flight
@@ -121,6 +122,9 @@ func run() error {
 	// URL is read through the site's own API and rendered as Markdown, everything
 	// else falls through to the article path unchanged.
 	extractor = comments.NewRouter(extractor, comments.NewHackerNews(cfg))
+	audioClient := &youtube.TranscriptionClient{}
+	ytExtractor := youtube.NewExtractor(cfg, st, &youtube.ExecMediaRunner{Config: cfg}, audioClient, &youtube.Outliner{})
+	extractor = youtube.NewRouter(extractor, ytExtractor)
 
 	// The lemmatizer annotates tokens with dictionary lemmas in the fetch stage,
 	// which is what lets the vocabulary cache match a collected word in any
@@ -175,6 +179,7 @@ func run() error {
 		api.WithLLMClient(llmClient),
 		api.WithPasskeys(passkeys),
 		api.WithExtractor(extractor),
+		api.WithAudioTester(audioClient),
 		api.WithEnrichmentWorker(pool),
 		api.WithLemmatizer(lemmatizer),
 	)

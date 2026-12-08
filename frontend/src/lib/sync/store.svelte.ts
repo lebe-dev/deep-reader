@@ -9,7 +9,7 @@ import { sync } from './engine';
 import { db, getSyncState } from '$lib/db';
 import { isOnline, onNetworkChange } from '$lib/platform/network';
 import { onForeground } from '$lib/platform/lifecycle';
-import type { MarkdownBudget } from '$lib/types';
+import type { MarkdownBudget, ServerInfo } from '$lib/types';
 
 // ---------------------------------------------------------------------------
 // Reactive state (Svelte 5 $state rune)
@@ -26,6 +26,7 @@ export interface SyncStatus {
 	error?: string;
 	/** markdown.new daily budget from the last successful pull. */
 	markdownBudget?: MarkdownBudget;
+	serverInfo?: ServerInfo;
 }
 
 export const syncStatus = $state<SyncStatus>({
@@ -33,7 +34,8 @@ export const syncStatus = $state<SyncStatus>({
 	lastSyncedAt: undefined,
 	pending: 0,
 	error: undefined,
-	markdownBudget: undefined
+	markdownBudget: undefined,
+	serverInfo: undefined
 });
 
 // ---------------------------------------------------------------------------
@@ -57,6 +59,7 @@ async function runSync(): Promise<void> {
 		const state = await getSyncState();
 		syncStatus.lastSyncedAt = new Date().toISOString();
 		syncStatus.markdownBudget = state.markdownBudget;
+		syncStatus.serverInfo = state.serverInfo;
 		syncStatus.pending = await db.outbox.count();
 	} catch (err) {
 		syncStatus.error = err instanceof Error ? err.message : String(err);
@@ -100,6 +103,7 @@ export function initSync(): () => void {
 	getSyncState()
 		.then((state) => {
 			syncStatus.markdownBudget = state.markdownBudget;
+			syncStatus.serverInfo = state.serverInfo;
 		})
 		.catch(console.warn);
 

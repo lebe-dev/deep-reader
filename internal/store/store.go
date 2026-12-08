@@ -106,6 +106,11 @@ func NewSQLite(ctx context.Context, cfg *config.Config) (*SQLite, error) {
 		_ = wdb.Close()
 		return nil, err
 	}
+	if err := s.seedAudioConfig(ctx, cfg); err != nil {
+		_ = db.Close()
+		_ = wdb.Close()
+		return nil, err
+	}
 
 	return s, nil
 }

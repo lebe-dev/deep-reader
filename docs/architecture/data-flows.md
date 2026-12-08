@@ -1,5 +1,9 @@
 # Data Flows
 
+## Server YouTube audio extraction
+
+A supported single-video YouTube URL enters the ordinary article queue through the Web UI, Public API, or MCP. The `internal/youtube` router claims it before `markdown.new` and readability. It probes metadata with `yt-dlp`, rejects active streams and over-limit videos, downloads audio, and uses `ffmpeg` to produce sequential 16 kHz mono MP3 chunks. The transcription client sends each chunk to the configured audio provider with compatibility fallbacks; optional chapter outlining and Markdown formatting produce an `audio` source with clickable timestamps. The fetch worker stores this Markdown directly, skipping HTML cleanup, then continues through ordinary enrichment. An error leaves the article `fetch_failed`; the router never scrapes a failed video as HTML. Temporary audio files are deleted when the job exits or is canceled.
+
 ## 1. Server Ingestion and Two-Stage Enrichment Pipeline
 
 ```mermaid

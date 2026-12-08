@@ -16,6 +16,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 | `internal/passkey` | WebAuthn relying party for discoverable passkey login and device registration |
 | `internal/ingest` | URL normalization, deduplication by URL hash, enrichment-version requeue, article and pasted-text queueing, worker wakeup |
 | `internal/comments` | Extractor router (`comments.NewRouter`) and Hacker News thread fetcher/renderer |
+| `internal/youtube` | YouTube URL router, yt-dlp metadata and audio download, ffmpeg chunking, provider transcription, chapter outline, Markdown formatting |
 | `internal/markdown` | `markdown.new` extraction client with daily budget tracking and fallback chain |
 | `internal/extract` | HTTP fetcher with SSRF/private-IP guard and `go-readability` HTML extraction |
 | `internal/tokenize` | Deterministic sentence/word tokenizer preserving exact byte offsets and contractions |
@@ -51,6 +52,7 @@ Optional capabilities degrade per route rather than failing startup: passkey rou
   - Publishing: `GET /api/articles/:id/publish`, `POST /api/articles/:id/publish`, `DELETE /api/articles/:id/publish`.
   - Vocabulary & translation: `POST /api/lookups`, `POST /api/vocab/delete`, `POST /api/translate`.
   - Settings & providers: `PATCH /api/settings`, `GET /api/llm-providers`, `POST /api/llm-providers`, `PATCH /api/llm-providers/:id`, `DELETE /api/llm-providers/:id`, `POST /api/llm-providers/:id/activate`.
+  - Audio: `GET /api/audio-config`, `PATCH /api/audio-config`, `POST /api/audio-config/test` (rate limited, session only).
   - API tokens: `GET /api/tokens`, `POST /api/tokens`, `PATCH /api/tokens/:id`, `DELETE /api/tokens/:id`.
   - Stats: `GET /api/stats`.
 - **Public REST API** (`/api/v1/*` with `Authorization: Bearer <api_token>`, gated by `PUBLIC_API_ENABLED`):
@@ -85,6 +87,10 @@ Optional capabilities degrade per route rather than failing startup: passkey rou
 `POST /api/articles/extract` runs only the fetch stage and returns the extractor output without creating an article. A client that processes content on the device uses it to borrow the server's extractor: the body carries `{url}`, the response carries the canonical URL, title, author, domain, language, raw text, source type, and content format. The text is returned before HTML entity decoding, normalization, tokenization, and enrichment, so the caller can align its own token offsets with the text it stores. The route is authenticated and shares the ingestion rate limiter; blocked hosts map to `400`, oversized pages to `413`, and other extractor failures to `502`.
 
 ## Persistence (SQLite)
+
+The `audio_config` singleton stores the transcription endpoint, models, language, timestamp preference, and API key. Migration `00033_audio_config.sql` creates the table. `AUDIO_*` environment values seed it only when it has no row. The API returns a masked key preview, and `PATCH` treats an omitted key as unchanged and an empty key as cleared. The connection test reuses the stored key only for the same URL origin.
+
+YouTube extraction uses `YT_DLP_PATH`, `FFMPEG_PATH`, optional `YT_DLP_COOKIES_FILE` and `YT_DLP_PROXY`, and `YT_DLP_MAX_DURATION_SEC` (default 14400). The runtime image includes `yt-dlp`, `ffmpeg`, and Python. Some YouTube player formats may require an additional JavaScript runtime supported by yt-dlp. Provider credentials, cookie paths, and proxy URLs stay out of bootstrap server information.
 
 `internal/store.NewSQLite` opens the SQLite database, applies embedded `goose` migrations, and seeds the initial LLM provider profile from `LLM_API_BASE_URL`, `LLM_API_KEY`, and `LLM_MODEL` on first boot when the table is empty and both the base URL and model are set.
 

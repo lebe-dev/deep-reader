@@ -74,12 +74,13 @@ import (
 // Server wires the Fiber app, dependencies, and configuration for the HTTP
 // layer. Construct it with New.
 type Server struct {
-	cfg        *config.Config
-	store      ports.Store
-	ingest     ports.Ingestor
-	log        *slog.Logger
-	loginGuard *loginGuard
-	app        *fiber.App
+	audioTester ports.AudioTester
+	cfg         *config.Config
+	store       ports.Store
+	ingest      ports.Ingestor
+	log         *slog.Logger
+	loginGuard  *loginGuard
+	app         *fiber.App
 	// pub stores the generated public article pages. It is nil when the page
 	// directory could not be opened, which disables publishing but must not
 	// keep the rest of the service from starting.
@@ -130,13 +131,18 @@ type Server struct {
 type Option func(*serverOptions)
 
 type serverOptions struct {
-	siteFS     fs.FS
-	log        *slog.Logger
-	llm        ports.LLMClient
-	passkey    *passkey.Service
-	extractor  ports.Extractor
-	enrich     ports.EnrichmentWorker
-	lemmatizer ports.Lemmatizer
+	audioTester ports.AudioTester
+	siteFS      fs.FS
+	log         *slog.Logger
+	llm         ports.LLMClient
+	passkey     *passkey.Service
+	extractor   ports.Extractor
+	enrich      ports.EnrichmentWorker
+	lemmatizer  ports.Lemmatizer
+}
+
+func WithAudioTester(tester ports.AudioTester) Option {
+	return func(o *serverOptions) { o.audioTester = tester }
 }
 
 // WithPasskeys supplies the WebAuthn relying party. Without it the passkey
@@ -195,16 +201,17 @@ func New(cfg *config.Config, st ports.Store, ing ports.Ingestor, opts ...Option)
 	}
 
 	s := &Server{
-		cfg:        cfg,
-		store:      st,
-		ingest:     ing,
-		llm:        o.llm,
-		extractor:  o.extractor,
-		enrich:     o.enrich,
-		lemmatizer: o.lemmatizer,
-		passkey:    o.passkey,
-		log:        o.log,
-		loginGuard: newLoginGuard(cfg.LoginMaxAttempts, cfg.LoginAttemptWindow, cfg.LoginLockoutDuration),
+		audioTester: o.audioTester,
+		cfg:         cfg,
+		store:       st,
+		ingest:      ing,
+		llm:         o.llm,
+		extractor:   o.extractor,
+		enrich:      o.enrich,
+		lemmatizer:  o.lemmatizer,
+		passkey:     o.passkey,
+		log:         o.log,
+		loginGuard:  newLoginGuard(cfg.LoginMaxAttempts, cfg.LoginAttemptWindow, cfg.LoginLockoutDuration),
 	}
 
 	// Public pages are an optional capability: if their directory cannot be
@@ -371,6 +378,9 @@ func (s *Server) buildApp(siteFS fs.FS) *fiber.App {
 	// is the only client-triggered LLM call in the app, and the limiter must sit
 	// LEFT of the terminal handler (see ingestRateLimiter).
 	api.Post("/translate", s.translateRateLimiter(), s.translateTerm)
+	api.Get("/audio-config", s.getAudioConfig)
+	api.Patch("/audio-config", s.updateAudioConfig)
+	api.Post("/audio-config/test", s.translateRateLimiter(), s.testAudioConfig)
 
 	api.Get("/llm-providers", s.listLLMProviders)
 	api.Post("/llm-providers", s.createLLMProvider)

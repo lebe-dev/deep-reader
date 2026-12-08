@@ -21,6 +21,7 @@ import (
 
 // fakeStore is a minimal in-memory implementation of ports.Store for tests.
 type fakeStore struct {
+	ports.Store
 	articles map[string]*model.Article // keyed by url_hash
 	byID     map[string]*model.Article // keyed by id
 	retried  []string                  // ids passed to RetryArticle

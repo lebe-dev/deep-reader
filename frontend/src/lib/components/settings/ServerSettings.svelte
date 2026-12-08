@@ -89,6 +89,17 @@
 				]
 			},
 			{
+				title: 'Audio',
+				rows: [
+					{ label: 'AUDIO_CONFIGURED', value: s.audio_configured },
+					{ label: 'YT_DLP_AVAILABLE', value: s.yt_dlp_available },
+					{ label: 'FFMPEG_AVAILABLE', value: s.ffmpeg_available },
+					{ label: 'YT_DLP_MAX_DURATION_SEC', value: s.yt_dlp_max_duration_sec },
+					{ label: 'YT_DLP_COOKIES_CONFIGURED', value: s.yt_dlp_cookies_configured },
+					{ label: 'YT_DLP_PROXY_CONFIGURED', value: s.yt_dlp_proxy_configured }
+				]
+			},
+			{
 				title: 'Ingestion',
 				rows: [
 					{ label: 'READABILITY_TIMEOUT', value: s.readability_timeout },
