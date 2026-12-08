@@ -6,6 +6,9 @@
 	import { sync } from '$lib/sync/engine';
 	import { syncStatus } from '$lib/sync/store.svelte';
 	import { ArticleCard, AddArticleDialog } from '$lib/components/library';
+	import DeleteDialog from '$lib/components/library/DeleteDialog.svelte';
+	import RawResponseDialog from '$lib/components/library/RawResponseDialog.svelte';
+	import * as Dialog from '$lib/components/ui/dialog';
 	import {
 		sortLibrary,
 		readingProgressPercent,
@@ -33,6 +36,12 @@
 	let readSet = $state<Set<string>>(new Set());
 	let progressMap = $state<Map<string, number>>(new Map());
 	let initialLoading = $state(true);
+	let deleteArticle = $state<ArticleMeta | null>(null);
+	let rawArticle = $state<ArticleMeta | null>(null);
+	let summaryArticle = $state<ArticleMeta | null>(null);
+	let deleteOpen = $state(false);
+	let rawOpen = $state(false);
+	let summaryOpen = $state(false);
 
 	onMount(() => {
 		const articlesSub = liveQuery(async () => {
@@ -224,8 +233,37 @@
 					articleHref="/article/{article.id}"
 					isRead={readSet.has(article.id)}
 					progressPercent={progressMap.get(article.id) ?? 0}
+					onDelete={(selected) => {
+						deleteArticle = selected;
+						deleteOpen = true;
+					}}
+					onRaw={(selected) => {
+						rawArticle = selected;
+						rawOpen = true;
+					}}
+					onSummary={(selected) => {
+						summaryArticle = selected;
+						summaryOpen = true;
+					}}
 				/>
 			{/each}
 		</div>
 	{/if}
 </div>
+
+{#if deleteArticle}
+	<DeleteDialog
+		bind:open={deleteOpen}
+		articleId={deleteArticle.id}
+		articleTitle={deleteArticle.title}
+	/>
+{/if}
+{#if rawArticle}
+	<RawResponseDialog bind:open={rawOpen} articleId={rawArticle.id} />
+{/if}
+<Dialog.Root bind:open={summaryOpen}>
+	<Dialog.Content class="max-w-sm">
+		<Dialog.Header><Dialog.Title>Summary</Dialog.Title></Dialog.Header>
+		<p class="text-muted-foreground text-sm leading-relaxed">{summaryArticle?.summary}</p>
+	</Dialog.Content>
+</Dialog.Root>

@@ -33,15 +33,20 @@
 
 	$effect(() => {
 		if (!content || !anchorEl) return;
+		let frame = 0;
 		function reflow() {
-			reflowTick++;
+			if (frame) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				reflowTick++;
+			});
 		}
-		// `true` to catch scrolling inside any nested scroll container too.
-		window.addEventListener('scroll', reflow, true);
+		window.addEventListener('scroll', reflow, { capture: true, passive: true });
 		window.addEventListener('resize', reflow);
 		return () => {
 			window.removeEventListener('scroll', reflow, true);
 			window.removeEventListener('resize', reflow);
+			if (frame) cancelAnimationFrame(frame);
 		};
 	});
 

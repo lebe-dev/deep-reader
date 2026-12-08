@@ -305,12 +305,13 @@ function buildInline(
 	stokens: SToken[],
 	text: string,
 	ranges: Range[],
-	spans: MarkdownSpan[]
+	spans: MarkdownSpan[],
+	position: { token: number; span: number }
 ): InlineSegment[] {
 	const out: InlineSegment[] = [];
 	ranges.forEach((range, ri) => {
 		if (ri > 0) out.push({ kind: 'gap', text: ' ', marks: [] });
-		appendRange(out, stokens, text, range, spans);
+		appendRange(out, stokens, text, range, spans, position);
 	});
 	return out;
 }
@@ -322,16 +323,15 @@ function appendRange(
 	stokens: SToken[],
 	text: string,
 	range: Range,
-	spans: MarkdownSpan[]
+	spans: MarkdownSpan[],
+	position: { token: number; span: number }
 ): void {
-	const within = spans
-		.filter((sp) => sp.start >= range.start && sp.end <= range.end)
-		.sort((a, b) => a.start - b.start);
-
 	let cursor = range.start;
-	for (const sp of within) {
+	while (position.span < spans.length && spans[position.span].start < range.start) position.span++;
+	while (position.span < spans.length && spans[position.span].end <= range.end) {
+		const sp = spans[position.span++];
 		if (sp.start < cursor) continue; // overlap guard
-		appendEmphasized(out, stokens, text, { start: cursor, end: sp.start });
+		appendEmphasized(out, stokens, text, { start: cursor, end: sp.start }, position);
 		out.push(
 			sp.kind === 'image'
 				? { kind: 'image', alt: sp.text, url: sp.url }
@@ -339,7 +339,7 @@ function appendRange(
 		);
 		cursor = sp.end;
 	}
-	appendEmphasized(out, stokens, text, { start: cursor, end: range.end });
+	appendEmphasized(out, stokens, text, { start: cursor, end: range.end }, position);
 }
 
 /** Append word + gap segments for a clean range (no image/link syntax),
@@ -348,7 +348,8 @@ function appendEmphasized(
 	out: InlineSegment[],
 	stokens: SToken[],
 	text: string,
-	range: Range
+	range: Range,
+	position: { token: number; span: number }
 ): void {
 	if (range.end <= range.start) return;
 
@@ -365,10 +366,12 @@ function appendEmphasized(
 	const marksAt = (i: number): InlineMark[] => marks[i] ?? [];
 
 	let cursor = range.start; // absolute string index
-	for (const t of stokens) {
+	while (position.token < stokens.length && stokens[position.token].end <= cursor) position.token++;
+	while (position.token < stokens.length) {
+		const t = stokens[position.token];
 		if (t.start >= range.end) break;
-		if (t.end <= cursor) continue;
-		if (t.start < cursor) continue; // token already consumed by a prior range
+		position.token++;
+		if (t.end <= cursor || t.start < cursor) continue;
 
 		if (t.start > cursor) {
 			const g = visible(cursor - range.start, t.start - range.start);
@@ -438,7 +441,9 @@ export function buildMarkdownBlocks(tokens: Token[], text: string): Block[] {
 	const lines = stripped.map((s) => s.line);
 	const depths = stripped.map((s) => s.depth);
 
-	const inline = (ranges: Range[]): InlineSegment[] => buildInline(stokens, text, ranges, spans);
+	const position = { token: 0, span: 0 };
+	const inline = (ranges: Range[]): InlineSegment[] =>
+		buildInline(stokens, text, ranges, spans, position);
 
 	const blocks: Block[] = [];
 	let i = 0;

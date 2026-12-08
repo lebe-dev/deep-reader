@@ -26,15 +26,17 @@
 	// Reading position: IntersectionObserver tracks furthest-seen word token;
 	// calls onProgress(tokenIndex) when it advances.
 
-	import { onMount, onDestroy, untrack } from 'svelte';
+	import { onMount, onDestroy } from 'svelte';
 	import type { Enrichment, Token } from '$lib/types';
 	import {
 		buildDifficultWordMap,
 		buildInteractiveIndices,
 		buildPhraseMap,
 		buildRenderSegments,
+		changedPopoverContent,
 		extractSentenceQuote,
 		findCoveringSentence,
+		popoverSelection,
 		resolveClickContent,
 		sliceText,
 		stepInteractiveIndex,
@@ -65,7 +67,11 @@
 		type VocabIndex
 	} from '$lib/vocab/overlay';
 	import ImageLightbox from './ImageLightbox.svelte';
-	import { cn } from '$lib/utils';
+
+	const TOKEN_CLASS_PLAIN = 'token rounded-sm px-[1px] transition-colors duration-100';
+	const TOKEN_CLASS_DIFFICULT = `${TOKEN_CLASS_PLAIN} underline decoration-dotted decoration-foreground/30 decoration-1 underline-offset-4`;
+	const TOKEN_CLASS_PHRASE = `${TOKEN_CLASS_PLAIN} underline decoration-solid decoration-foreground/25 decoration-1 underline-offset-4`;
+	const TOKEN_CLASS_VOCAB = `${TOKEN_CLASS_PLAIN} underline decoration-dotted decoration-foreground/20 decoration-1 underline-offset-4`;
 
 	interface Props {
 		tokens: Token[];
@@ -86,8 +92,13 @@
 		 * index, which renders exactly as before this feature existed.
 		 */
 		vocabIndex?: VocabIndex;
+		activePopover?: PopoverContent | null;
 		/** Called when word/phrase popover content changes. */
-		onWordClick: (content: PopoverContent | null, anchor: HTMLElement | null) => void;
+		onWordClick: (
+			content: PopoverContent | null,
+			anchor: HTMLElement | null,
+			refresh?: boolean
+		) => void;
 		/** Called on long-press to open the in-place word/sentence action menu. */
 		onSentenceMenu: (content: SentenceMenuContent | null, anchor: HTMLElement | null) => void;
 		/**
@@ -126,6 +137,7 @@
 		format,
 		initialPosition = 0,
 		vocabIndex = emptyVocabIndex(),
+		activePopover = null,
 		onProgress,
 		onWordClick,
 		onSentenceMenu,
@@ -180,25 +192,13 @@
 			const isVocab = vocabSet.has(token.index);
 			map.set(
 				token.index,
-				cn(
-					'token rounded-sm px-[1px] transition-colors duration-100',
-					// Quiet, theme-aware markers: a thin underline in a muted shade of the
-					// text colour rather than a bright accent, so half-underlined text
-					// still reads as prose. Dotted = difficult word, solid = phrase.
-					isDifficult &&
-						'underline decoration-dotted decoration-foreground/30 decoration-1 underline-offset-4',
-					isPhrase &&
-						!isDifficult &&
-						'underline decoration-solid decoration-foreground/25 decoration-1 underline-offset-4',
-					// The overlay marks what the LLM no longer marks, plus every
-					// inflected repeat, so density rises. One step quieter than a
-					// difficult word is what keeps a page of collected vocabulary
-					// from reading as a page of underlines (§10.3).
-					isVocab &&
-						!isDifficult &&
-						!isPhrase &&
-						'underline decoration-dotted decoration-foreground/20 decoration-1 underline-offset-4'
-				)
+				isDifficult
+					? TOKEN_CLASS_DIFFICULT
+					: isPhrase
+						? TOKEN_CLASS_PHRASE
+						: isVocab
+							? TOKEN_CLASS_VOCAB
+							: TOKEN_CLASS_PLAIN
 			);
 		}
 		return map;
@@ -262,23 +262,13 @@
 	// Highlight state
 	// ---------------------------------------------------------------------------
 
-	let highlightedPhraseRange: { start: number; end: number } | null = $state(null);
-	let highlightedWordIndex: number | null = $state(null);
-
-	// The token the open popover describes, so it can point at the panel with
-	// aria-describedby: a screen reader then reads the translation as part of the
-	// word instead of leaving it to an aria-live announcement the user may have
-	// already scrolled past.
-	let describedIndex: number | null = $state(null);
+	let clickedIndex: number | null = $state(null);
+	const selection = $derived(popoverSelection(activePopover, clickedIndex));
+	const describedIndex = $derived(selection?.describedIndex ?? null);
+	const highlightRange = $derived(selection);
 
 	// Zoomed image shown in the full-screen lightbox (null = closed).
 	let lightboxImage: { url: string; alt: string } | null = $state(null);
-
-	function clearHighlight() {
-		highlightedPhraseRange = null;
-		highlightedWordIndex = null;
-		describedIndex = null;
-	}
 
 	// ---------------------------------------------------------------------------
 	// Copying a comment, or a link out of one
@@ -349,6 +339,43 @@
 		activeIndex ??
 			stepInteractiveIndex(interactiveIndices, initialPosition > 0 ? initialPosition - 1 : null, 1)
 	);
+	let previousRoving: number | null = null;
+	$effect(() => {
+		const next = rovingIndex;
+		if (previousRoving !== null && previousRoving !== next)
+			tokenEls.get(previousRoving)?.setAttribute('tabindex', '-1');
+		if (next !== null) tokenEls.get(next)?.setAttribute('tabindex', '0');
+		previousRoving = next;
+	});
+
+	let previousRange: { start: number; end: number } | null = null;
+	let previousDescribed: number | null = null;
+	let previousPhraseAnchor: number | null = null;
+	$effect(() => {
+		const next = phraseAnchor;
+		if (previousPhraseAnchor !== null)
+			tokenEls.get(previousPhraseAnchor)?.removeAttribute('data-phrase-anchor');
+		if (next !== null) tokenEls.get(next)?.setAttribute('data-phrase-anchor', 'true');
+		previousPhraseAnchor = next;
+	});
+	$effect(() => {
+		const next = highlightRange;
+		const described = describedIndex;
+		if (previousRange) {
+			for (let i = previousRange.start; i <= previousRange.end; i++)
+				tokenEls.get(i)?.removeAttribute('data-active');
+		}
+		if (previousDescribed !== null)
+			tokenEls.get(previousDescribed)?.removeAttribute('aria-describedby');
+		if (next) {
+			for (let i = next.start; i <= next.end; i++)
+				tokenEls.get(i)?.setAttribute('data-active', 'true');
+		}
+		if (described !== null)
+			tokenEls.get(described)?.setAttribute('aria-describedby', WORD_POPOVER_ID);
+		previousRange = next;
+		previousDescribed = described;
+	});
 
 	function moveFocus(from: number, direction: 1 | -1) {
 		const next = stepInteractiveIndex(interactiveIndices, from, direction);
@@ -369,10 +396,10 @@
 	let furthestSeen = $state(initialPosition);
 	let observer: IntersectionObserver | undefined;
 
-	/** Svelte action: registers the span in tokenEls and observes it. */
+	/** Register a token span and observe sampled progress checkpoints. */
 	function track(el: HTMLElement, index: number) {
 		tokenEls.set(index, el);
-		observer?.observe(el);
+		if (index === 0 || index === tokens.length - 1 || index % 20 === 0) observer?.observe(el);
 		return {
 			destroy() {
 				observer?.unobserve(el);
@@ -416,8 +443,8 @@
 		);
 
 		// Observe already-registered elements (mounted before observer created).
-		for (const [, el] of tokenEls) {
-			observer.observe(el);
+		for (const [index, el] of tokenEls) {
+			if (index === 0 || index === tokens.length - 1 || index % 20 === 0) observer.observe(el);
 		}
 	});
 
@@ -496,20 +523,10 @@
 		// Plain words (no difficult-word / phrase enrichment) are inert on click —
 		// sentence translation is reachable only via the long-press action menu.
 		if (!result) {
-			clearHighlight();
 			onWordClick(null, null);
 			return;
 		}
-
-		if (result.kind === 'phrase') {
-			highlightedPhraseRange = { start: result.startIndex, end: result.endIndex };
-			highlightedWordIndex = null;
-		} else {
-			highlightedWordIndex = tokenIndex;
-			highlightedPhraseRange = null;
-		}
-		describedIndex = tokenIndex;
-
+		clickedIndex = tokenIndex;
 		onWordClick(result, anchor);
 	}
 
@@ -524,13 +541,19 @@
 		const current = vocabIndex;
 		if (current === renderedVocabIndex) return;
 		renderedVocabIndex = current;
-		const index = untrack(() => describedIndex);
-		if (index === null) return;
+		const opened = activePopover;
+		const index = describedIndex;
+		if (opened === null || index === null) return;
+		const updated = changedPopoverContent(
+			opened,
+			resolveClickContent(index, tokens, originalText, difficultWordMap, phraseMap, current)
+		);
+		if (!updated) return;
 		const el = tokenEls.get(index);
-		if (el) openWordPanel(el, index);
+		if (el) onWordClick(updated, el, true);
 	});
 
-	function handleWordClick(event: MouseEvent | TouchEvent, tokenIndex: number) {
+	function handleWordClick(anchor: HTMLElement, tokenIndex: number) {
 		// Swallow the synthetic click that trails a long-press so it doesn't open
 		// the sentence sheet over the action menu.
 		if (longPressFired) {
@@ -547,12 +570,10 @@
 		// Keep the keyboard's tab stop where the pointer last worked, so switching
 		// between mouse and keyboard resumes in the same place.
 		activeIndex = tokenIndex;
-		openWordPanel(event.currentTarget as HTMLElement, tokenIndex);
+		openWordPanel(anchor, tokenIndex);
 	}
 
-	function handleTokenKeydown(event: KeyboardEvent, tokenIndex: number) {
-		const anchor = event.currentTarget as HTMLElement;
-
+	function handleTokenKeydown(event: KeyboardEvent, tokenIndex: number, anchor: HTMLElement) {
 		switch (event.key) {
 			case 'Enter':
 			case ' ':
@@ -579,7 +600,6 @@
 					onPhraseSelect?.(null);
 					return;
 				}
-				clearHighlight();
 				onWordClick(null, null);
 				onSentenceMenu(null, null);
 				return;
@@ -596,7 +616,7 @@
 	}
 
 	// Touch: short tap = click, long press = the action menu.
-	function handleTouchStart(event: TouchEvent, tokenIndex: number) {
+	function handleTouchStart(tokenIndex: number, anchor: HTMLElement) {
 		// While a phrase is being picked every token means "end the phrase here";
 		// opening the menu on top of that would offer a second, contradictory
 		// answer to the same press.
@@ -604,21 +624,16 @@
 		clearLongPress();
 		longPressFired = false;
 		// Capture the anchor now; currentTarget is null once the timer fires.
-		const anchor = event.currentTarget as HTMLElement;
 		longPressTimer = setTimeout(() => {
 			longPressTimer = undefined;
 			longPressFired = true;
-			clearHighlight();
 			onWordClick(null, null);
 			showSentenceMenuForToken(tokenIndex, anchor);
 		}, LONG_PRESS_MS);
 	}
 
-	function handleTouchEnd(event: TouchEvent, tokenIndex: number) {
-		if (longPressTimer !== undefined) {
-			clearLongPress();
-			handleWordClick(event, tokenIndex);
-		}
+	function handleTouchEnd() {
+		clearLongPress();
 	}
 
 	function handleTouchMove() {
@@ -629,13 +644,11 @@
 	// Right-click (desktop) — pointer counterpart of the touch long-press.
 	// ---------------------------------------------------------------------------
 
-	function handleContextMenu(event: MouseEvent, tokenIndex: number) {
+	function handleContextMenu(event: MouseEvent, tokenIndex: number, anchor: HTMLElement) {
 		// Suppress the native context menu and open our action menu, anchored to
 		// the right-clicked token (mirrors long-press positioning).
 		event.preventDefault();
 		if (phraseSelecting) return;
-		const anchor = event.currentTarget as HTMLElement;
-		clearHighlight();
 		onWordClick(null, null);
 		showSentenceMenuForToken(tokenIndex, anchor);
 	}
@@ -645,19 +658,40 @@
 	// ---------------------------------------------------------------------------
 
 	function tokenClass(index: number): string {
-		const base = baseTokenClass.get(index) ?? 'token rounded-sm px-[1px]';
-		// The anchor of a phrase being picked stays lit until the range closes, so
-		// the user can see where the selection started while scrolling to its end.
-		if (phraseAnchor === index) return `${base} token-active rounded`;
-		const isHighlightedPhrase =
-			highlightedPhraseRange !== null &&
-			index >= highlightedPhraseRange.start &&
-			index <= highlightedPhraseRange.end;
-		const isHighlightedWord = highlightedWordIndex === index;
+		return baseTokenClass.get(index) ?? TOKEN_CLASS_PLAIN;
+	}
 
-		// Cheap string append in the hot path — no tailwind-merge per click.
-		// token-active carries the accent as ink; see the note on --reader-accent.
-		return isHighlightedPhrase || isHighlightedWord ? `${base} token-active rounded` : base;
+	function tokenTarget(target: EventTarget | null): HTMLElement | null {
+		const element =
+			target instanceof Element ? target : target instanceof Node ? target.parentElement : null;
+		const token = element?.closest('.token');
+		return token instanceof HTMLElement ? token : null;
+	}
+
+	function delegatedClick(event: MouseEvent) {
+		const token = tokenTarget(event.target);
+		if (token) handleWordClick(token, Number(token.dataset.index));
+	}
+
+	function delegatedKeydown(event: KeyboardEvent) {
+		const token = tokenTarget(event.target);
+		if (token && token.getAttribute('role') === 'button')
+			handleTokenKeydown(event, Number(token.dataset.index), token);
+	}
+
+	function delegatedFocus(event: FocusEvent) {
+		const token = tokenTarget(event.target);
+		if (token && token.getAttribute('role') === 'button') activeIndex = Number(token.dataset.index);
+	}
+
+	function delegatedContextMenu(event: MouseEvent) {
+		const token = tokenTarget(event.target);
+		if (token) handleContextMenu(event, Number(token.dataset.index), token);
+	}
+
+	function delegatedTouchStart(event: TouchEvent) {
+		const token = tokenTarget(event.target);
+		if (token) handleTouchStart(Number(token.dataset.index), token);
 	}
 </script>
 
@@ -668,8 +702,7 @@
 {#snippet wordSpan(index: number, text: string, extra: string)}
 	{@const clickable = clickableSet.has(index) || phraseSelecting}
 	<!-- svelte-ignore a11y_click_events_have_key_events -->
-	<!-- svelte-ignore a11y_no_static_element_interactions -->
-	<!-- svelte-ignore a11y_no_noninteractive_element_interactions -->
+	<!-- svelte-ignore a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
 	<!-- a11y_no_noninteractive_tabindex: role and tabindex are set from the SAME
 		 `clickable` flag, so a token is never focusable without also being a
 		 button — the compiler just cannot see that through the expression. -->
@@ -679,15 +712,7 @@
 		data-index={index}
 		class="{tokenClass(index)}{extra}"
 		role={clickable ? 'button' : undefined}
-		tabindex={clickable ? (index === rovingIndex ? 0 : -1) : undefined}
-		aria-describedby={index === describedIndex ? WORD_POPOVER_ID : undefined}
-		onclick={(e) => handleWordClick(e, index)}
-		onkeydown={clickable ? (e) => handleTokenKeydown(e, index) : undefined}
-		onfocus={clickable ? () => (activeIndex = index) : undefined}
-		oncontextmenu={(e) => handleContextMenu(e, index)}
-		ontouchstart={(e) => handleTouchStart(e, index)}
-		ontouchend={(e) => handleTouchEnd(e, index)}
-		ontouchmove={handleTouchMove}>{text}</span
+		tabindex={clickable ? -1 : undefined}>{text}</span
 	>
 {/snippet}
 
@@ -850,11 +875,31 @@
 	<!-- No role="document" here: that role only means anything inside a
 		 role="application" subtree, and on a plain container some screen readers
 		 announce a nesting the reader does not have. -->
-	<div class="reader-content reader-markdown">
+	<!-- svelte-ignore a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
+	<div
+		class="reader-content reader-markdown"
+		onclick={delegatedClick}
+		onkeydown={delegatedKeydown}
+		onfocusin={delegatedFocus}
+		oncontextmenu={delegatedContextMenu}
+		ontouchstart={delegatedTouchStart}
+		ontouchend={handleTouchEnd}
+		ontouchmove={handleTouchMove}
+	>
 		{@render blockNodes(blockTree)}
 	</div>
 {:else}
-	<div class="reader-content">
+	<!-- svelte-ignore a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
+	<div
+		class="reader-content"
+		onclick={delegatedClick}
+		onkeydown={delegatedKeydown}
+		onfocusin={delegatedFocus}
+		oncontextmenu={delegatedContextMenu}
+		ontouchstart={delegatedTouchStart}
+		ontouchend={handleTouchEnd}
+		ontouchmove={handleTouchMove}
+	>
 		{#each segments as segment, i (i)}
 			{#if segment.kind === 'word'}
 				{@render wordSpan(segment.index, segment.text, '')}
@@ -896,7 +941,8 @@
 	/* The word whose panel is open. --reader-accent rather than --primary: the
 	   latter is tuned as a button fill and only reaches 3.4:1 as text on the dark
 	   background, under the 4.5:1 body text needs. */
-	:global(.token-active) {
+	:global(.token[data-active='true']),
+	:global(.token[data-phrase-anchor='true']) {
 		background-color: color-mix(in oklab, var(--reader-accent) 15%, transparent);
 		color: var(--reader-accent);
 	}

@@ -48,7 +48,11 @@
 	import { triggerSync } from '$lib/sync/engine';
 	import { syncStatus } from '$lib/sync/store.svelte';
 	import { savedTermMessage } from '$lib/vocab/pending';
-	import { refreshVocab, vocabIndex as currentVocabIndex } from '$lib/vocab/store.svelte';
+	import {
+		applyLocalCapture,
+		refreshVocab,
+		vocabIndex as currentVocabIndex
+	} from '$lib/vocab/store.svelte';
 	import { emptyVocabIndex } from '$lib/vocab/overlay';
 	import { readerFont, getReaderFontCss } from '$lib/reader-font.svelte';
 	import { readerWidth, getReaderWidthRem } from '$lib/reader-width.svelte';
@@ -490,7 +494,11 @@
 	// Popover / sheet handlers
 	// ---------------------------------------------------------------------------
 
-	function handleWordClick(content: PopoverContent | null, anchor: HTMLElement | null) {
+	function handleWordClick(
+		content: PopoverContent | null,
+		anchor: HTMLElement | null,
+		refresh = false
+	) {
 		// Close the sentence sheet / menu when opening a word popover.
 		if (content !== null) {
 			sentenceContent = null;
@@ -500,7 +508,7 @@
 			// never break the popover the user is looking at. Taps on overlay words
 			// are captured too — re-encountering a known word is exactly the signal
 			// the count measures.
-			if (payload && currentId) {
+			if (!refresh && payload && currentId) {
 				void captureLookup({
 					articleId: currentId,
 					articleTitle: meta?.title ?? '',
@@ -509,10 +517,8 @@
 					originalText: payload.original_text,
 					enrichment,
 					targetLang
-				}).then((event) => {
-					// Refresh the shared snapshot so the word's other occurrences in
-					// this article light up at once.
-					if (event) void refreshVocab().then(() => vocabVersion++);
+				}).then(async (event) => {
+					if (event && (await applyLocalCapture(event))) vocabVersion++;
 				});
 			}
 		}
@@ -606,9 +612,8 @@
 			toast.error('Could not save that.');
 			return;
 		}
-		await refreshVocab();
-		vocabVersion++;
 		if (result.status === 'duplicate') return;
+		if (await applyLocalCapture(result.event)) vocabVersion++;
 
 		// The save itself is already durable at this point — it went to the outbox
 		// before any network was involved — so the toast leads with that and only
@@ -695,6 +700,7 @@
 		// Drop any progress-save still pending for the outgoing article before
 		// currentId flips, so it can never be misattributed to the new one.
 		cancelPendingProgress();
+		closeWordPopover();
 		currentId = id;
 		stopPolling();
 		reEnrichMode = undefined;
@@ -1060,6 +1066,7 @@
 				format={payload.content_format}
 				initialPosition={progress?.position ?? 0}
 				vocabIndex={readerVocabIndex}
+				activePopover={wordContent}
 				onProgress={handleProgress}
 				onWordClick={handleWordClick}
 				onSentenceMenu={handleSentenceMenu}

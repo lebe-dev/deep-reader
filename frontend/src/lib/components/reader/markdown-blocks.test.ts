@@ -49,6 +49,27 @@ function words(inline: InlineSegment[]): { text: string; index: number; marks: s
 }
 
 describe('buildMarkdownBlocks', () => {
+	it('keeps thousands of tokens in order across hundreds of blocks', () => {
+		const lines = Array.from({ length: 400 }, (_, i) => `word${i} alpha beta gamma delta`);
+		const text = lines.join('\n\n');
+		const tokens: Token[] = [];
+		for (const match of text.matchAll(/[a-z]+\d*/g)) {
+			tokens.push({
+				index: tokens.length,
+				text: match[0],
+				start: match.index,
+				end: match.index + match[0].length
+			});
+		}
+		const started = performance.now();
+		const blocks = buildMarkdownBlocks(tokens, text);
+		const indices = blocks.flatMap((block) =>
+			block.kind === 'paragraph' ? words(block.inline).map((word) => word.index) : []
+		);
+		expect(indices).toEqual(tokens.map((token) => token.index));
+		expect(performance.now() - started).toBeLessThan(1000);
+	});
+
 	it('parses an ATX heading and keeps words as interactive tokens', () => {
 		const blocks = build('# Hello World\n\nA paragraph.');
 		expect(blocks[0]).toMatchObject({ kind: 'heading', level: 1 });

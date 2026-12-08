@@ -29,6 +29,7 @@ export interface VocabIndex {
 	wordSurfaces: Map<string, VocabEntry>;
 	/** First lemma of a phrase → candidate entries, longest sequence first. */
 	phrases: Map<string, PhraseCandidate[]>;
+	maxPhraseLen: number;
 }
 
 /** A phrase entry pre-split into the lemma sequence the matcher compares. */
@@ -47,7 +48,7 @@ export interface PhraseMatch {
 
 /** An empty index — what the reader uses when the overlay is off. */
 export function emptyVocabIndex(): VocabIndex {
-	return { words: new Map(), wordSurfaces: new Map(), phrases: new Map() };
+	return { words: new Map(), wordSurfaces: new Map(), phrases: new Map(), maxPhraseLen: 0 };
 }
 
 /**
@@ -63,6 +64,7 @@ export function buildVocabIndex(entries: VocabEntry[]): VocabIndex {
 		if (entry.kind === 'phrase') {
 			const lemmas = phraseLemmasOf(entry);
 			if (lemmas.length === 0) continue;
+			index.maxPhraseLen = Math.max(index.maxPhraseLen, lemmas.length);
 			const head = lemmas[0];
 			const bucket = index.phrases.get(head) ?? [];
 			bucket.push({ entry, lemmas });
@@ -119,13 +121,8 @@ export function matchPhraseAt(
 ): PhraseMatch | undefined {
 	if (index.phrases.size === 0) return undefined;
 
-	let longest = 0;
-	for (const bucket of index.phrases.values()) {
-		if (bucket.length > 0) longest = Math.max(longest, bucket[0].lemmas.length);
-	}
-
 	// A phrase covering tokenIndex can start at most `longest - 1` tokens before it.
-	for (let start = tokenIndex; start >= Math.max(0, tokenIndex - longest + 1); start--) {
+	for (let start = tokenIndex; start >= Math.max(0, tokenIndex - index.maxPhraseLen + 1); start--) {
 		const head = normalize(lemmaOf(tokens[start]));
 		const candidates = index.phrases.get(head);
 		if (!candidates) continue;

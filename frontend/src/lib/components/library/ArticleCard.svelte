@@ -2,10 +2,7 @@
 	import { Badge } from '$lib/components/ui/badge';
 	import { Button } from '$lib/components/ui/button';
 	import * as DropdownMenu from '$lib/components/ui/dropdown-menu';
-	import * as Dialog from '$lib/components/ui/dialog';
 	import type { ArticleMeta } from '$lib/types';
-	import DeleteDialog from '$lib/components/library/DeleteDialog.svelte';
-	import RawResponseDialog from '$lib/components/library/RawResponseDialog.svelte';
 	import { enqueueRetry, enqueuePin, enqueueSetRead, enqueueResetProgress } from '$lib/sync/engine';
 	import { isVideo, isDiscussion } from '$lib/components/library/library-utils';
 	import { toast } from 'svelte-sonner';
@@ -30,13 +27,20 @@
 		isRead?: boolean;
 		/** Reading-progress percentage [0,100]; 0 hides the progress bar. */
 		progressPercent?: number;
+		onDelete: (article: ArticleMeta) => void;
+		onRaw: (article: ArticleMeta) => void;
+		onSummary: (article: ArticleMeta) => void;
 	}
 
-	let { article, articleHref, isRead = false, progressPercent = 0 }: Props = $props();
-
-	let deleteOpen = $state(false);
-	let rawOpen = $state(false);
-	let summaryOpen = $state(false);
+	let {
+		article,
+		articleHref,
+		isRead = false,
+		progressPercent = 0,
+		onDelete,
+		onRaw,
+		onSummary
+	}: Props = $props();
 
 	const isFailed = $derived(
 		article.status === 'fetch_failed' ||
@@ -238,14 +242,14 @@
 						{/if}
 					{/if}
 					{#if article.summary}
-						<DropdownMenu.Item onclick={() => (summaryOpen = true)} class="gap-2">
+						<DropdownMenu.Item onclick={() => onSummary(article)} class="gap-2">
 							<AlignLeftIcon class="size-4" />
 							Summary
 						</DropdownMenu.Item>
 					{/if}
 					<DropdownMenu.Separator />
 					<DropdownMenu.Item
-						onclick={() => (deleteOpen = true)}
+						onclick={() => onDelete(article)}
 						class="text-destructive focus:text-destructive gap-2"
 					>
 						<TrashIcon class="size-4" />
@@ -345,7 +349,7 @@
 						variant="ghost"
 						onclick={(e: MouseEvent) => {
 							e.stopPropagation();
-							rawOpen = true;
+							onRaw(article);
 						}}
 						class="h-6 text-xs"
 						title="View the raw LLM response"
@@ -378,23 +382,6 @@
 		</div>
 	{/if}
 </div>
-
-<DeleteDialog bind:open={deleteOpen} articleId={article.id} articleTitle={article.title} />
-
-{#if canViewRaw}
-	<RawResponseDialog bind:open={rawOpen} articleId={article.id} />
-{/if}
-
-{#if article.summary}
-	<Dialog.Root bind:open={summaryOpen}>
-		<Dialog.Content class="max-w-sm">
-			<Dialog.Header>
-				<Dialog.Title>Summary</Dialog.Title>
-			</Dialog.Header>
-			<p class="text-muted-foreground text-sm leading-relaxed">{article.summary}</p>
-		</Dialog.Content>
-	</Dialog.Root>
-{/if}
 
 <style>
 	.card-processing {

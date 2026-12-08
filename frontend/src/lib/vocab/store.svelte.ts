@@ -10,7 +10,7 @@
 import { browser } from '$app/environment';
 import { db } from '$lib/db';
 import { captureError } from '$lib/sentry';
-import type { VocabEntry } from '$lib/types';
+import type { LookupEvent, VocabEntry } from '$lib/types';
 import { buildVocabIndex, emptyVocabIndex, type VocabIndex } from './overlay';
 import { onVocabChanged } from './changes';
 
@@ -49,9 +49,21 @@ export function vocabIndex(): VocabIndex {
 	return cachedIndex;
 }
 
+/** Update the in-memory snapshot after a local capture without scanning Dexie. */
+export async function applyLocalCapture(event: LookupEvent): Promise<boolean> {
+	const pending = new Map(vocabStore.pending);
+	pending.set(event.entry_key, (pending.get(event.entry_key) ?? 0) + 1);
+	vocabStore.pending = pending;
+	if (vocabStore.entries.some((entry) => entry.entry_key === event.entry_key)) return false;
+	const entry = await db.vocab_entries.get(event.entry_key);
+	if (!entry || entry.deleted_at) return false;
+	vocabStore.entries = [...vocabStore.entries, entry];
+	return true;
+}
+
 /**
- * Reload the snapshot from Dexie. Called after a pull, after each capture, and
- * on reader/`/words` mount. Failures are reported but never thrown: a missing
+ * Reload the snapshot from Dexie after a pull and on reader/`/words` mount.
+ * Failures are reported but never thrown: a missing
  * overlay is a degraded reader, not a broken one.
  */
 export async function refreshVocab(): Promise<void> {

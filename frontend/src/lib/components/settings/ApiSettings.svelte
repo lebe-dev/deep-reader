@@ -382,11 +382,12 @@
 		<Card.Content class="space-y-4">
 			<div class="space-y-1.5">
 				<Label>Endpoint URL</Label>
-				<div class="flex items-center gap-2">
-					<code class="bg-muted flex-1 truncate rounded-md border px-3 py-2 text-xs">
+				<div class="flex min-w-0 items-center gap-2">
+					<code class="bg-muted min-w-0 flex-1 truncate rounded-md border px-3 py-2 text-xs">
 						{mcpEndpoint}
 					</code>
 					<Button
+						class="shrink-0"
 						variant="outline"
 						size="icon"
 						aria-label="Copy MCP endpoint URL"
@@ -488,16 +489,16 @@
 		if (!v) revealToken = undefined;
 	}}
 >
-	<Dialog.Content class="max-w-md">
+	<Dialog.Content class="max-w-md grid-cols-[minmax(0,1fr)]">
 		<Dialog.Header>
-			<Dialog.Title>Token created: {revealName}</Dialog.Title>
+			<Dialog.Title class="break-words">Token created: {revealName}</Dialog.Title>
 			<Dialog.Description>
 				Copy your new personal API token now. For security reasons, it cannot be viewed again after
 				you close this dialog.
 			</Dialog.Description>
 		</Dialog.Header>
 
-		<div class="space-y-3 py-2">
+		<div class="min-w-0 space-y-3 py-2">
 			<Alert.Root variant="destructive">
 				<TriangleAlertIcon />
 				<Alert.Title>Save this token now</Alert.Title>
@@ -506,13 +507,14 @@
 				</Alert.Description>
 			</Alert.Root>
 
-			<div class="flex items-center gap-2">
+			<div class="flex min-w-0 items-start gap-2">
 				<code
-					class="bg-muted flex-1 overflow-x-auto rounded-md border px-3 py-2 text-xs select-all"
+					class="bg-muted min-w-0 flex-1 break-all rounded-md border px-3 py-2 font-mono text-xs select-all"
 				>
 					{revealToken}
 				</code>
 				<Button
+					class="shrink-0"
 					variant="outline"
 					size="icon"
 					aria-label="Copy API token"

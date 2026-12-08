@@ -73,8 +73,7 @@ export function buildPhraseMap(enrichment: Enrichment): PhraseMap {
  * Token `start`/`end` are *byte* offsets into the UTF-8 encoding of
  * originalText (Go semantics), which do NOT match JS string (UTF-16) indices
  * once the text contains any non-ASCII character (e.g. typographic ' or —).
- * Slicing the encoded byte array and decoding back is the only correct way to
- * map those offsets to a substring.
+ * A cached byte-to-UTF-16 map converts those offsets for string slicing.
  */
 export function sliceText(
 	tokens: Token[],
@@ -86,8 +85,8 @@ export function sliceText(
 	const first = tokens[startIdx];
 	const last = tokens[endIdx];
 	if (!first || !last) return '';
-	const bytes = new TextEncoder().encode(originalText);
-	return new TextDecoder().decode(bytes.subarray(first.start, last.end));
+	const offsets = buildByteToStrMap(originalText);
+	return originalText.slice(offsets[first.start], offsets[last.end]);
 }
 
 // ---------------------------------------------------------------------------
@@ -144,7 +143,11 @@ function utf8Len(cp: number): number {
  * The returned array has length byteCount + 1 (the final entry maps the
  * exclusive end offset to text.length).
  */
+let cachedText: string | undefined;
+let cachedMap: number[] = [];
+
 export function buildByteToStrMap(text: string): number[] {
+	if (text === cachedText) return cachedMap;
 	const map: number[] = [];
 	let byte = 0;
 	for (let s = 0; s < text.length; ) {
@@ -156,6 +159,8 @@ export function buildByteToStrMap(text: string): number[] {
 		s += utf16;
 	}
 	map[byte] = text.length;
+	cachedText = text;
+	cachedMap = map;
 	return map;
 }
 
@@ -292,14 +297,14 @@ export function extractSentenceQuote(
 	const target = tokens[tokenIndex];
 	if (!target) return '';
 
-	const bytes = new TextEncoder().encode(originalText);
-	const decoder = new TextDecoder();
+	const offsets = buildByteToStrMap(originalText);
+	const gapText = (start: number, end: number) => originalText.slice(offsets[start], offsets[end]);
 
 	let startIdx = tokenIndex;
 	while (startIdx > 0 && tokenIndex - startIdx < MAX_FALLBACK_QUOTE_TOKENS) {
 		const prev = tokens[startIdx - 1];
 		const cur = tokens[startIdx];
-		const gap = decoder.decode(bytes.subarray(prev.end, cur.start));
+		const gap = gapText(prev.end, cur.start);
 		if (gap.includes('\n') || /[.!?]/.test(gap)) break;
 		startIdx--;
 	}
@@ -308,22 +313,20 @@ export function extractSentenceQuote(
 	while (endIdx < tokens.length - 1 && endIdx - tokenIndex < MAX_FALLBACK_QUOTE_TOKENS) {
 		const cur = tokens[endIdx];
 		const next = tokens[endIdx + 1];
-		const gap = decoder.decode(bytes.subarray(cur.end, next.start));
+		const gap = gapText(cur.end, next.start);
 		if (gap.includes('\n') || /[.!?]/.test(gap)) break;
 		endIdx++;
 	}
 
-	let endByte = tokens[endIdx].end;
-	const tail = decoder.decode(bytes.subarray(endByte, Math.min(bytes.length, endByte + 6)));
+	const endByte = tokens[endIdx].end;
+	const tail = originalText.slice(
+		offsets[endByte],
+		offsets[Math.min(offsets.length - 1, endByte + 6)]
+	);
 	const punctMatch = tail.match(/^[.!?"')\]”’]+/);
-	if (punctMatch) {
-		endByte += new TextEncoder().encode(punctMatch[0]).length;
-	}
+	const endStr = offsets[endByte] + (punctMatch?.[0].length ?? 0);
 
-	return decoder
-		.decode(bytes.subarray(tokens[startIdx].start, endByte))
-		.replace(/\s+/g, ' ')
-		.trim();
+	return originalText.slice(offsets[tokens[startIdx].start], endStr).replace(/\s+/g, ' ').trim();
 }
 
 // ---------------------------------------------------------------------------
@@ -428,6 +431,24 @@ export interface SentenceMenuContent {
 }
 
 export type PopoverContent = WordPopoverContent | PhrasePopoverContent;
+
+export function popoverSelection(
+	content: PopoverContent | null,
+	clickedIndex: number | null
+): { start: number; end: number; describedIndex: number | null } | null {
+	if (!content) return null;
+	return content.kind === 'phrase'
+		? { start: content.startIndex, end: content.endIndex, describedIndex: clickedIndex }
+		: { start: content.tokenIndex, end: content.tokenIndex, describedIndex: clickedIndex };
+}
+
+export function changedPopoverContent(
+	open: PopoverContent | null,
+	resolved: PopoverContent | null
+): PopoverContent | null {
+	if (!open || !resolved || JSON.stringify(open) === JSON.stringify(resolved)) return null;
+	return resolved;
+}
 
 /**
  * Determine what to show when the user clicks/taps a word token at `tokenIndex`.
