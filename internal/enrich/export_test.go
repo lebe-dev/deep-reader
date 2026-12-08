@@ -48,14 +48,27 @@ func ExpandSpansToSentences(text string, tokens []model.Token, spans []model.Spa
 // SanitizeEnrichment exposes the unexported sanitizeEnrichment for unit tests,
 // with an empty vocabulary (nothing is filtered as already-known).
 func SanitizeEnrichment(e model.Enrichment, tokens []model.Token) model.Enrichment {
-	return sanitizeEnrichment(e, tokens, knownFilter{}, slog.Default())
+	clean, _ := sanitizeEnrichment(e, tokens, nil, knownFilter{})
+	return clean
 }
 
 // SanitizeEnrichmentKnowing is SanitizeEnrichment with the user's collected
 // vocabulary in force, for testing the §9.3 post-filter.
 func SanitizeEnrichmentKnowing(e model.Enrichment, tokens []model.Token, entries []model.VocabEntry, targetLang string) model.Enrichment {
 	filter := knownFilter{known: buildKnownVocabulary(entries), targetLang: targetLang}
-	return sanitizeEnrichment(e, tokens, filter, slog.Default())
+	clean, _ := sanitizeEnrichment(e, tokens, nil, filter)
+	return clean
+}
+
+// SanitizeEnrichmentWithReport exposes chunk sanitization to black-box tests.
+func SanitizeEnrichmentWithReport(e model.Enrichment, tokens []model.Token, spans []model.Span, entries []model.VocabEntry, targetLang string) (model.Enrichment, sanitizeReport) {
+	filter := knownFilter{known: buildKnownVocabulary(entries), targetLang: targetLang}
+	return sanitizeEnrichment(e, tokens, spans, filter)
+}
+
+// LogSanitizeReport exposes diagnostic severity to black-box tests.
+func LogSanitizeReport(log *slog.Logger, report sanitizeReport, tokenCount, inputSentences int) {
+	logSanitizeReport(log, "enrich: dropped invalid annotations", report, tokenCount, inputSentences)
 }
 
 // NarrowKnownTerms exposes the prompt-narrowing step for unit tests.

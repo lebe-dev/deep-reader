@@ -37,6 +37,13 @@ import ru.tinyops.deepreader.di.PlainOkHttpClient
 /** A decoded answer together with the provider usage and the model that produced it. */
 data class CompletionResult<T>(val value: T, val usage: ChatUsage, val model: String)
 
+internal fun modelSupportsTemperature(modelId: String): Boolean {
+    val normalized = modelId.trim().lowercase().substringAfterLast('/')
+    return listOf("gpt-5", "gpt-6", "o1", "o3", "o4").none { family ->
+        normalized == family || normalized.startsWith("$family-")
+    }
+}
+
 /**
  * Failure of one completion.
  *
@@ -229,7 +236,9 @@ class ChatCompletionsClient @Inject constructor(
             model = model,
             messages = turns.map { ChatMessageDto(role = it.role, content = it.content) },
             stream = true,
-            temperature = CHAT_TEMPERATURE.takeUnless { isTemperatureUnsupported(connection, model) }
+            temperature = CHAT_TEMPERATURE.takeUnless {
+                !modelSupportsTemperature(model) || isTemperatureUnsupported(connection, model)
+            }
         )
         return streamWithFieldRetries(connection, request, onDelta)
     }
@@ -285,7 +294,7 @@ class ChatCompletionsClient @Inject constructor(
                 isReasoningUnsupported(connection, request.model)
             },
             temperature = request.temperature.takeUnless {
-                isTemperatureUnsupported(connection, request.model)
+                !modelSupportsTemperature(request.model) || isTemperatureUnsupported(connection, request.model)
             }
         )
         while (true) {
@@ -500,7 +509,7 @@ class ChatCompletionsClient @Inject constructor(
                 isReasoningUnsupported(connection, request.model)
             },
             temperature = request.temperature.takeUnless {
-                isTemperatureUnsupported(connection, request.model)
+                !modelSupportsTemperature(request.model) || isTemperatureUnsupported(connection, request.model)
             }
         )
         while (true) {

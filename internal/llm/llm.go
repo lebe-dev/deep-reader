@@ -935,6 +935,42 @@ func (c *Client) do(ctx context.Context, cn conn, req chatRequest) (*model.Enric
 // Remembering the decision matters because enrichment fans out into many chunk
 // calls: a later call omits the field up front instead of failing first.
 func (c *Client) postChat(ctx context.Context, cn conn, req chatRequest) (string, ports.Usage, error) {
+	c.prepareRequest(cn, &req)
+	for {
+		content, usage, err := c.postChatOnce(ctx, cn, req)
+		if err == nil {
+			return content, usage, nil
+		}
+		if req.ReasoningEffort != "" && isReasoningUnsupported(err) {
+			slog.Warn("llm: model rejected reasoning effort, retrying without it", "model", req.Model, "reasoning_effort", req.ReasoningEffort, "err", err)
+			c.markReasoningUnsupported(cn, req.Model)
+			req.ReasoningEffort = ""
+			continue
+		}
+		if req.Temperature != nil && isTemperatureUnsupported(err) {
+			slog.Info("llm: model rejected temperature, retrying without it", "model", req.Model, "temperature", *req.Temperature, "err", err)
+			c.markTemperatureUnsupported(cn, req.Model)
+			req.Temperature = nil
+			continue
+		}
+		return content, usage, err
+	}
+}
+
+func modelSupportsTemperature(modelID string) bool {
+	modelID = strings.ToLower(strings.TrimSpace(modelID))
+	if i := strings.LastIndexByte(modelID, '/'); i >= 0 {
+		modelID = modelID[i+1:]
+	}
+	for _, family := range []string{"gpt-5", "gpt-6", "o1", "o3", "o4"} {
+		if modelID == family || strings.HasPrefix(modelID, family+"-") {
+			return false
+		}
+	}
+	return true
+}
+
+func (c *Client) prepareRequest(cn conn, req *chatRequest) {
 	if cn.reasoningEffort != "" {
 		if c.reasoningUnsupported(cn, req.Model) {
 			req.ReasoningEffort = ""
@@ -942,36 +978,8 @@ func (c *Client) postChat(ctx context.Context, cn conn, req chatRequest) (string
 			req.ReasoningEffort = cn.reasoningEffort
 		}
 	}
-	if req.Temperature != nil && c.temperatureUnsupported(cn, req.Model) {
+	if !modelSupportsTemperature(req.Model) || c.temperatureUnsupported(cn, req.Model) {
 		req.Temperature = nil
-	}
-
-	for {
-		content, usage, err := c.postChatOnce(ctx, cn, req)
-		if err == nil {
-			return content, usage, nil
-		}
-		if req.ReasoningEffort != "" && isReasoningUnsupported(err) {
-			slog.Warn("llm: model rejected reasoning effort, retrying without it",
-				"model", req.Model,
-				"reasoning_effort", req.ReasoningEffort,
-				"err", err,
-			)
-			c.markReasoningUnsupported(cn, req.Model)
-			req.ReasoningEffort = ""
-			continue
-		}
-		if req.Temperature != nil && isTemperatureUnsupported(err) {
-			slog.Warn("llm: model rejected temperature, retrying without it",
-				"model", req.Model,
-				"temperature", *req.Temperature,
-				"err", err,
-			)
-			c.markTemperatureUnsupported(cn, req.Model)
-			req.Temperature = nil
-			continue
-		}
-		return content, usage, err
 	}
 }
 

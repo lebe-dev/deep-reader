@@ -2066,6 +2066,68 @@ func TestEnrich_TemperatureSentByDefault(t *testing.T) {
 	}
 }
 
+func TestFixedTemperatureModelsOmitFieldOnFirstRequest(t *testing.T) {
+	models := []string{"gpt-6-luna", "openai/gpt-6-luna", "gpt-5", "o3-mini"}
+	operations := []string{"Normalize", "Summarize", "Translate", "Enrich", "StartChatStream"}
+	for _, modelID := range models {
+		for _, operation := range operations {
+			t.Run(modelID+"/"+operation, func(t *testing.T) {
+				calls := 0
+				var first map[string]json.RawMessage
+				srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+					calls++
+					var body map[string]json.RawMessage
+					if err := json.NewDecoder(r.Body).Decode(&body); err != nil {
+						t.Errorf("decode: %v", err)
+					}
+					if calls == 1 {
+						first = body
+					}
+					w.Header().Set("Content-Type", "application/json")
+					content := cannedContent
+					switch operation {
+					case "Normalize":
+						content = "The quick brown fox jumps over the lazy dog repeatedly today"
+					case "Summarize":
+						content = `{"summary":"краткое содержание"}`
+					case "Translate":
+						content = `{"translation":"перевод","cefr_level":"B2"}`
+					case "StartChatStream":
+						content = "reply"
+					}
+					_, _ = w.Write([]byte(chatResponseJSON(content)))
+				}))
+				defer srv.Close()
+				cfg := testConfig(srv.URL)
+				cfg.LLMModel = modelID
+				client := llm.New(cfg)
+				ctx := context.Background()
+				switch operation {
+				case "Normalize":
+					_, _, _ = client.Normalize(ctx, "T", "The quick brown fox jumps over the lazy dog repeatedly today", testSettings())
+				case "Summarize":
+					_, _, _ = client.Summarize(ctx, testArticle(), testSettings())
+				case "Translate":
+					_, _, _ = client.Translate(ctx, model.TranslateRequest{Kind: model.LookupKindWord, Text: "quick"}, testSettings())
+				case "Enrich":
+					_, _, _ = client.Enrich(ctx, testArticle(), testSettings(), ports.EnrichOptions{})
+				case "StartChatStream":
+					stream, err := client.StartChatStream(ctx, ports.ChatInput{Question: "Why?", ArticleText: "Text"}, testSettings())
+					if err == nil {
+						_ = stream.Close()
+					}
+				}
+				if calls == 0 {
+					t.Fatal("no request sent")
+				}
+				if _, ok := first["temperature"]; ok {
+					t.Fatalf("first request included temperature: %s", first["temperature"])
+				}
+			})
+		}
+	}
+}
+
 // TestEnrich_ReasoningEffortSentFromProfile asserts the active profile's
 // reasoning level is attached to the request, including a custom name.
 func TestEnrich_ReasoningEffortSentFromProfile(t *testing.T) {

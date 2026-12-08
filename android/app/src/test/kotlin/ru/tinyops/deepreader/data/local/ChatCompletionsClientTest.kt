@@ -48,6 +48,24 @@ import ru.tinyops.deepreader.data.sync.PassThroughCipher
 @RunWith(RobolectricTestRunner::class)
 @Config(sdk = [34])
 class ChatCompletionsClientTest {
+    @Test
+    fun fixedTemperatureFamiliesAreDetectedBeforeRequest() {
+        listOf("gpt-6-luna", "openai/gpt-6-luna", "gpt-5", "o3-mini", "o1", "o4-mini")
+            .forEach { assertFalse(modelSupportsTemperature(it)) }
+        listOf("gpt-4o-mini", "claude-sonnet-4", "o10", "my-o3-model")
+            .forEach { assertTrue(modelSupportsTemperature(it)) }
+    }
+
+    @Test
+    fun fixedTemperatureModelOmitsFieldOnFirstCompletion() = runTest {
+        createProvider(model = "openai/gpt-6-luna")
+        server.enqueue(completion(summaryAnswer("Ready")))
+
+        assertEquals("Ready", client.summarize("Title", "Body", settings).value)
+        assertFalse(nextRequestBody().contains("temperature"))
+        assertEquals(1, server.requestCount)
+    }
+
     @get:Rule
     val tempFolder = TemporaryFolder()
 

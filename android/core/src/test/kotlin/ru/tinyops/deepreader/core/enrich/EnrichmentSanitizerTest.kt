@@ -51,7 +51,7 @@ class EnrichmentSanitizerTest {
         val clean = sanitizeEnrichment(input, tokens)
 
         assertEquals(listOf(word(1, "семафор")), clean.difficultWords)
-        assertEquals(listOf(phrase(0, 1, "counting semaphores")), clean.phrases)
+        assertEquals(listOf(phrase(0, 1, "counting semaphores"), phrase(0, 1, "counting semaphores")), clean.phrases)
         assertEquals(listOf(sentence(0, 3, "Семафоры полезны")), clean.sentences)
         assertEquals(input.glossary, clean.glossary)
     }
@@ -160,6 +160,30 @@ class EnrichmentSanitizerTest {
         val input = Enrichment(phrases = listOf(phrase(0, 1, "take off!")))
 
         assertEquals(1, sanitizeEnrichment(input, tokens).phrases.size)
+    }
+
+    @Test
+    fun realignsNearbyPhraseAndBackfillsBlankText() {
+        val tokens = listOf(token(0, "before"), token(1, "second"), token(2, "chunk"), token(3, "starts"))
+        val input = Enrichment(
+            phrases = listOf(
+                phrase(2, 2, "second chunk"),
+                phrase(3, 3, " ")
+            )
+        )
+
+        val clean = sanitizeEnrichment(input, tokens)
+
+        assertEquals(1, clean.phrases[0].startIndex)
+        assertEquals(2, clean.phrases[0].endIndex)
+        assertEquals("starts", clean.phrases[1].text)
+    }
+
+    @Test
+    fun clampsExclusiveSentenceEndAtArticleBoundary() {
+        val tokens = listOf(token(0, "one"), token(1, "two"))
+        val clean = sanitizeEnrichment(Enrichment(sentences = listOf(sentence(0, 2, "раз два"))), tokens)
+        assertEquals(1, clean.sentences.single().endIndex)
     }
 
     @Test

@@ -59,20 +59,28 @@ func (c *Client) StartChatStream(ctx context.Context, in ports.ChatInput, settin
 		Stream:      true,
 		Temperature: temperature(0.3),
 	}
-	if reqBody.Temperature != nil && c.temperatureUnsupported(cn, reqBody.Model) {
-		reqBody.Temperature = nil
-	}
+	c.prepareRequest(cn, &reqBody)
 
-	resp, err := c.openChatStreamOnce(ctx, cn, reqBody)
-	if err != nil && reqBody.Temperature != nil && isTemperatureUnsupported(err) {
-		slog.Warn("llm: model rejected temperature on chat stream, retrying without it",
-			"model", reqBody.Model,
-			"temperature", *reqBody.Temperature,
-			"err", err,
-		)
-		c.markTemperatureUnsupported(cn, reqBody.Model)
-		reqBody.Temperature = nil
+	var resp *http.Response
+	var err error
+	for {
 		resp, err = c.openChatStreamOnce(ctx, cn, reqBody)
+		if err == nil {
+			break
+		}
+		if reqBody.ReasoningEffort != "" && isReasoningUnsupported(err) {
+			slog.Warn("llm: model rejected reasoning effort on chat stream, retrying without it", "model", reqBody.Model, "reasoning_effort", reqBody.ReasoningEffort, "err", err)
+			c.markReasoningUnsupported(cn, reqBody.Model)
+			reqBody.ReasoningEffort = ""
+			continue
+		}
+		if reqBody.Temperature != nil && isTemperatureUnsupported(err) {
+			slog.Info("llm: model rejected temperature on chat stream, retrying without it", "model", reqBody.Model, "temperature", *reqBody.Temperature, "err", err)
+			c.markTemperatureUnsupported(cn, reqBody.Model)
+			reqBody.Temperature = nil
+			continue
+		}
+		break
 	}
 	if err != nil {
 		return nil, err

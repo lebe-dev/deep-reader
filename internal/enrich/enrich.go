@@ -378,10 +378,8 @@ func (p *Pool) runTopUp(ctx context.Context, log *slog.Logger, a *model.Article)
 		// Drop individually-invalid additions instead of failing the whole pass
 		// (mirrors the per-chunk path): a malformed entry costs only itself, and
 		// any still-uncovered span surfaces again on the next top-up.
-		clean := sanitizeEnrichment(*addition, tokens, knownFilter{known: known, targetLang: settings.TargetLanguage}, log)
-		if dropped := droppedCount(*addition, clean); dropped > 0 {
-			log.Warn("enrich: topup dropped invalid annotations", "dropped", dropped)
-		}
+		clean, report := sanitizeEnrichment(*addition, tokens, spans, knownFilter{known: known, targetLang: settings.TargetLanguage})
+		logSanitizeReport(log, "enrich: topup dropped invalid annotations", report, len(tokens), len(addition.Sentences))
 		merged := mergeEnrichment(existing, clean)
 
 		if err := p.store.SaveEnrichment(ctx, a.ID, merged, time.Now().UTC(), usage.Model); err != nil {
@@ -896,10 +894,8 @@ func (p *Pool) enrichChunk(ctx context.Context, log *slog.Logger, a *model.Artic
 		// Drop any individually-invalid annotation instead of failing the whole
 		// chunk: a single empty translation or drifted phrase costs only that one
 		// entry, and whatever stays uncovered is picked up by a later top-up pass.
-		clean := sanitizeEnrichment(*addition, a.Tokens, knownFilter{known: known, targetLang: settings.TargetLanguage}, log)
-		if dropped := droppedCount(*addition, clean); dropped > 0 {
-			log.Warn("enrich: chunk dropped invalid annotations", "chunk", idx+1, "of", total, "dropped", dropped)
-		}
+		clean, report := sanitizeEnrichment(*addition, a.Tokens, []model.Span{span}, knownFilter{known: known, targetLang: settings.TargetLanguage})
+		logSanitizeReport(log.With("chunk", idx+1, "of", total), "enrich: chunk dropped invalid annotations", report, span.End-span.Start+1, len(addition.Sentences))
 		merged := mergeEnrichment(existing, clean)
 
 		log.Info("enrich: chunk done",
@@ -1025,119 +1021,247 @@ func (p *Pool) setFailed(ctx context.Context, a *model.Article, status string, e
 // Sanitization
 // ---------------------------------------------------------------------------
 
-// sanitizeEnrichment returns a copy of e with every individually-invalid
-// annotation dropped, rather than rejecting the whole batch. The step-wise and
-// incremental enrich paths feed each LLM addition through this before merging,
-// so one bad entry — an empty translation, an out-of-range index, a phrase
-// whose echoed text drifted from its range — costs only that annotation instead
-// of failing the chunk and, after exhausted retries, the whole article (the bug
-// behind "chunk validation failed … empty translation"). Whatever is dropped
-// stays uncovered and is picked up by a later top-up pass.
-//
-// This is the single accept/reject authority for LLM-produced annotations: a
-// token index must fall within [0, tokenCount), each range must satisfy
-// start <= end, translations must be non-empty, and a phrase's echoed Text must
-// spell the same word sequence as its [StartIndex, EndIndex] range (the guard
-// against over-wide / drifted phrase ranges; see model.Phrase.Text). Glossary
-// items are not validated, so they pass through unchanged. The input is never
-// mutated.
-func sanitizeEnrichment(e model.Enrichment, tokens []model.Token, known knownFilter, log *slog.Logger) model.Enrichment {
-	tokenCount := len(tokens)
+type sanitizeReport struct {
+	KnownWordsFiltered, KnownPhrasesFiltered                   int
+	RebasedChunkOffsets, RealignedPhrases, BackfilledPhraseTxt int
+	ClampedSentenceEnds, RecoveredFromGloss                    int
+	OutOfRange, OutsideSpan, InvertedRange                     int
+	EmptyTranslation, EchoedSource, PhraseTextMismatch         int
+	KeptWords, KeptPhrases, KeptSentences                      int
+}
 
-	var words []model.DifficultWord
+func (r sanitizeReport) InvalidDropped() int {
+	return r.OutOfRange + r.OutsideSpan + r.InvertedRange + r.EmptyTranslation + r.EchoedSource + r.PhraseTextMismatch
+}
+
+func (r sanitizeReport) kept() int { return r.KeptWords + r.KeptPhrases + r.KeptSentences }
+
+func logSanitizeReport(log *slog.Logger, message string, r sanitizeReport, tokenCount, inputSentences int) {
+	if r.InvalidDropped() == 0 {
+		return
+	}
+	args := []any{
+		"invalid_dropped", r.InvalidDropped(), "known_filtered", r.KnownWordsFiltered + r.KnownPhrasesFiltered,
+		"kept_words", r.KeptWords, "kept_phrases", r.KeptPhrases, "kept_sentences", r.KeptSentences,
+		"out_of_range", r.OutOfRange, "outside_span", r.OutsideSpan, "inverted_range", r.InvertedRange,
+		"empty_translation", r.EmptyTranslation, "echoed_source", r.EchoedSource, "phrase_text_mismatch", r.PhraseTextMismatch,
+		"rebased", r.RebasedChunkOffsets, "realigned_phrases", r.RealignedPhrases,
+		"backfilled_phrase_text", r.BackfilledPhraseTxt, "clamped_sentence_ends", r.ClampedSentenceEnds,
+		"recovered_from_glossary", r.RecoveredFromGloss,
+	}
+	if (tokenCount > 0 && inputSentences > 0 && r.KeptSentences == 0) || r.InvalidDropped() > r.kept() {
+		log.Warn(message, args...)
+	} else {
+		log.Info(message, args...)
+	}
+}
+
+func inSpans(start, end int, spans []model.Span) bool {
+	if len(spans) == 0 {
+		return true
+	}
+	for _, span := range spans {
+		if start >= span.Start && end <= span.End {
+			return true
+		}
+	}
+	return false
+}
+
+// chunkOffset accepts a shift only when every annotation is chunk-relative and
+// at least one word or phrase provides a better text match after shifting.
+func chunkOffset(e model.Enrichment, tokens []model.Token, spans []model.Span) int {
+	if len(spans) != 1 || spans[0].Start <= 0 {
+		return 0
+	}
+	span := spans[0]
+	length := span.End - span.Start + 1
+	indices, anchors := 0, 0
+	check := func(start, end int) bool {
+		indices++
+		return start >= 0 && end < length && end >= start && (end < span.Start || start > span.End)
+	}
+	for _, w := range e.DifficultWords {
+		if !check(w.TokenIndex, w.TokenIndex) {
+			return 0
+		}
+		shifted := normalizePhraseText(tokens[w.TokenIndex+span.Start].Text)
+		current := normalizePhraseText(tokens[w.TokenIndex].Text)
+		lemma := normalizePhraseText(w.Lemma)
+		if lemma != "" && lemma == shifted && lemma != current {
+			anchors++
+		}
+	}
+	for _, p := range e.Phrases {
+		if !check(p.StartIndex, p.EndIndex) {
+			return 0
+		}
+		want := normalizePhraseText(p.Text)
+		if want != "" && want == normalizePhraseText(joinTokenText(tokens, p.StartIndex+span.Start, p.EndIndex+span.Start)) && want != normalizePhraseText(joinTokenText(tokens, p.StartIndex, p.EndIndex)) {
+			anchors++
+		}
+	}
+	for _, s := range e.Sentences {
+		end := s.EndIndex
+		if end == length {
+			end--
+		}
+		if !check(s.StartIndex, end) {
+			return 0
+		}
+	}
+	if indices > 0 && anchors > 0 {
+		return span.Start
+	}
+	return 0
+}
+
+func realignPhrase(ph model.Phrase, tokens []model.Token, spans []model.Span) (model.Phrase, bool) {
+	want := normalizePhraseText(ph.Text)
+	if want == "" {
+		return ph, false
+	}
+	k := len(strings.Fields(want))
+	if k < 1 || k > 8 {
+		return ph, false
+	}
+	start := max(0, ph.StartIndex-3)
+	end := min(len(tokens)-k, ph.EndIndex+3)
+	found := -1
+	for i := start; i <= end; i++ {
+		if !inSpans(i, i+k-1, spans) {
+			continue
+		}
+		if normalizePhraseText(joinTokenText(tokens, i, i+k-1)) == want {
+			if found >= 0 {
+				return ph, false
+			}
+			found = i
+		}
+	}
+	if found < 0 {
+		return ph, false
+	}
+	ph.StartIndex, ph.EndIndex = found, found+k-1
+	return ph, true
+}
+
+func sanitizeEnrichment(e model.Enrichment, tokens []model.Token, spans []model.Span, known knownFilter) (model.Enrichment, sanitizeReport) {
+	var out model.Enrichment
+	var report sanitizeReport
+	out.Glossary = e.Glossary
+	offset := chunkOffset(e, tokens, spans)
+	if offset > 0 {
+		report.RebasedChunkOffsets++
+	}
 	for _, dw := range e.DifficultWords {
-		if dw.TokenIndex < 0 || dw.TokenIndex >= tokenCount {
+		dw.TokenIndex += offset
+		if dw.TokenIndex < 0 || dw.TokenIndex >= len(tokens) {
+			report.OutOfRange++
+			continue
+		}
+		if !inSpans(dw.TokenIndex, dw.TokenIndex, spans) {
+			report.OutsideSpan++
 			continue
 		}
 		if strings.TrimSpace(dw.Translation) == "" {
+			report.EmptyTranslation++
 			continue
 		}
-		// The model sometimes echoes the source word back instead of translating
-		// it. Such a "translation" is useless: recover from the glossary if it
-		// explains this term, otherwise drop the entry rather than persist noise.
-		// Vocabulary post-filter. The key is derived from the TOKEN's lemma, not
-		// from dw.Lemma: the model's lemma is a free-text guess, while the
-		// token's lemma is exactly what the vocabulary was keyed on, so only the
-		// latter matches reliably. This is the authoritative half of §9 — it
-		// works even against a model that ignores the prompt instruction.
 		if known.knowsWord(tokens[dw.TokenIndex]) {
-			log.Debug("enrich: dropped already-known word", "token_index", dw.TokenIndex,
-				"word", tokens[dw.TokenIndex].Text, "reason", "in user vocabulary")
+			report.KnownWordsFiltered++
 			continue
 		}
-
 		source := tokens[dw.TokenIndex].Text
 		if translationEchoesSource(source, dw.Translation) {
 			def := glossaryDefinitionFor(source, dw.Lemma, e.Glossary)
 			if def == "" {
-				log.Warn("enrich: dropped word translation identical to source", "word", source, "lemma", dw.Lemma)
+				report.EchoedSource++
 				continue
 			}
-			log.Warn("enrich: word translation identical to source, recovered from glossary", "word", source, "lemma", dw.Lemma)
-			dw.Translation = def
-			dw.Source = model.TranslationSourceGlossary
+			dw.Translation, dw.Source = def, model.TranslationSourceGlossary
+			report.RecoveredFromGloss++
 		}
-		words = append(words, dw)
+		out.DifficultWords = append(out.DifficultWords, dw)
+		report.KeptWords++
 	}
-
-	var phrases []model.Phrase
 	for _, ph := range e.Phrases {
-		if ph.StartIndex < 0 || ph.StartIndex >= tokenCount {
-			continue
-		}
-		if ph.EndIndex < 0 || ph.EndIndex >= tokenCount {
-			continue
-		}
+		ph.StartIndex += offset
+		ph.EndIndex += offset
 		if ph.StartIndex > ph.EndIndex {
+			report.InvertedRange++
 			continue
 		}
-		if strings.TrimSpace(ph.Translation) == "" || strings.TrimSpace(ph.Text) == "" {
+		if strings.TrimSpace(ph.Translation) == "" {
+			report.EmptyTranslation++
 			continue
 		}
-		want := normalizePhraseText(joinTokenText(tokens, ph.StartIndex, ph.EndIndex))
-		if normalizePhraseText(ph.Text) != want {
+		if ph.StartIndex < 0 || ph.EndIndex >= len(tokens) {
+			report.OutOfRange++
+			continue
+		}
+		if strings.TrimSpace(ph.Text) == "" {
+			if !inSpans(ph.StartIndex, ph.EndIndex, spans) {
+				report.OutsideSpan++
+				continue
+			}
+			if ph.EndIndex-ph.StartIndex+1 > 6 {
+				report.PhraseTextMismatch++
+				continue
+			}
+			ph.Text = joinTokenText(tokens, ph.StartIndex, ph.EndIndex)
+			report.BackfilledPhraseTxt++
+		} else if !inSpans(ph.StartIndex, ph.EndIndex, spans) || normalizePhraseText(ph.Text) != normalizePhraseText(joinTokenText(tokens, ph.StartIndex, ph.EndIndex)) {
+			var ok bool
+			ph, ok = realignPhrase(ph, tokens, spans)
+			if !ok {
+				report.PhraseTextMismatch++
+				continue
+			}
+			report.RealignedPhrases++
+		}
+		if !inSpans(ph.StartIndex, ph.EndIndex, spans) {
+			report.OutsideSpan++
 			continue
 		}
 		if known.knowsPhrase(tokens, ph.StartIndex, ph.EndIndex) {
-			log.Debug("enrich: dropped already-known phrase", "phrase", ph.Text,
-				"reason", "in user vocabulary")
+			report.KnownPhrasesFiltered++
 			continue
 		}
-		phrases = append(phrases, ph)
+		out.Phrases = append(out.Phrases, ph)
+		report.KeptPhrases++
 	}
-
-	var sentences []model.Sentence
 	for _, s := range e.Sentences {
-		if s.StartIndex < 0 || s.StartIndex >= tokenCount {
-			continue
-		}
-		if s.EndIndex < 0 || s.EndIndex >= tokenCount {
-			continue
-		}
+		s.StartIndex += offset
+		s.EndIndex += offset
 		if s.StartIndex > s.EndIndex {
+			report.InvertedRange++
 			continue
 		}
 		if strings.TrimSpace(s.Translation) == "" {
+			report.EmptyTranslation++
 			continue
 		}
-		sentences = append(sentences, s)
+		boundary := len(tokens)
+		if len(spans) == 1 {
+			boundary = spans[0].End + 1
+		}
+		if s.EndIndex == boundary && s.StartIndex < boundary {
+			s.EndIndex--
+			report.ClampedSentenceEnds++
+		}
+		if s.StartIndex < 0 || s.EndIndex >= len(tokens) {
+			report.OutOfRange++
+			continue
+		}
+		if !inSpans(s.StartIndex, s.EndIndex, spans) {
+			report.OutsideSpan++
+			continue
+		}
+		out.Sentences = append(out.Sentences, s)
+		report.KeptSentences++
 	}
-
-	return model.Enrichment{
-		DifficultWords: words,
-		Phrases:        phrases,
-		Sentences:      sentences,
-		Glossary:       e.Glossary,
-	}
-}
-
-// droppedCount reports how many word/phrase/sentence annotations sanitizeEnrichment
-// removed (clean must be the sanitized form of original). Glossary is excluded
-// because it is never sanitized.
-func droppedCount(original, clean model.Enrichment) int {
-	return (len(original.DifficultWords) - len(clean.DifficultWords)) +
-		(len(original.Phrases) - len(clean.Phrases)) +
-		(len(original.Sentences) - len(clean.Sentences))
+	return out, report
 }
 
 // ---------------------------------------------------------------------------

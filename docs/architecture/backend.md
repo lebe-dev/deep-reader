@@ -21,8 +21,8 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 | `internal/tokenize` | Deterministic sentence/word tokenizer preserving exact byte offsets and contractions |
 | `internal/lemma` | Pure-Go English lemmatizer (`golem` v4 + embedded dictionary) and background backfill |
 | `internal/normalize` | Content-cleanup prompt, output guard (`MinKeepRatio`), and helpers for the optional normalization pass |
-| `internal/enrich` | Fixed-size worker pool driving fetch, chunked enrichment, top-up, and retries |
-| `internal/llm` | OpenAI-compatible Chat Completions client with dynamic provider resolution and format, temperature, and reasoning-effort fallback |
+| `internal/enrich` | Fixed-size worker pool driving fetch, chunked enrichment, top-up, retries, and span-aware annotation sanitization |
+| `internal/llm` | OpenAI-compatible Chat Completions client with dynamic provider resolution, pre-request model temperature checks, and format and reasoning-effort fallback |
 | `internal/mcp` | Stateless Streamable HTTP MCP server (JSON-RPC 2.0) and scope-filtered tool registry |
 | `internal/vocab` | Canonical vocabulary entry keys |
 | `internal/publish` | Standalone HTML + Open Graph page renderer and file store; the TTL/orphan sweep runs from `internal/api` |
@@ -102,7 +102,8 @@ Main tables:
 ## Extraction and Model Client
 
 - **Extractor chain**: `comments.NewRouter` intercepts supported discussion URLs (Hacker News) and renders nested comment trees as Markdown. All other URLs pass to `markdown.NewChain` (when enabled, uses `markdown.new` within the daily limit and falls back to `extract.Extractor`) or directly to `extract.Extractor` (`go-readability` with SSRF protection).
-- **Model client (`internal/llm`)**: Resolves connection credentials per call from the active `llm_providers` profile via `ports.LLMProviderResolver` (falling back to environment config only when no resolver is configured). Supports both structured JSON completions (`json_schema` with a one-shot fallback to `json_object`) and Server-Sent Events streaming completions (`StartChatStream`) for reader Q&A, tracking `(base_url, model)` pairs that reject custom `temperature` or `reasoning_effort` values so subsequent requests omit them.
+- **Model client (`internal/llm`)**: Resolves connection credentials per call from the active `llm_providers` profile via `ports.LLMProviderResolver` (falling back to environment config only when no resolver is configured). Supports both structured JSON completions (`json_schema` with a one-shot fallback to `json_object`) and Server-Sent Events streaming completions (`StartChatStream`) for reader Q&A. Known fixed-temperature model families omit `temperature` before the first request. Other `(base_url, model)` pairs that reject `temperature` or `reasoning_effort` are remembered in memory for later requests.
+- **Enrichment (`internal/enrich`)**: Sanitizes model annotations against the requested token spans before merging them. It recovers verifiable chunk-relative indices, nearby phrase ranges, blank short phrase text, and exclusive sentence ends. Chunk diagnostics count known-vocabulary filtering separately from invalid drops; warnings are reserved for severe annotation loss.
 
 ## Startup, Configuration, and Background Work
 

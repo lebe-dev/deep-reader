@@ -64,7 +64,7 @@ func TestStartChatStream_SSEAndTemperatureFallback(t *testing.T) {
 	client := New(&config.Config{
 		LLMAPIBaseURL:     srv.URL,
 		LLMAPIKey:         "sk-test",
-		LLMModel:          "o3-mini",
+		LLMModel:          "test-model",
 		LLMRequestTimeout: 5 * time.Second,
 	})
 
@@ -103,7 +103,7 @@ func TestStartChatStream_SSEAndTemperatureFallback(t *testing.T) {
 	if sb.String() != "Hello world!" {
 		t.Fatalf("got %q, want %q", sb.String(), "Hello world!")
 	}
-	if u := stream.Usage(); u.Model != "o3-mini" || u.TotalTokens != 25 {
+	if u := stream.Usage(); u.Model != "test-model" || u.TotalTokens != 25 {
 		t.Fatalf("usage = %+v", u)
 	}
 }

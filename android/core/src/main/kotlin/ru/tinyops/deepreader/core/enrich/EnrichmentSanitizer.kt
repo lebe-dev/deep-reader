@@ -51,23 +51,34 @@ private fun recoverEchoedTranslation(word: DifficultWord, token: Token, glossary
 }
 
 private fun sanitizePhrases(phrases: List<Phrase>, tokens: List<Token>, known: KnownVocabulary?): List<Phrase> =
-    phrases.filter { phrase ->
-        val spanText = (phrase.startIndex..phrase.endIndex).joinToString(" ") { tokens.getOrNull(it)?.text.orEmpty() }
-        phrase.startIndex in tokens.indices &&
-            phrase.endIndex in tokens.indices &&
-            phrase.startIndex <= phrase.endIndex &&
-            phrase.translation.isNotBlank() &&
-            phrase.text.isNotBlank() &&
-            normalize(phrase.text) == normalize(spanText) &&
-            known?.knowsPhrase(tokens, phrase.startIndex, phrase.endIndex) != true
+    phrases.mapNotNull { phrase ->
+        if (phrase.startIndex !in tokens.indices || phrase.endIndex !in tokens.indices) {
+            return@mapNotNull null
+        }
+        if (phrase.startIndex > phrase.endIndex || phrase.translation.isBlank()) {
+            return@mapNotNull null
+        }
+        val spanText = (phrase.startIndex..phrase.endIndex).joinToString(" ") { tokens[it].text }
+        val recovered = if (phrase.text.isBlank()) {
+            if (phrase.endIndex - phrase.startIndex + 1 !in 1..6) return@mapNotNull null
+            phrase.copy(text = spanText)
+        } else if (normalize(phrase.text) != normalize(spanText)) {
+            realignPhrase(phrase, tokens) ?: return@mapNotNull null
+        } else {
+            phrase
+        }
+        recovered.takeUnless { known?.knowsPhrase(tokens, it.startIndex, it.endIndex) == true }
     }
 
 private fun sanitizeSentences(sentences: List<SentenceTranslation>, tokens: List<Token>): List<SentenceTranslation> =
-    sentences.filter { sentence ->
-        sentence.startIndex in tokens.indices &&
-            sentence.endIndex in tokens.indices &&
-            sentence.startIndex <= sentence.endIndex &&
-            sentence.translation.isNotBlank()
+    sentences.mapNotNull { sentence ->
+        if (sentence.startIndex !in tokens.indices || sentence.translation.isBlank()) return@mapNotNull null
+        val recovered = if (sentence.endIndex == tokens.size) {
+            sentence.copy(endIndex = tokens.lastIndex)
+        } else {
+            sentence
+        }
+        recovered.takeIf { it.endIndex in tokens.indices && it.startIndex <= it.endIndex }
     }
 
 /**

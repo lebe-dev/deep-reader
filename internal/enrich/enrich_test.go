@@ -1,9 +1,11 @@
 package enrich_test
 
 import (
+	"bytes"
 	"context"
 	"errors"
 	"fmt"
+	"log/slog"
 	"reflect"
 	"strings"
 	"sync"
@@ -1322,8 +1324,8 @@ func TestSanitizeEnrichmentDropsInvalidKeepsValid(t *testing.T) {
 	if len(got.DifficultWords) != 1 || got.DifficultWords[0].TokenIndex != 1 || got.DifficultWords[0].Translation != "семафор" {
 		t.Errorf("difficult words: want only the valid one, got %+v", got.DifficultWords)
 	}
-	if len(got.Phrases) != 1 || got.Phrases[0].Text != "counting semaphores" {
-		t.Errorf("phrases: want only the valid one, got %+v", got.Phrases)
+	if len(got.Phrases) != 2 || got.Phrases[0].Text != "counting semaphores" || got.Phrases[1].Text != "counting semaphores" {
+		t.Errorf("phrases: want valid and backfilled phrases, got %+v", got.Phrases)
 	}
 	if len(got.Sentences) != 1 || got.Sentences[0].Translation != "Семафоры полезны" {
 		t.Errorf("sentences: want only the valid one, got %+v", got.Sentences)
@@ -1374,6 +1376,78 @@ func TestSanitizeEnrichmentDoesNotMutateInput(t *testing.T) {
 	_ = enrich.SanitizeEnrichment(in, tokens)
 	if len(in.DifficultWords) != 2 {
 		t.Errorf("input was mutated: %+v", in.DifficultWords)
+	}
+}
+
+func TestSanitizeEnrichmentRecoversChunkIndicesAndRanges(t *testing.T) {
+	tokens := tokensFromWords("first", "chunk", "ends", "before", "that", "second", "chunk", "starts", "here")
+	in := model.Enrichment{
+		DifficultWords: []model.DifficultWord{{TokenIndex: 0, Lemma: "second", Translation: "второй"}},
+		Phrases:        []model.Phrase{{StartIndex: 1, EndIndex: 1, Text: "second chunk", Translation: "второй фрагмент"}, {StartIndex: 2, EndIndex: 2, Translation: "начинается"}},
+		Sentences:      []model.Sentence{{StartIndex: 0, EndIndex: 4, Translation: "Второй фрагмент начинается здесь"}},
+	}
+	got, report := enrich.SanitizeEnrichmentWithReport(in, tokens, []model.Span{{Start: 5, End: 8}}, nil, "ru")
+	if report.RebasedChunkOffsets != 1 || report.RealignedPhrases != 1 || report.BackfilledPhraseTxt != 1 || report.ClampedSentenceEnds != 1 || report.InvalidDropped() != 0 {
+		t.Fatalf("unexpected report: %+v", report)
+	}
+	if len(got.DifficultWords) != 1 || got.DifficultWords[0].TokenIndex != 5 || len(got.Phrases) != 2 || got.Phrases[0].StartIndex != 5 || got.Phrases[1].Text != "starts" || len(got.Sentences) != 1 || got.Sentences[0].EndIndex != 8 {
+		t.Fatalf("unexpected recovered annotations: %+v", got)
+	}
+}
+
+func TestSanitizeEnrichmentRealignsPhraseIntoSpan(t *testing.T) {
+	tokens := tokensFromWords("before", "second", "chunk", "ends")
+	in := model.Enrichment{Phrases: []model.Phrase{{StartIndex: 0, EndIndex: 1, Text: "second chunk", Translation: "второй фрагмент"}}}
+	got, report := enrich.SanitizeEnrichmentWithReport(in, tokens, []model.Span{{Start: 1, End: 3}}, nil, "ru")
+	if report.RealignedPhrases != 1 || report.InvalidDropped() != 0 || len(got.Phrases) != 1 || got.Phrases[0].StartIndex != 1 || got.Phrases[0].EndIndex != 2 {
+		t.Fatalf("unexpected phrase recovery: %+v, %+v", got, report)
+	}
+}
+
+func TestSanitizeEnrichmentReportsInvalidSeparately(t *testing.T) {
+	tokens := tokensFromWords("first", "second", "third")
+	in := model.Enrichment{DifficultWords: []model.DifficultWord{
+		{TokenIndex: 1, Lemma: "second", Translation: "второй"},
+		{TokenIndex: 2, Lemma: "third", Translation: " "},
+	}}
+	got, report := enrich.SanitizeEnrichmentWithReport(in, tokens, nil, nil, "ru")
+	if len(got.DifficultWords) != 1 || report.EmptyTranslation != 1 || report.InvalidDropped() != 1 || report.KeptWords != 1 {
+		t.Fatalf("unexpected sanitization: %+v, %+v", got, report)
+	}
+}
+
+func TestSanitizeEnrichmentKnownFilteringIsNotInvalid(t *testing.T) {
+	tokens := tokensFromWords("resilient", "matters")
+	in := model.Enrichment{
+		DifficultWords: []model.DifficultWord{{TokenIndex: 0, Lemma: "resilient", Translation: "устойчивый"}},
+		Sentences:      []model.Sentence{{StartIndex: 0, EndIndex: 1, Translation: "Устойчивость важна"}},
+	}
+	got, report := enrich.SanitizeEnrichmentWithReport(in, tokens, nil, []model.VocabEntry{vocabWord("resilient", 3)}, "ru")
+	if report.KnownWordsFiltered != 1 || report.InvalidDropped() != 0 || len(got.DifficultWords) != 0 || len(got.Sentences) != 1 {
+		t.Fatalf("unexpected known-word filtering: %+v, %+v", got, report)
+	}
+}
+
+func TestSanitizeDiagnosticsSeverity(t *testing.T) {
+	tokens := tokensFromWords("first", "second")
+	logOutput := func(e model.Enrichment) string {
+		var output bytes.Buffer
+		logger := slog.New(slog.NewTextHandler(&output, &slog.HandlerOptions{Level: slog.LevelInfo}))
+		_, report := enrich.SanitizeEnrichmentWithReport(e, tokens, nil, nil, "ru")
+		enrich.LogSanitizeReport(logger, report, len(tokens), len(e.Sentences))
+		return output.String()
+	}
+	known := model.Enrichment{Sentences: []model.Sentence{{StartIndex: 0, EndIndex: 1, Translation: "раз два"}}}
+	if got := logOutput(known); got != "" {
+		t.Fatalf("valid input logged diagnostic: %s", got)
+	}
+	partial := model.Enrichment{Sentences: known.Sentences, DifficultWords: []model.DifficultWord{{TokenIndex: 0, Translation: " "}}}
+	if got := logOutput(partial); !strings.Contains(got, "level=INFO") || !strings.Contains(got, "empty_translation=1") {
+		t.Fatalf("partial loss log: %s", got)
+	}
+	severe := model.Enrichment{Sentences: []model.Sentence{{StartIndex: 0, EndIndex: 1, Translation: " "}}}
+	if got := logOutput(severe); !strings.Contains(got, "level=WARN") || !strings.Contains(got, "kept_sentences=0") {
+		t.Fatalf("severe loss log: %s", got)
 	}
 }
 
