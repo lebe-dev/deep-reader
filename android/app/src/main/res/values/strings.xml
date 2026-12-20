@@ -231,6 +231,10 @@
     <string name="reader_ask_article">Ask about article</string>
     <string name="reader_menu_translation">Improve translation</string>
     <string name="reader_menu_reading">Reading</string>
+    <string name="reader_motion_cues_label">Motion cues</string>
+    <string name="reader_motion_cues_auto">Auto</string>
+    <string name="reader_motion_cues_on">On</string>
+    <string name="reader_motion_cues_off">Off</string>
     <string name="reader_menu_copy">Copy</string>
     <string name="reader_copy_markdown">Copy as Markdown</string>
     <string name="reader_copy_agent">Copy for agent</string>

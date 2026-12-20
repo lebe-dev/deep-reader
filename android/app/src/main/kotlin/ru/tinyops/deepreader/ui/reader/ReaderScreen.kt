@@ -6,8 +6,10 @@ import android.content.Context
 import android.content.Intent
 import android.net.Uri
 import android.widget.Toast
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
@@ -29,6 +31,7 @@ import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Button
 import androidx.compose.material3.ButtonDefaults
@@ -68,6 +71,7 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.selected
 import androidx.compose.ui.semantics.semantics
 import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.ui.text.TextStyle
@@ -88,6 +92,7 @@ import ru.tinyops.deepreader.core.model.Progress
 import ru.tinyops.deepreader.core.model.ReEnrichMode
 import ru.tinyops.deepreader.core.reader.isHttpUrl
 import ru.tinyops.deepreader.data.prefs.AppMode
+import ru.tinyops.deepreader.data.prefs.MotionCuesMode
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.ui.components.ExpressiveLoadingIndicator
 import ru.tinyops.deepreader.ui.theme.DeepReaderPalette
@@ -224,9 +229,11 @@ private fun ReaderScreenContent(
     }
     val chrome = ReaderChromeUi(
         theme = state.theme,
+        motionCuesMode = state.motionCuesMode,
         menuOpen = menuOpen,
         onBack = onBack,
         onSelectTheme = viewModel::setTheme,
+        onSelectMotionCuesMode = viewModel::setMotionCuesMode,
         onOpenChat = {
             viewModel.dismissTransientOverlays()
             showChat = true
@@ -636,6 +643,10 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
             isRead = isRead,
             canReset = position > 0 || isRead || (state.article.progress?.readBoundary ?: -1) >= 0
         )
+        MotionCuesMenuRow(
+            selectedMode = chrome.motionCuesMode,
+            onSelect = chrome.onSelectMotionCuesMode
+        )
         if (payload != null) {
             HorizontalDivider()
             SectionLabel(text = stringResource(R.string.reader_menu_copy))
@@ -761,6 +772,56 @@ private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, canReset: Bool
             }
         )
     }
+}
+
+@Composable
+private fun MotionCuesMenuRow(selectedMode: MotionCuesMode, onSelect: (MotionCuesMode) -> Unit) {
+    val colors = MaterialTheme.colorScheme
+    Column(
+        modifier = Modifier
+            .fillMaxWidth()
+            .padding(horizontal = 12.dp, vertical = 6.dp),
+        verticalArrangement = Arrangement.spacedBy(6.dp)
+    ) {
+        Text(
+            text = stringResource(R.string.reader_motion_cues_label),
+            style = MaterialTheme.typography.bodyMedium,
+            color = colors.onSurface
+        )
+        Row(
+            horizontalArrangement = Arrangement.spacedBy(6.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            MotionCuesMode.entries.forEach { mode ->
+                val isSelected = mode == selectedMode
+                val container = if (isSelected) colors.primaryContainer else colors.surfaceContainerLow
+                val content = if (isSelected) colors.onPrimaryContainer else colors.onSurfaceVariant
+                val border = if (isSelected) colors.primary else colors.outlineVariant
+                Surface(
+                    shape = RoundedCornerShape(50),
+                    color = container,
+                    contentColor = content,
+                    border = BorderStroke(1.dp, border),
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(50))
+                        .clickable { onSelect(mode) }
+                        .semantics { selected = isSelected }
+                ) {
+                    Text(
+                        text = stringResource(mode.readerLabelRes()),
+                        style = MaterialTheme.typography.labelMedium,
+                        modifier = Modifier.padding(horizontal = 12.dp, vertical = 6.dp)
+                    )
+                }
+            }
+        }
+    }
+}
+
+private fun MotionCuesMode.readerLabelRes(): Int = when (this) {
+    MotionCuesMode.AUTOMATIC -> R.string.reader_motion_cues_auto
+    MotionCuesMode.ON -> R.string.reader_motion_cues_on
+    MotionCuesMode.OFF -> R.string.reader_motion_cues_off
 }
 
 @Composable
@@ -1205,9 +1266,11 @@ private data class ReaderBodyUi(
 
 private data class ReaderChromeUi(
     val theme: ReaderTheme,
+    val motionCuesMode: MotionCuesMode = MotionCuesMode.AUTOMATIC,
     val menuOpen: Boolean,
     val onBack: () -> Unit,
     val onSelectTheme: (ReaderTheme) -> Unit,
+    val onSelectMotionCuesMode: (MotionCuesMode) -> Unit = {},
     val onOpenChat: () -> Unit = {},
     val onOpenMenu: () -> Unit,
     val onDismissMenu: () -> Unit,

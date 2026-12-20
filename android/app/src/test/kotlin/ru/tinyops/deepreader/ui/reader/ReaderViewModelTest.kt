@@ -54,6 +54,7 @@ import ru.tinyops.deepreader.data.local.LocalLlmProviderStore
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
+import ru.tinyops.deepreader.data.prefs.MotionCuesMode
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.createDevicePreferencesDataStore
 import ru.tinyops.deepreader.data.prefs.createEncryptedProviderSecretsDataStore
@@ -641,6 +642,29 @@ class ReaderViewModelTest {
         assertEquals(9, readerProgressPosition(items, listOf(1, 2), atEnd = true))
         assertEquals(0, readerProgressPosition(items, emptyList(), atEnd = false))
         assertEquals(0, readerProgressPosition(emptyList(), listOf(0), atEnd = false))
+    }
+
+    @Test
+    fun setMotionCuesModePersistsAndUpdatesState() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+        assertEquals(MotionCuesMode.AUTOMATIC, viewModel.state.value.motionCuesMode)
+
+        viewModel.setMotionCuesMode(MotionCuesMode.ON)
+        assertEquals(MotionCuesMode.ON, awaitState { it.motionCuesMode == MotionCuesMode.ON }.motionCuesMode)
+        assertEquals(MotionCuesMode.ON, devicePrefs.current().motionCuesMode)
+
+        viewModel.setMotionCuesMode(MotionCuesMode.OFF)
+        assertEquals(MotionCuesMode.OFF, awaitState { it.motionCuesMode == MotionCuesMode.OFF }.motionCuesMode)
+        assertEquals(MotionCuesMode.OFF, devicePrefs.current().motionCuesMode)
+
+        viewModel.setMotionCuesMode(MotionCuesMode.AUTOMATIC)
+        assertEquals(
+            MotionCuesMode.AUTOMATIC,
+            awaitState { it.motionCuesMode == MotionCuesMode.AUTOMATIC }.motionCuesMode
+        )
+        assertEquals(MotionCuesMode.AUTOMATIC, devicePrefs.current().motionCuesMode)
     }
 
     private fun TestScope.start(): ReaderViewModel {
