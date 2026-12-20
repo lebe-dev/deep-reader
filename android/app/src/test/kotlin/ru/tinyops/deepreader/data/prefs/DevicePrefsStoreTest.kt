@@ -2,6 +2,8 @@ package ru.tinyops.deepreader.data.prefs
 
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
+import androidx.datastore.preferences.core.edit
+import androidx.datastore.preferences.core.stringPreferencesKey
 import app.cash.turbine.test
 import java.io.File
 import kotlin.test.assertEquals
@@ -52,6 +54,7 @@ class DevicePrefsStoreTest {
         assertEquals(ReaderTheme.LIGHT, defaults.readerTheme)
         assertEquals(ReaderFont.PT_SERIF, defaults.readerFont)
         assertEquals(ReaderWidth.MEDIUM, defaults.readerWidth)
+        assertEquals(MotionCuesMode.AUTOMATIC, defaults.motionCuesMode)
         assertTrue(defaults.showReaderMarks)
         assertEquals("", defaults.lastLoginUsername)
         assertEquals(30, defaults.backgroundSyncIntervalMinutes)
@@ -66,6 +69,7 @@ class DevicePrefsStoreTest {
         store.setReaderTheme(ReaderTheme.SEPIA)
         store.setReaderFont(ReaderFont.MERRIWEATHER)
         store.setReaderWidth(ReaderWidth.WIDE)
+        store.setMotionCuesMode(MotionCuesMode.ON)
         store.setShowReaderMarks(false)
         store.setLastLoginUsername("eugene")
         store.setBackgroundSyncIntervalMinutes(120)
@@ -83,6 +87,7 @@ class DevicePrefsStoreTest {
                 readerTheme = ReaderTheme.SEPIA,
                 readerFont = ReaderFont.MERRIWEATHER,
                 readerWidth = ReaderWidth.WIDE,
+                motionCuesMode = MotionCuesMode.ON,
                 showReaderMarks = false,
                 lastLoginUsername = "eugene",
                 backgroundSyncIntervalMinutes = 120,
@@ -159,6 +164,16 @@ class DevicePrefsStoreTest {
             assertEquals(ReaderWidth.NARROW, awaitItem().readerWidth)
             cancelAndIgnoreRemainingEvents()
         }
+    }
+
+    @Test
+    fun invalidMotionCuesModeFallsBackToAutomatic() = runTest {
+        scope.cancel()
+        val dataStore = newDataStore()
+        dataStore.edit { it[stringPreferencesKey("motion_cues_mode")] = "UNKNOWN_MODE" }
+        store = DevicePrefsStore(dataStore)
+
+        assertEquals(MotionCuesMode.AUTOMATIC, store.current().motionCuesMode)
     }
 
     private fun newDataStore(): DataStore<Preferences> {
