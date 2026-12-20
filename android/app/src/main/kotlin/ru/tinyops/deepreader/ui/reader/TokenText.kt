@@ -68,7 +68,7 @@ fun TokenText(
     )
 ) {
     val styles = env.options.styles
-    val text = remember(model, highlight, styles) { withHighlight(model, highlight, styles.highlight) }
+    val text = remember(model, highlight, styles) { withHighlight(model, highlight, styles) }
     val copyLinkState = rememberUpdatedState(env.actions.onCopyLink)
     val inlineContent = remember(model, env.options.copiedUrl) {
         buildCopyInlineContent(model, env.options.copiedUrl) { url ->

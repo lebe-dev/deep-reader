@@ -3,7 +3,6 @@ package ru.tinyops.deepreader.ui.reader
 import androidx.compose.foundation.text.appendInlineContent
 import androidx.compose.ui.geometry.Rect
 import androidx.compose.ui.text.AnnotatedString
-import androidx.compose.ui.text.SpanStyle
 import ru.tinyops.deepreader.core.reader.InlineMark
 import ru.tinyops.deepreader.core.reader.InlineSegment
 
@@ -23,6 +22,9 @@ sealed interface TokenHighlight {
 
     /** An inclusive phrase range the user tapped. */
     data class Phrase(val startTokenIndex: Int, val endTokenIndex: Int) : TokenHighlight
+
+    /** The inclusive sentence token range the open sentence action menu applies to. */
+    data class Sentence(val startTokenIndex: Int, val endTokenIndex: Int) : TokenHighlight
 }
 
 /** How an underline below a word run is drawn. */
@@ -182,7 +184,7 @@ fun buildTokenTextModels(
 }
 
 /** Character ranges of the active selection inside one block. */
-fun highlightRanges(tokens: List<TokenRange>, highlight: TokenHighlight?): List<IntRange> {
+fun highlightRanges(tokens: List<TokenRange>, highlight: TokenHighlight?, text: CharSequence = ""): List<IntRange> {
     if (highlight == null) return emptyList()
     return when (highlight) {
         is TokenHighlight.Word -> {
@@ -198,17 +200,35 @@ fun highlightRanges(tokens: List<TokenRange>, highlight: TokenHighlight?): List<
                 listOf(covered.first().start until covered.last().end)
             }
         }
+
+        is TokenHighlight.Sentence -> {
+            val covered = tokens.filter { it.tokenIndex in highlight.startTokenIndex..highlight.endTokenIndex }
+            if (covered.isEmpty()) {
+                emptyList()
+            } else {
+                listOf(covered.first().start until trailingPunctuationEnd(text, covered.last().end))
+            }
+        }
     }
 }
 
 /** Applies the active selection highlight on top of a precomputed model. */
-fun withHighlight(model: TokenTextModel, highlight: TokenHighlight?, style: SpanStyle): AnnotatedString {
-    val ranges = highlightRanges(model.tokens, highlight)
+fun withHighlight(model: TokenTextModel, highlight: TokenHighlight?, styles: TokenTextStyles): AnnotatedString {
+    val ranges = highlightRanges(model.tokens, highlight, model.text)
     if (ranges.isEmpty()) return model.text
+    val style = if (highlight is TokenHighlight.Sentence) styles.sentenceHighlight else styles.highlight
     val builder = AnnotatedString.Builder(model.text)
     for (range in ranges) builder.addStyle(style, range.first, range.last + 1)
     return builder.toAnnotatedString()
 }
+
+private fun trailingPunctuationEnd(text: CharSequence, start: Int): Int {
+    var end = start
+    while (end < text.length && text[end] in TRAILING_SENTENCE_PUNCTUATION) end++
+    return end
+}
+
+private const val TRAILING_SENTENCE_PUNCTUATION = ".,;:!?…\"')]}\u201D\u2019\u00BB"
 
 /** Resolves what the character at [offset] belongs to: a link first, then a token. */
 fun resolveTapTarget(model: TokenTextModel, offset: Int): ReaderTapTarget? {

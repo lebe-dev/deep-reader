@@ -49,6 +49,7 @@ class ColorContrastTest {
             assertBody(theme, "readerAccent/surfaceContainerLow", theme.readerAccent, theme.surfaceContainerLow)
             assertBody(theme, "readerAccent/surfaceContainerHigh", theme.readerAccent, theme.surfaceContainerHigh)
             assertBody(theme, "readerAccent/tokenActiveBg", theme.readerAccent, theme.tokenActiveBg)
+            assertBody(theme, "onBackground/tokenActiveBg", theme.onBackground, theme.tokenActiveBg)
 
             assertBody(theme, "onPrimary/primary", theme.onPrimary, theme.primary)
             assertBody(theme, "onSecondary/secondary", theme.onSecondary, theme.secondary)

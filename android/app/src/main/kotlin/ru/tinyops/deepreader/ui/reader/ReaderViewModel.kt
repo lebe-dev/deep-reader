@@ -810,6 +810,7 @@ class ReaderViewModel @Inject constructor(
         }
         val highlight = popover?.highlight()
             ?: draft.interaction.phraseAnchor?.let { TokenHighlight.Word(it) }
+            ?: draft.interaction.menu?.sentenceRange?.let { TokenHighlight.Sentence(it.first, it.last) }
         return ReaderOverlays(
             popover = popover,
             menu = draft.interaction.menu,

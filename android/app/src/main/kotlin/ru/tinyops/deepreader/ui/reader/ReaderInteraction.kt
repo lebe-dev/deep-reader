@@ -56,7 +56,9 @@ data class ReaderSentenceMenu(
     /** The covering sentence, empty when none covers the token. */
     val original: String,
     val translation: String,
-    val quote: String = original
+    val quote: String = original,
+    /** Token range of the covering sentence, null when none covers the token. */
+    val sentenceRange: IntRange? = null
 ) {
     val hasSentence: Boolean get() = original.isNotBlank()
 
@@ -188,7 +190,8 @@ fun buildReaderSentenceMenu(
         alreadySaved = matchWord(index, token) != null,
         original = original,
         translation = sentence?.translation.orEmpty(),
-        quote = quote
+        quote = quote,
+        sentenceRange = sentence?.let { it.startIndex..it.endIndex }
     )
 }
 
