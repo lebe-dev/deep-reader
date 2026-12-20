@@ -50,6 +50,7 @@ flowchart LR
 - `core/enrich/` - bot-wall detection, chunk splitting, known-vocabulary filtering, normalization guard, enrichment sanitizing and merging, and prompt building.
 - `core/transcript/` - YouTube link parsing and validation, transcript formatting into Markdown chapters and timestamped paragraphs, and escaping that keeps spoken prose from being read as Markdown blocks.
 - `core/pipeline/` - built-in enrichment, summary, normalize, and translate prompts plus the default bot-wall signatures.
+- `core/motioncues/` (`ru.tinyops.deepreader.core.motioncues`) - sensor models (`MotionSensorSample`, `VehicleMotionState`, `MotionCueOffset`, `MotionCueFrame`), `SensorAxisRemapper`, `GravityFallbackFilter`, `VehicleMotionDetector`, `MotionCuePhysics`, and `MotionCuesEngine`.
 
 The vocabulary normalization test reads `../internal/vocab/testdata/normalize_golden.json`, so Kotlin keys stay identical to the Go and TypeScript implementations.
 
@@ -73,7 +74,7 @@ The vocabulary normalization test reads `../internal/vocab/testdata/normalize_go
 
 `DeepReaderApp` is the Hilt application: it installs Sentry when a DSN is configured, starts `SyncTriggers`, sweeps orphaned transcription cache directories in the background, and provides the app-wide Coil image loader.
 
-`MainActivity` renders edge-to-edge Compose content and reads `deepreader://article/<id>` and `deepreader://library` intents.
+`MainActivity` renders edge-to-edge Compose content, reads `deepreader://article/<id>` and `deepreader://library` intents, drives `MotionCuesController` in `onStart`/`onStop`, and renders `VehicleMotionCuesOverlay` above `DeepReaderNavHost`.
 
 Navigation uses typed Compose routes (`ui/navigation/Routes.kt`): Connect, Setup, Login, Library, Reader, Words, and Settings. `SettingsRoute` carries an optional section name, so a hint can open a specific section. A `deepreader://settings/<section>` link opens the same hub from outside the app, which the library and the share sheet use to send the user straight to the audio provider settings when no Whisper provider is configured.
 
@@ -113,7 +114,7 @@ Room upgrades run through the explicit migrations registered in `StorageModule`;
 
 `EncryptedAudioConfigStore` keeps the audio transcription provider settings in a third Tink-encrypted DataStore file outside Room: base URL, model, outline model, API key, language, timestamp toggle, and the Wi-Fi-only option. The config is device-scoped and never synced, so each install points at its own transcription endpoint; `AudioTranscriptionConfig` masks the key for display, omits it from `toString`, and offers OpenRouter and OpenAI presets. Clearing the key keeps the endpoint and preferences, and clearing the article cache leaves the config intact.
 
-`DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, last login name, background sync interval, image prefetch toggles, the application log switch and level, the download and processing targets used in server mode, and the on-device pipeline settings (`localMarkdownNewEnabled`, `localMarkdownBaseUrl`, `localMarkdownDailyLimit`, `localNormalizeEnabled`, `localChunkTokensDefault`, `localMaxRetries`, `localRequestTimeoutSeconds`). Synced settings live in the `sync_state` snapshot instead; before the first sync delivers one, `SettingsRepository` falls back to `SettingsDefaults.defaultSettings()`, so the settings sections stay editable without a server.
+`DevicePrefsStore` keeps device-scoped preferences: reader theme, font, width, reading marks, `motionCuesMode` (`MotionCuesMode`: `AUTOMATIC` default, `ON`, `OFF`), last login name, background sync interval, image prefetch toggles, the application log switch and level, the download and processing targets used in server mode, and the on-device pipeline settings (`localMarkdownNewEnabled`, `localMarkdownBaseUrl`, `localMarkdownDailyLimit`, `localNormalizeEnabled`, `localChunkTokensDefault`, `localMaxRetries`, `localRequestTimeoutSeconds`). Synced settings live in the `sync_state` snapshot instead; before the first sync delivers one, `SettingsRepository` falls back to `SettingsDefaults.defaultSettings()`, so the settings sections stay editable without a server.
 
 ### Mode-aware repositories
 
@@ -271,12 +272,21 @@ Fullscreen reading hides the top bar and the system bars. The reading area keeps
 
 Reader typefaces are bundled as TTF files in `res/font/`: PT Serif, Libre Baskerville, Merriweather, and Atkinson Hyperlegible. Font size and line height come from the synced reading settings, while theme, typeface, column width, and reading marks are device preferences. When the system animation scale is zero or battery saver is active, `LocalReducedMotion` disables shimmer, smooth scrolling, and expand transitions.
 
+## Vehicle Motion Cues
+
+Peripheral edge cues help reduce motion sickness while reading in a moving vehicle. The mode is stored as `MotionCuesMode` (`AUTOMATIC`, `ON`, `OFF`; default `AUTOMATIC`) in `DevicePrefsStore` and can be changed in Settings > Appearance or in the reader options menu (`MotionCuesMenuRow`).
+
+- **Core (`ru.tinyops.deepreader.core.motioncues`)**: pure Kotlin processing with `SensorAxisRemapper` and `GravityFallbackFilter` for display-rotation mapping and accelerometer fallback, `VehicleMotionDetector` for `IDLE` / `VEHICLE_ACTIVE` detection, `MotionCuePhysics` for spring-damper cue offsets, and `MotionCuesEngine` coordinating sample processing and frame steps.
+- **Sensors (`ui/motioncues/MotionSensorBridge.kt`)**: `AndroidMotionSensorBridge` (bound by `di/MotionCuesModule.kt`) reads `TYPE_LINEAR_ACCELERATION`, `TYPE_GRAVITY`, and optional `TYPE_GYROSCOPE`, falling back to `TYPE_ACCELEROMETER` filtered through `GravityFallbackFilter`.
+- **Controller (`ui/motioncues/MotionCuesController.kt`)**: a Hilt singleton that combines `motionCuesMode` with foreground lifecycle (`onStart`/`onStop`), unregisters sensors in the background or when `OFF`, exposes `MotionCuesUiState` only for visibility and vehicle-state changes, and keeps live offsets in `readOffset()`. In `AUTOMATIC` mode it samples at `SENSOR_DELAY_UI` while idle and switches to `SENSOR_DELAY_GAME` when `VEHICLE_ACTIVE`; `ON` always uses `SENSOR_DELAY_GAME`.
+- **Overlay (`ui/motioncues/VehicleMotionCuesOverlay.kt`)**: renders six non-touch-intercepting dual-tone dots (three per vertical edge, themed via `motionCueDotColors`) inside `WindowInsets.systemBars`. It advances physics on `withFrameNanos` and reads `controller.readOffset()` inside the `Canvas` draw scope so updates do not trigger recomposition. It intentionally ignores `LocalReducedMotion`.
+
 ## Settings
 
 `SettingsScreen` is a hub of grouped section rows; each row opens its section as a separate page with a back arrow. The groups follow the operation mode: a standalone install hides the connected server group (Processing, Public Pages, Security, API & MCP, Server) entirely. Reading and appearance always read the seeded settings snapshot, so they stay editable before the first sync.
 
 - **Reading**: CEFR level, the minimum difficulty that gets highlighted, vocabulary assistance, the Markdown budget warning threshold, the bot-wall signature list with a reset to the built-in set, and the reader typeface.
-- **Appearance**: theme, font size, line spacing, column width, reading marks, and a live preview. Theme, typeface, column width, and marks are device preferences; size and spacing sync.
+- **Appearance**: theme, font size, line spacing, column width, reading marks, vehicle motion cues (`MotionCuesMode`), and a live preview. Theme, typeface, column width, marks, and motion cues mode are device preferences; size and spacing sync.
 - **LLM**: provider CRUD works offline in local mode against `local_providers` and the encrypted secret store, with a reasoning level per profile, a test-connection action, and prompt editors that fall back to the built-in defaults. Local mode also exposes the markdown.new toggle and budget, normalization, chunk size, retries, and request timeout.
 - **Processing**: visible in server mode. Two independent choices decide who downloads (extracts) new links and who processes them (normalizes, summarizes, translates). The section also reports the active on-device provider when processing runs here, because the LLM section then manages the local profile list.
 - **Audio**: the Whisper provider (presets, base URL, model, outline model, API key, test connection), transcript language, timestamp links, and the Wi-Fi-only option, plus the installed yt-dlp version with a one-tap update. The section appears in both modes because the audio config is device-scoped.
