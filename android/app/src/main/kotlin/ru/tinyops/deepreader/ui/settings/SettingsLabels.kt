@@ -6,6 +6,7 @@ import ru.tinyops.deepreader.core.model.CefrLevel
 import ru.tinyops.deepreader.core.model.FontSize
 import ru.tinyops.deepreader.core.model.LineHeight
 import ru.tinyops.deepreader.data.prefs.AudioProviderPreset
+import ru.tinyops.deepreader.data.prefs.MotionCuesMode
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
@@ -85,6 +86,14 @@ internal val ReaderWidth.labelRes: Int
         ReaderWidth.NARROW -> R.string.settings_width_narrow
         ReaderWidth.MEDIUM -> R.string.settings_width_medium
         ReaderWidth.WIDE -> R.string.settings_width_wide
+    }
+
+@get:StringRes
+internal val MotionCuesMode.labelRes: Int
+    get() = when (this) {
+        MotionCuesMode.AUTOMATIC -> R.string.settings_motion_cues_automatic
+        MotionCuesMode.ON -> R.string.settings_motion_cues_on
+        MotionCuesMode.OFF -> R.string.settings_motion_cues_off
     }
 
 @StringRes

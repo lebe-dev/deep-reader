@@ -56,6 +56,7 @@ import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAudioConfigStore
 import ru.tinyops.deepreader.data.prefs.EncryptedProviderSecretsStore
+import ru.tinyops.deepreader.data.prefs.MotionCuesMode
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
@@ -323,12 +324,34 @@ class SettingsViewModelTest {
         viewModel.applyReaderWidth(ReaderWidth.WIDE)
         viewModel.applyUnderlines(false)
         viewModel.applyReaderFont(ReaderFont.MERRIWEATHER)
+        viewModel.applyMotionCuesMode(MotionCuesMode.OFF)
 
         val prefs = devicePrefs.current()
         assertEquals(ReaderTheme.DARK, prefs.readerTheme)
         assertEquals(ReaderWidth.WIDE, prefs.readerWidth)
         assertEquals(false, prefs.showReaderMarks)
         assertEquals(ReaderFont.MERRIWEATHER, prefs.readerFont)
+        assertEquals(MotionCuesMode.OFF, prefs.motionCuesMode)
+        assertTrue(queuedKinds().isEmpty())
+    }
+
+    @Test
+    fun setMotionCuesModeEventPersistsAndUpdatesState() = runBlocking {
+        assertEquals(MotionCuesMode.AUTOMATIC, viewModel.state.value.devicePrefs.motionCuesMode)
+
+        viewModel.onEvent(SettingsEvent.Appearance.SetMotionCuesMode(MotionCuesMode.ON))
+
+        val deadline = System.currentTimeMillis() + 5_000
+        while (
+            System.currentTimeMillis() < deadline &&
+            viewModel.state.value.devicePrefs.motionCuesMode != MotionCuesMode.ON
+        ) {
+            dispatcher.scheduler.runCurrent()
+            Thread.sleep(10)
+        }
+
+        assertEquals(MotionCuesMode.ON, devicePrefs.current().motionCuesMode)
+        assertEquals(MotionCuesMode.ON, viewModel.state.value.devicePrefs.motionCuesMode)
         assertTrue(queuedKinds().isEmpty())
     }
 

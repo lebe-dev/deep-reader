@@ -46,6 +46,7 @@ import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.MotionCuesMode
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
@@ -164,6 +165,7 @@ sealed interface SettingsEvent {
         data class SetLineHeight(val value: String) : Appearance
         data class SetWidth(val width: ReaderWidth) : Appearance
         data class SetUnderlines(val enabled: Boolean) : Appearance
+        data class SetMotionCuesMode(val mode: MotionCuesMode) : Appearance
     }
 
     sealed interface Device : SettingsEvent {
@@ -367,6 +369,10 @@ class SettingsViewModel @Inject constructor(
 
     internal suspend fun applyUnderlines(enabled: Boolean) {
         devicePrefsStore.setShowReaderMarks(enabled)
+    }
+
+    internal suspend fun applyMotionCuesMode(mode: MotionCuesMode) {
+        devicePrefsStore.setMotionCuesMode(mode)
     }
 
     /**
@@ -727,6 +733,7 @@ class SettingsViewModel @Inject constructor(
             is SettingsEvent.Appearance.SetLineHeight -> launchAction { applyLineHeight(event.value) }
             is SettingsEvent.Appearance.SetWidth -> launchAction { applyReaderWidth(event.width) }
             is SettingsEvent.Appearance.SetUnderlines -> launchAction { applyUnderlines(event.enabled) }
+            is SettingsEvent.Appearance.SetMotionCuesMode -> launchAction { applyMotionCuesMode(event.mode) }
         }
     }
 

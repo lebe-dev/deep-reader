@@ -17,6 +17,7 @@ import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.model.FontSize
 import ru.tinyops.deepreader.core.model.LineHeight
 import ru.tinyops.deepreader.core.model.SettingsDefaults
+import ru.tinyops.deepreader.data.prefs.MotionCuesMode
 import ru.tinyops.deepreader.data.prefs.ReaderFont
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.prefs.ReaderWidth
@@ -87,6 +88,17 @@ internal fun AppearanceSettingsSection(
                 checked = state.devicePrefs.showReaderMarks,
                 onCheckedChange = { onEvent(SettingsEvent.Appearance.SetUnderlines(it)) }
             )
+        }
+        SettingsGroupCard {
+            SettingsLabel(stringResource(R.string.settings_motion_cues))
+            SettingsChoiceChips(
+                options = MotionCuesMode.entries.map { mode -> stringResource(mode.labelRes) },
+                selectedIndex = MotionCuesMode.entries.indexOf(state.devicePrefs.motionCuesMode),
+                onSelect = { index ->
+                    onEvent(SettingsEvent.Appearance.SetMotionCuesMode(MotionCuesMode.entries[index]))
+                }
+            )
+            SettingsHint(stringResource(R.string.settings_motion_cues_hint))
         }
         AppearancePreview(state)
     }
