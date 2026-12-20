@@ -14,11 +14,14 @@ import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
+import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.drop
+import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.mapLatest
 import kotlinx.coroutines.flow.stateIn
+import kotlinx.coroutines.flow.update
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
@@ -156,6 +159,7 @@ class ReaderViewModel @Inject constructor(
     private val articleId: String = checkNotNull(savedStateHandle.get<String>(ARTICLE_ID_ARG))
 
     private val loadStatus = MutableStateFlow<ReaderLoad>(ReaderLoad.Loading)
+    private val payloadReadAttempt = MutableStateFlow(0)
     private val palette = MutableStateFlow(ReaderPalette.LIGHT)
     private val interaction = MutableStateFlow(InteractionState())
     private val captureSession = CaptureSession()
@@ -174,7 +178,14 @@ class ReaderViewModel @Inject constructor(
 
     private val content: StateFlow<ContentSnapshot> = combine(
         articleRepository.observeArticle(articleId),
-        articleRepository.observePayload(articleId),
+        payloadReadAttempt.flatMapLatest {
+            articleRepository.observePayload(articleId).catch { error ->
+                if (error !is Exception || error is CancellationException) throw error
+                reportLoadFailure(error)
+                loadStatus.value = ReaderLoad.Failed(error.message)
+                emit(null)
+            }
+        },
         articleRepository.observeProgress(articleId),
         articleRepository.observeCollapsed(articleId).map { it?.collapsed?.toSet().orEmpty() },
         vocabIndex
@@ -271,6 +282,7 @@ class ReaderViewModel @Inject constructor(
 
     /** Retries a failed or offline load. */
     fun retry() {
+        payloadReadAttempt.update { it + 1 }
         viewModelScope.launch { loadArticle() }
     }
 
@@ -479,23 +491,23 @@ class ReaderViewModel @Inject constructor(
 
     @Suppress("TooGenericExceptionCaught", "SwallowedException")
     private suspend fun loadArticle() {
-        if (syncEngine.isReEnrichPending(articleId)) {
-            loadStatus.value = ReaderLoad.Processing(stage = "", coverage = 0.0)
-            startPolling()
-            return
-        }
-        val cached = articleRepository.cachedPayload(articleId)
-        if (cached != null) {
-            loadStatus.value = ReaderLoad.Ready
-            pollWhileProcessing(cached)
-            return
-        }
-        if (!networkMonitor.isOnline.value) {
-            loadStatus.value = offlineLoad(articleRepository.article(articleId)?.status)
-            return
-        }
-        loadStatus.value = ReaderLoad.Loading
         try {
+            if (syncEngine.isReEnrichPending(articleId)) {
+                loadStatus.value = ReaderLoad.Processing(stage = "", coverage = 0.0)
+                startPolling()
+                return
+            }
+            val cached = articleRepository.cachedPayload(articleId)
+            if (cached != null) {
+                loadStatus.value = ReaderLoad.Ready
+                pollWhileProcessing(cached)
+                return
+            }
+            if (!networkMonitor.isOnline.value) {
+                loadStatus.value = offlineLoad(articleRepository.article(articleId)?.status)
+                return
+            }
+            loadStatus.value = ReaderLoad.Loading
             when (val result = articleRepository.refreshPayload(articleId)) {
                 is ArticleFetchResult.Ready -> loadStatus.value = ReaderLoad.Ready
                 is ArticleFetchResult.Processing -> {

@@ -130,6 +130,8 @@ View models observe Room flows as their single UI data source. Repositories bran
 
 Retrofit (`data/api/`) resolves the server URL per request through `BaseUrlInterceptor`, attaches the bearer token in `AuthInterceptor`, and maps failures to `ApiError` variants (`OfflineError`, `UnauthorizedError`, `RateLimitedError`, `ClientError`, `ServerError`).
 
+`ArticlePayloadDao` reads the cached article's large text and JSON fields in bounded byte slices to fit Android's SQLite cursor window. It reassembles each field before decoding and reads the slices and metadata in one transaction. The reader reports cache read failures through the diagnostics pipeline and lets the user retry.
+
 ### Mixed download and processing
 
 Settings > Processing controls two stages independently in server mode: the download (fetch and extract) and the processing (normalization, summary, and translations). Either stage can run on the device or on the server, so the phone can download a page over a weak link and leave the expensive model work to the server.
