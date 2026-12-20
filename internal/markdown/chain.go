@@ -64,8 +64,51 @@ func (c *Chain) Extract(ctx context.Context, rawURL string) (*ports.ExtractResul
 
 	result, perr := c.primary.Extract(ctx, rawURL)
 	if perr == nil {
-		slog.Info("markdown: extracted via markdown.new",
-			"url", rawURL, "units_used_today", usedAfter, "daily_limit", c.dailyLimit)
+		primaryQ := evaluateQuality(result.HTML, result.Text)
+		if !primaryQ.suspect() {
+			slog.Info("markdown: extracted via markdown.new",
+				"url", rawURL,
+				"units_used_today", usedAfter,
+				"daily_limit", c.dailyLimit,
+				"text_bytes", len(result.Text),
+			)
+			return result, nil
+		}
+
+		fallbackResult, ferr := c.fallback.Extract(ctx, rawURL)
+		if ferr != nil {
+			slog.Warn("markdown: suspect primary kept after fallback error",
+				"url", rawURL,
+				"reason", primaryQ.reason,
+				"primary_words", primaryQ.wordCount,
+				"chosen", "primary",
+				"err", ferr,
+			)
+			return result, nil
+		}
+
+		fallbackQ := evaluateQuality("", fallbackResult.Text)
+		if shouldChooseFallback(primaryQ, fallbackQ) {
+			if rerr := c.budget.RefundMarkdownUnits(ctx, c.cost); rerr != nil {
+				slog.Warn("markdown: failed to refund units after quality fallback", "url", rawURL, "err", rerr)
+			}
+			slog.Warn("markdown: suspect primary replaced by readability fallback",
+				"url", rawURL,
+				"reason", primaryQ.reason,
+				"primary_words", primaryQ.wordCount,
+				"fallback_words", fallbackQ.wordCount,
+				"chosen", "readability",
+			)
+			return fallbackResult, nil
+		}
+
+		slog.Warn("markdown: suspect primary kept after weaker fallback",
+			"url", rawURL,
+			"reason", primaryQ.reason,
+			"primary_words", primaryQ.wordCount,
+			"fallback_words", fallbackQ.wordCount,
+			"chosen", "primary",
+		)
 		return result, nil
 	}
 

@@ -160,6 +160,14 @@ func (c *Client) Extract(ctx context.Context, rawURL string) (*ports.ExtractResu
 		return nil, ErrEmptyContent
 	}
 
+	slog.Debug("markdown: content converted",
+		"url", rawURL,
+		"method", out.Method,
+		"raw_bytes", len(out.Content),
+		"text_bytes", len(text),
+		"link_count", countLinks(out.Content),
+	)
+
 	canonical := out.URL
 	if canonical == "" {
 		canonical = rawURL

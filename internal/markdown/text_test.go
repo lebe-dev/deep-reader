@@ -85,6 +85,31 @@ func TestMarkdownToText(t *testing.T) {
 			in:   `\# Title \* By author \* 33 points`,
 			want: "Title  By author  33 points",
 		},
+		{
+			name: "adjacent inline links separated by single space",
+			in:   "[Books](/book)[Movies](/movies)[Series](/series)",
+			want: "Books Movies Series",
+		},
+		{
+			name: "adjacent tag links separated by single space",
+			in:   "[#Tag One](/tag/one)[#Tag Two](/tag/two)",
+			want: "#Tag One #Tag Two",
+		},
+		{
+			name: "link followed by trailing punctuation has no extra space",
+			in:   "[Word](/word), and [Word](/word).",
+			want: "Word, and Word.",
+		},
+		{
+			name: "empty link before non-empty link adds no leading space",
+			in:   "[](https://example.com)[Title](/title)",
+			want: "Title",
+		},
+		{
+			name: "adjacent reference links separated by single space",
+			in:   "[One][1][Two][2]",
+			want: "One Two",
+		},
 	}
 
 	for _, tt := range tests {

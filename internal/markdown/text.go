@@ -60,16 +60,16 @@ func markdownToText(md string) string {
 }
 
 var (
-	frontmatterRe   = regexp.MustCompile(`(?s)\A---\n.*?\n---\n?`)
-	headingRe       = regexp.MustCompile(`^\s{0,3}#{1,6}\s+`)
-	blockquoteRe    = regexp.MustCompile(`^\s*>\s?`)
-	listMarkerRe    = regexp.MustCompile(`^\s*([-*+]|\d+[.)])\s+`)
-	imageRe         = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
-	inlineLinkRe    = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
-	referenceLinkRe = regexp.MustCompile(`\[([^\]]*)\]\[[^\]]*\]`)
-	autolinkRe      = regexp.MustCompile(`<https?://[^>\s]+>`)
-	tableDelimRe    = regexp.MustCompile(`^\|?[\s:|-]+\|[\s:|-]*$`)
-	blankRunRe      = regexp.MustCompile(`\n{3,}`)
+	frontmatterRe = regexp.MustCompile(`(?s)\A---\n.*?\n---\n?`)
+	headingRe     = regexp.MustCompile(`^\s{0,3}#{1,6}\s+`)
+	blockquoteRe  = regexp.MustCompile(`^\s*>\s?`)
+	listMarkerRe  = regexp.MustCompile(`^\s*([-*+]|\d+[.)])\s+`)
+	imageRe       = regexp.MustCompile(`!\[[^\]]*\]\([^)]*\)`)
+	inlineLinkRe  = regexp.MustCompile(`\[([^\]]*)\]\([^)]*\)`)
+	anyLinkRe     = regexp.MustCompile(`\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])`)
+	autolinkRe    = regexp.MustCompile(`<https?://[^>\s]+>`)
+	tableDelimRe  = regexp.MustCompile(`^\|?[\s:|-]+\|[\s:|-]*$`)
+	blankRunRe    = regexp.MustCompile(`\n{3,}`)
 )
 
 // mdPunct is the set of ASCII punctuation characters CommonMark allows to be
@@ -212,8 +212,7 @@ func CleanInline(line string) string {
 // autolinks, and emphasis/code markers.
 func inlineClean(line string) string {
 	line = imageRe.ReplaceAllString(line, "")
-	line = inlineLinkRe.ReplaceAllString(line, "$1")
-	line = referenceLinkRe.ReplaceAllString(line, "$1")
+	line = replaceLinks(line)
 	line = autolinkRe.ReplaceAllString(line, "")
 	// Emphasis / strikethrough / inline code markers.
 	for _, marker := range []string{"**", "__", "~~", "`", "*"} {
@@ -226,6 +225,59 @@ func inlineClean(line string) string {
 	// Table cell pipes → spaces so adjacent cells don't fuse into one token.
 	line = strings.ReplaceAll(line, "|", " ")
 	return strings.TrimSpace(line)
+}
+
+// replaceLinks strips inline and reference link targets while keeping labels.
+// Directly adjacent non-empty labels are separated by a single space so glued
+// navigation links do not merge into one token.
+func replaceLinks(line string) string {
+	matches := anyLinkRe.FindAllStringSubmatchIndex(line, -1)
+	if len(matches) == 0 {
+		return line
+	}
+	var b strings.Builder
+	b.Grow(len(line))
+	prevEnd := 0
+	prevNonEmptyLink := false
+	prevEndedWithSpace := false
+
+	for _, m := range matches {
+		if m[0] > prevEnd {
+			gap := line[prevEnd:m[0]]
+			b.WriteString(gap)
+			prevNonEmptyLink = false
+			prevEndedWithSpace = endsWithHorizontalSpace(gap)
+		}
+
+		label := line[m[2]:m[3]]
+		nonEmpty := strings.TrimSpace(label) != ""
+		if nonEmpty {
+			if prevNonEmptyLink && m[0] == prevEnd && !prevEndedWithSpace && !startsWithHorizontalSpace(label) {
+				b.WriteByte(' ')
+			}
+			b.WriteString(label)
+			prevNonEmptyLink = true
+			prevEndedWithSpace = endsWithHorizontalSpace(label)
+		}
+		prevEnd = m[1]
+	}
+	b.WriteString(line[prevEnd:])
+	return b.String()
+}
+
+func startsWithHorizontalSpace(s string) bool {
+	if s == "" {
+		return false
+	}
+	return s[0] == ' ' || s[0] == '\t'
+}
+
+func endsWithHorizontalSpace(s string) bool {
+	if s == "" {
+		return false
+	}
+	last := s[len(s)-1]
+	return last == ' ' || last == '\t'
 }
 
 // stripEmphasisUnderscores removes underscores that act as emphasis delimiters
