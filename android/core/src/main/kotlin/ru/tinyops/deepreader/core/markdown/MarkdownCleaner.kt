@@ -21,8 +21,10 @@ private val HEADING_REGEX = Regex("""^\s{0,3}#{1,6}\s+""")
 private val BLOCKQUOTE_REGEX = Regex("""^\s*>\s?""")
 private val LIST_MARKER_REGEX = Regex("""^\s*([-*+]|\d+[.)])\s+""")
 private val IMAGE_REGEX = Regex("""!\[[^\]]*\]\([^)]*\)""")
-private val INLINE_LINK_REGEX = Regex("""\[([^\]]*)\]\([^)]*\)""")
-private val REFERENCE_LINK_REGEX = Regex("""\[([^\]]*)\]\[[^\]]*\]""")
+private val LINK_REGEX = Regex("""\[([^\]]*)\](?:\([^)]*\)|\[[^\]]*\])""")
+private val NO_SPACE_BEFORE_PUNCTUATION = setOf(
+    ',', '.', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '\u2019', '\u201D', '\u00BB'
+)
 private val AUTOLINK_REGEX = Regex("""<https?://[^>\s]+>""")
 private val TABLE_DELIMITER_REGEX = Regex("""^\|?[\s:|-]+\|[\s:|-]*$""")
 private val BLANK_RUN_REGEX = Regex("""\n{3,}""")
@@ -107,8 +109,7 @@ fun isPlaceholderTitle(title: String): Boolean = title.isEmpty() || title.equals
  */
 fun cleanInline(line: String): String {
     var text = IMAGE_REGEX.replace(line, "")
-    text = INLINE_LINK_REGEX.replace(text) { it.groupValues[1] }
-    text = REFERENCE_LINK_REGEX.replace(text) { it.groupValues[1] }
+    text = replaceLinks(text)
     text = AUTOLINK_REGEX.replace(text, "")
     for (marker in EMPHASIS_MARKERS) {
         text = text.replace(marker, "")
@@ -205,6 +206,33 @@ private fun stripBlockPrefix(line: String): String {
         stripped = BLOCKQUOTE_REGEX.replace(stripped, "")
     }
     return LIST_MARKER_REGEX.replace(stripped, "")
+}
+
+private fun replaceLinks(text: String): String {
+    if ('[' !in text) return text
+    val out = StringBuilder(text.length)
+    var cursor = 0
+    var prevLinkHadText = false
+    for (match in LINK_REGEX.findAll(text)) {
+        val between = text.substring(cursor, match.range.first)
+        if (between.isNotEmpty()) {
+            out.append(between)
+            prevLinkHadText = false
+        }
+        val label = match.groupValues[1]
+        if (label.isNotEmpty()) {
+            if (prevLinkHadText && label[0] !in NO_SPACE_BEFORE_PUNCTUATION) {
+                out.append(' ')
+            }
+            out.append(label)
+            prevLinkHadText = !label.last().isWhitespace()
+        }
+        cursor = match.range.last + 1
+    }
+    if (cursor < text.length) {
+        out.append(text, cursor, text.length)
+    }
+    return out.toString()
 }
 
 private fun isWordCharacter(character: Char?): Boolean =

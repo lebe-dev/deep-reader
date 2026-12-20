@@ -58,7 +58,25 @@ class MarkdownCleanerTest {
                 "This is bold and code and strike."
             ),
             TextCase("snake_case preserved", "Call the_function now.", "Call the_function now."),
-            TextCase("escaped emphasis and brackets cleaned", "\\_Hello\\_ and \\[note\\]", "Hello and [note]")
+            TextCase("escaped emphasis and brackets cleaned", "\\_Hello\\_ and \\[note\\]", "Hello and [note]"),
+            TextCase(
+                "adjacent inline links are spaced",
+                "[Books](/book)[Movies](/movies)[Series](/series)",
+                "Books Movies Series"
+            ),
+            TextCase(
+                "adjacent tagged inline links are spaced",
+                "[#Tag One](/tag/one)[#Tag Two](/tag/two)",
+                "#Tag One #Tag Two"
+            ),
+            TextCase("link before comma keeps no extra space", "[Word](/word),", "Word,"),
+            TextCase("link before period keeps no extra space", "[Word](/word).", "Word."),
+            TextCase(
+                "empty link before titled link adds no leading space",
+                "[](https://example.com)[Title](/title)",
+                "Title"
+            ),
+            TextCase("adjacent reference links are spaced", "[One][1][Two][2]", "One Two")
         )
 
         for (case in cases) {
