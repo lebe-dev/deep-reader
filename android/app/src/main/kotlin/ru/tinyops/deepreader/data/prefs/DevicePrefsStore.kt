@@ -37,6 +37,9 @@ enum class ReaderFont { PT_SERIF, LIBRE_BASKERVILLE, MERRIWEATHER, ATKINSON_HYPE
 /** Reading column width selected on this device. */
 enum class ReaderWidth { NARROW, MEDIUM, WIDE }
 
+/** Vehicle motion cues overlay mode selected on this device. */
+enum class MotionCuesMode { AUTOMATIC, ON, OFF }
+
 /** Where one ingestion stage runs while connected to a server. */
 enum class StageTarget { SERVER, DEVICE }
 
@@ -50,6 +53,7 @@ data class DevicePrefs(
     val readerTheme: ReaderTheme = ReaderTheme.LIGHT,
     val readerFont: ReaderFont = ReaderFont.PT_SERIF,
     val readerWidth: ReaderWidth = ReaderWidth.MEDIUM,
+    val motionCuesMode: MotionCuesMode = MotionCuesMode.AUTOMATIC,
     val showReaderMarks: Boolean = true,
     val lastLoginUsername: String = "",
     val backgroundSyncIntervalMinutes: Int = DEFAULT_BACKGROUND_SYNC_INTERVAL_MINUTES,
@@ -143,6 +147,10 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         dataStore.edit { it[Keys.READER_WIDTH] = width.name }
     }
 
+    suspend fun setMotionCuesMode(mode: MotionCuesMode) {
+        dataStore.edit { it[Keys.MOTION_CUES_MODE] = mode.name }
+    }
+
     suspend fun setShowReaderMarks(enabled: Boolean) {
         dataStore.edit { it[Keys.SHOW_READER_MARKS] = enabled }
     }
@@ -226,6 +234,7 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         readerTheme = this[Keys.READER_THEME].toReaderTheme(),
         readerFont = this[Keys.READER_FONT].toReaderFont(),
         readerWidth = this[Keys.READER_WIDTH].toReaderWidth(),
+        motionCuesMode = this[Keys.MOTION_CUES_MODE].toMotionCuesMode(),
         showReaderMarks = this[Keys.SHOW_READER_MARKS] ?: true,
         lastLoginUsername = this[Keys.LAST_LOGIN_USERNAME] ?: "",
         backgroundSyncIntervalMinutes = this[Keys.BACKGROUND_SYNC_INTERVAL_MINUTES]
@@ -255,6 +264,7 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         val READER_THEME = stringPreferencesKey("reader_theme")
         val READER_FONT = stringPreferencesKey("reader_font")
         val READER_WIDTH = stringPreferencesKey("reader_width")
+        val MOTION_CUES_MODE = stringPreferencesKey("motion_cues_mode")
         val SHOW_READER_MARKS = booleanPreferencesKey("show_reader_marks")
         val LAST_LOGIN_USERNAME = stringPreferencesKey("last_login_username")
         val BACKGROUND_SYNC_INTERVAL_MINUTES = intPreferencesKey("background_sync_interval_minutes")
@@ -287,6 +297,9 @@ private fun String?.toReaderFont(): ReaderFont =
 
 private fun String?.toReaderWidth(): ReaderWidth =
     ReaderWidth.entries.firstOrNull { it.name == this } ?: ReaderWidth.MEDIUM
+
+private fun String?.toMotionCuesMode(): MotionCuesMode =
+    MotionCuesMode.entries.firstOrNull { it.name == this } ?: MotionCuesMode.AUTOMATIC
 
 private fun String?.toLogLevel(): LogLevel = LogLevel.entries.firstOrNull { it.name == this } ?: LogLevel.INFO
 
