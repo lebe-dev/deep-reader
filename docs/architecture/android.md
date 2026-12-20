@@ -317,7 +317,7 @@ Events carry an `area` tag (`api`, `db`, `sync`, `reader`, `vocab`, `auth`, `aud
 - `VERSION` supplies `versionName`; `versionCode` is `major * 10000 + minor * 100 + patch`. Debug builds append `+<git short hash>`.
 - `SENTRY_ANDROID_DSN` (or `SENTRY_DSN`) and `SENTRY_ENVIRONMENT` become `BuildConfig` fields.
 - `PASSKEY_RP_ID` becomes the `asset_statements` resource that declares the app's web credentials origin to Android.
-- `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` come from the environment, root `.env`, or `android/keystore.properties`. Without them the release build is signed with the debug key and Gradle prints a warning.
+- `ANDROID_KEYSTORE_PATH`, `ANDROID_KEYSTORE_PASSWORD`, `ANDROID_KEY_ALIAS`, and `ANDROID_KEY_PASSWORD` come from the environment, root `.env`, or `android/keystore.properties`. Release builds fail when the signing configuration is missing instead of falling back to the debug key.
 - Debug builds keep `arm64-v8a` and `x86_64`; release builds ship only `arm64-v8a`, because each set of `youtubedl-android` binaries adds tens of megabytes. `useLegacyPackaging` extracts the native files to disk, which yt-dlp and FFmpeg require.
 
 Release builds enable R8 code and resource shrinking with explicit keep rules in `proguard-rules.pro` for kotlinx.serialization, Retrofit, Room, Hilt workers (including the on-device pipeline, translation, and transcription workers), Credential Manager exceptions, Sentry, and the `youtubedl-android` and FFmpeg packages. The signed artifact is `android/app/build/outputs/apk/release/app-release.apk`.

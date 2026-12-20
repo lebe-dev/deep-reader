@@ -140,9 +140,6 @@ android {
             ndk {
                 abiFilters += "arm64-v8a"
             }
-            if (!hasReleaseSigning) {
-                logger.warn("Release signing is not configured: signing the release build with the debug key")
-            }
             signingConfig = signingConfigs.findByName("release") ?: signingConfigs.getByName("debug")
         }
     }
@@ -173,6 +170,16 @@ android {
         abortOnError = true
         checkDependencies = false
         warningsAsErrors = false
+    }
+}
+
+gradle.taskGraph.whenReady {
+    val releaseTasks = setOf("assembleRelease", "bundleRelease", "packageRelease")
+    if (allTasks.any { it.project == project && it.name in releaseTasks } && !hasReleaseSigning) {
+        throw GradleException(
+            "Release signing is not configured: provide ANDROID_KEYSTORE_PATH, " +
+                "ANDROID_KEYSTORE_PASSWORD and ANDROID_KEY_ALIAS"
+        )
     }
 }
 

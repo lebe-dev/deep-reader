@@ -33,7 +33,15 @@ just deploy-android-release # build release, install, launch on the connected de
 
 ### Android release signing
 
-Release builds read the signing configuration from the environment, the root `.env` (loaded automatically by the Justfile), or `android/keystore.properties` (gitignored):
+Release builds are always signed with the release keystore (`ANDROID_KEYSTORE_PATH`, stored in the root `.env`) and fail when signing is not configured. Passwords are kept in macOS Keychain under the service `deep-reader-android-signing`; store them once with:
+
+```sh
+just store-android-signing
+```
+
+`just build-android-release` (or its alias `just android-release`) asks for confirmation in a macOS dialog, reads both passwords from Keychain, and passes them to Gradle through the environment. Cancelling the dialog or missing Keychain items stops the build.
+
+The build also reads the standard variables from the environment, the root `.env` (loaded automatically by the Justfile), or `android/keystore.properties` (gitignored):
 
 | Variable | Purpose |
 |---|---|
@@ -42,7 +50,7 @@ Release builds read the signing configuration from the environment, the root `.e
 | `ANDROID_KEY_ALIAS` (or `keyAlias`) | Key alias. |
 | `ANDROID_KEY_PASSWORD` (or `keyPassword`) | Key password; defaults to the keystore password. |
 
-Debug builds use the Gradle debug keystore and need no setup. When no release signing is configured, `just build-android-release` still produces an APK signed with the debug key and Gradle prints a warning, so the recipe works for local testing but not for an install that must keep a stable signing identity.
+Debug builds use the Gradle debug keystore and need no setup. Release tasks refuse to run unless the keystore path, password, and alias are all available; there is no fallback to the debug key.
 
 Release builds enable R8 code and resource shrinking. `android/app/proguard-rules.pro` keeps the reflected entry points of kotlinx.serialization, Retrofit, Room, Hilt workers, Credential Manager exceptions, and Sentry.
 

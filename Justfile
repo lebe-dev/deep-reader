@@ -1,6 +1,11 @@
 # Load .env (iOS sideload IDs, Android release signing and Sentry fields).
 set dotenv-load := true
 
+# Android release keystore lives outside the repository and worktrees.
+android_keystore := env("ANDROID_KEYSTORE_PATH", env("HOME", "") + "/.android-signing/deep-reader-release.jks")
+android_keychain_service := "deep-reader-android-signing"
+export ANDROID_KEYSTORE_PATH := android_keystore
+
 # --- Variables ---
 version := `tr -d '[:space:]' < VERSION 2>/dev/null || echo "0.0.0"`
 imageName := 'tinyops/deep-reader'
@@ -145,7 +150,43 @@ _android-gradle *tasks:
 
 build-android: (_android-gradle ":app:assembleDebug")
 
-build-android-release: (_android-gradle ":app:assembleRelease")
+# Build a signed release APK. Passwords are read from macOS Keychain after an
+# explicit confirmation dialog; the build fails without signing material.
+build-android-release:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    osascript -e 'display dialog "Sign the Android release APK?" buttons {"Cancel", "Sign"} default button "Sign" with title "Deep Reader"' >/dev/null
+
+    store_password="$(security find-generic-password -w -s "{{ android_keychain_service }}" -a "${USER}-store")"
+    key_password="$(security find-generic-password -w -s "{{ android_keychain_service }}" -a "${USER}-key")"
+    export ANDROID_KEYSTORE_PASSWORD="$store_password"
+    export ANDROID_KEY_PASSWORD="$key_password"
+    unset store_password key_password
+
+    just _android-gradle ":app:assembleRelease"
+
+android-release: build-android-release
+
+# Save Android keystore and key passwords into macOS Keychain (run once).
+store-android-signing:
+    #!/usr/bin/env bash
+    set -euo pipefail
+
+    if [[ ! -f "{{ android_keystore }}" ]]; then
+        echo "Keystore not found at {{ android_keystore }}" >&2
+        exit 1
+    fi
+
+    read -rsp "Keystore password: " store_pass
+    echo ""
+    read -rsp "Key password: " key_pass
+    echo ""
+
+    security add-generic-password -U -a "${USER}-store" -s "{{ android_keychain_service }}" -w "$store_pass"
+    security add-generic-password -U -a "${USER}-key" -s "{{ android_keychain_service }}" -w "$key_pass"
+    unset store_pass key_pass
+    echo "Saved signing passwords to macOS Keychain."
 
 # An installed Android SDK (or a local.properties) unlocks the :app tasks; the
 # pure-JVM :core module is always testable.
