@@ -4,6 +4,7 @@
 !openspec/**/*.md
 !README.md
 !DEV.md
+!THIRD-PARTY.md
 
 # Compiled backend binary
 /bin/
