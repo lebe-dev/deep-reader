@@ -21,6 +21,7 @@ import okhttp3.OkHttpClient
 import okhttp3.mockwebserver.MockResponse
 import okhttp3.mockwebserver.MockWebServer
 import okio.Buffer
+import org.jsoup.Jsoup
 import org.junit.After
 import org.junit.Before
 import org.junit.Rule
@@ -219,6 +220,91 @@ class LocalExtractorRouterTest {
             readability.extract("file:///etc/hosts")
         }
     }
+
+    @Test
+    fun suspectMarkdownFallsBackToReadabilityAndRefundsUnit() = runTest {
+        markdownServer.enqueue(MockResponse().setResponseCode(200).setBody(suspectMenuMarkdownBody()))
+        webServer.enqueue(htmlResponse())
+
+        val article = router.extract(articleUrl("/menu"))
+
+        assertEquals("How Compilers Work", article.title)
+        assertTrue(article.text.contains("A compiler turns source code"))
+        assertEquals(0, usage.get(today())?.unitsUsed)
+        assertEquals(1, markdownServer.requestCount)
+        assertEquals(1, webServer.requestCount)
+    }
+
+    @Test
+    fun suspectMarkdownStaysWhenReadabilityFails() = runTest {
+        markdownServer.enqueue(MockResponse().setResponseCode(200).setBody(suspectMenuMarkdownBody()))
+        webServer.enqueue(MockResponse().setResponseCode(500))
+
+        val article = router.extract(articleUrl("/menu-fail"))
+
+        assertEquals("Menu Dump", article.title)
+        assertEquals(1, usage.get(today())?.unitsUsed)
+        assertEquals(1, markdownServer.requestCount)
+        assertEquals(1, webServer.requestCount)
+    }
+
+    @Test
+    fun suspectMarkdownStaysWhenReadabilityIsWeaker() = runTest {
+        val truncatedLong = buildString {
+            append("This is a real sentence about compilers. ")
+            append("This second sentence explains parsing and lexical analysis clearly. ")
+            append("Another sentence discusses optimization passes in detail. ")
+            append("Then the text continues with more words about registers and memory and finally cuts")
+        }
+        markdownServer.enqueue(
+            MockResponse().setResponseCode(200).setBody(
+                buildJsonObject {
+                    put("success", true)
+                    put("url", "https://example.com/truncated")
+                    put("title", "Truncated Article")
+                    put("content", truncatedLong)
+                    put("method", "browser")
+                }.toString()
+            )
+        )
+        webServer.enqueue(
+            MockResponse()
+                .setResponseCode(200)
+                .setHeader("Content-Type", "text/html; charset=utf-8")
+                .setBody("<html><body><article><p>Too short.</p></article></body></html>")
+        )
+
+        val article = router.extract(articleUrl("/weaker"))
+
+        assertEquals("Truncated Article", article.title)
+        assertEquals(1, usage.get(today())?.unitsUsed)
+        assertEquals(1, markdownServer.requestCount)
+        assertEquals(1, webServer.requestCount)
+    }
+
+    @Test
+    fun readabilitySpacesAdjacentInlineElementsWithoutLeadingPunctuationSpace() {
+        val links = Jsoup.parseBodyFragment("<a>Books</a><a>Movies</a><a>Series</a>").body()
+        assertEquals("Books Movies Series", htmlToText(links))
+
+        val punctuated = Jsoup.parseBodyFragment("<a>Word</a>, <a>Next</a>.").body()
+        assertEquals("Word, Next.", htmlToText(punctuated))
+
+        val blocks = Jsoup.parseBodyFragment("<p>First paragraph.</p><p>Second paragraph.</p>").body()
+        assertEquals("First paragraph.\n\nSecond paragraph.", htmlToText(blocks))
+    }
+
+    private fun suspectMenuMarkdownBody(): String = buildJsonObject {
+        put("success", true)
+        put("url", "https://example.com/menu")
+        put("title", "Menu Dump")
+        put(
+            "content",
+            "[Books](/books)[Movies](/movies)[Series](/series)[Games](/games)" +
+                "[Comics](/comics)[Music](/music)[Podcasts](/podcasts)[Reviews](/reviews)"
+        )
+        put("method", "auto")
+    }.toString()
 
     private fun today(): String = LocalDate.now(ZoneOffset.UTC).toString()
 

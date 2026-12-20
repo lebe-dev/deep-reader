@@ -144,9 +144,12 @@ private val BLOCK_TAGS = setOf(
 )
 
 private val BLANK_RUN_REGEX = Regex("\\n{3,}")
+private val NO_SPACE_BEFORE_PUNCTUATION = setOf(
+    ',', '.', ';', ':', '!', '?', ')', ']', '}', '"', '\'', '\u2019', '\u201D', '\u00BB'
+)
 
 /** Renders the article body as paragraphs of plain text. */
-private fun htmlToText(content: Element): String {
+internal fun htmlToText(content: Element): String {
     val out = StringBuilder()
     appendText(content, out)
     val lines = out.toString().split('\n').map { it.trim() }
@@ -156,7 +159,7 @@ private fun htmlToText(content: Element): String {
 private fun appendText(element: Element, out: StringBuilder) {
     for (node in element.childNodes()) {
         when (node) {
-            is TextNode -> out.append(node.text().ifBlank { " " })
+            is TextNode -> appendTextNode(node, out)
             is Element -> {
                 val block = node.tagName() in BLOCK_TAGS
                 if (block) out.append('\n')
@@ -165,6 +168,25 @@ private fun appendText(element: Element, out: StringBuilder) {
             }
         }
     }
+}
+
+private fun appendTextNode(node: TextNode, out: StringBuilder) {
+    val raw = node.text()
+    if (raw.isBlank()) {
+        out.append(' ')
+        return
+    }
+    if (needsInlineSpace(out, raw)) {
+        out.append(' ')
+    }
+    out.append(raw)
+}
+
+private fun needsInlineSpace(out: StringBuilder, next: String): Boolean {
+    if (out.isEmpty()) return false
+    if (out.last().isWhitespace()) return false
+    if (next.first().isWhitespace()) return false
+    return next.first() !in NO_SPACE_BEFORE_PUNCTUATION
 }
 
 private const val MAX_BODY_BYTES: Long = 10L * 1024 * 1024

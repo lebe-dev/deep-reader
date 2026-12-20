@@ -14,9 +14,12 @@ import okhttp3.HttpUrl.Companion.toHttpUrlOrNull
 import okhttp3.OkHttpClient
 import okhttp3.Request
 import okhttp3.RequestBody.Companion.toRequestBody
+import ru.tinyops.deepreader.core.markdown.ExtractionQuality
+import ru.tinyops.deepreader.core.markdown.evaluateExtractionQuality
 import ru.tinyops.deepreader.core.markdown.isPlaceholderTitle
 import ru.tinyops.deepreader.core.markdown.markdownToText
 import ru.tinyops.deepreader.core.markdown.titleFromMarkdown
+import ru.tinyops.deepreader.data.log.AppLog
 import ru.tinyops.deepreader.di.PlainOkHttpClient
 
 /**
@@ -36,7 +39,10 @@ class MarkdownNewExtractor @Inject constructor(
         .build()
 
     /** Converts [url] through the service rooted at [baseUrl]. */
-    suspend fun extract(url: String, baseUrl: String): ExtractedArticle = withContext(Dispatchers.IO) {
+    suspend fun extract(url: String, baseUrl: String): ExtractedArticle = extractWithQuality(url, baseUrl).article
+
+    /** Converts [url] through the service rooted at [baseUrl] with quality metrics. */
+    suspend fun extractWithQuality(url: String, baseUrl: String): MarkdownExtractResult = withContext(Dispatchers.IO) {
         val target = url.toHttpUrlOrNull()
             ?: throw ExtractionError.PermanentError("Unsupported URL: $url")
         val endpoint = (baseUrl.trim().trimEnd('/') + "/").toHttpUrlOrNull()
@@ -61,7 +67,7 @@ class MarkdownNewExtractor @Inject constructor(
         }
     }
 
-    private fun readArticle(url: String, status: Int, body: ByteArray?): ExtractedArticle {
+    private fun readArticle(url: String, status: Int, body: ByteArray?): MarkdownExtractResult {
         validateStatus(status)
         val answer = decodeAnswer(body)
         if (!answer.success) {
@@ -73,12 +79,26 @@ class MarkdownNewExtractor @Inject constructor(
         if (text.isBlank()) {
             throw ExtractionError.PermanentError("Conversion returned empty content")
         }
-        return ExtractedArticle(
-            title = resolvedTitle(answer),
-            author = "",
-            lang = "",
-            canonicalUrl = answer.url.ifBlank { url },
-            text = text
+        val rawBytes = body?.size ?: 0
+        val textBytes = text.toByteArray(Charsets.UTF_8).size
+        val quality = evaluateExtractionQuality(answer.content, text)
+        AppLog.info(
+            TAG,
+            "Markdown conversion finished: method=${answer.method} raw_bytes=$rawBytes " +
+                "text_bytes=$textBytes link_count=${quality.linkCount}"
+        )
+        return MarkdownExtractResult(
+            article = ExtractedArticle(
+                title = resolvedTitle(answer),
+                author = "",
+                lang = "",
+                canonicalUrl = answer.url.ifBlank { url },
+                text = text
+            ),
+            method = answer.method,
+            rawBytes = rawBytes,
+            textBytes = textBytes,
+            quality = quality
         )
     }
 
@@ -109,6 +129,15 @@ class MarkdownNewExtractor @Inject constructor(
     }
 }
 
+/** Converted article together with response metadata and quality metrics. */
+data class MarkdownExtractResult(
+    val article: ExtractedArticle,
+    val method: String,
+    val rawBytes: Int,
+    val textBytes: Int,
+    val quality: ExtractionQuality
+)
+
 @Serializable
 private data class MarkdownNewRequest(
     val url: String,
@@ -122,8 +151,11 @@ private data class MarkdownNewResponse(
     val url: String = "",
     val title: String = "",
     val content: String = "",
+    val method: String = "",
     val error: String = ""
 )
+
+private const val TAG = "MarkdownNewExtractor"
 
 private const val MAX_BODY_BYTES: Long = 16L * 1024 * 1024
 
