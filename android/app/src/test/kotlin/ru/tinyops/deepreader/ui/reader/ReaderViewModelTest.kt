@@ -589,6 +589,31 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun progressFlushPersistsTheBoundaryAndResetDropsPendingUpdates() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.reportProgress(5, readBoundary = 30)
+        viewModel.flushProgress()
+        val saved = awaitProgress { it?.readBoundary == 30 }
+        assertEquals(5, saved?.position)
+        val payload = assertIs<OutboxPayload.ProgressState>(
+            OutboxPayloads.decode(awaitOutbox(OutboxKind.PROGRESS) { it.isNotEmpty() }.single().payloadJson)
+        )
+        assertEquals(30, payload.readBoundary)
+
+        viewModel.reportProgress(7, readBoundary = 55)
+        viewModel.resetProgress()
+        awaitProgress { it?.readBoundary == Progress.CLEARED_BOUNDARY }
+        advanceTimeBy(PROGRESS_DEBOUNCE_MS * 2)
+        runCurrent()
+
+        assertEquals(0, database.progressDao().getById(ARTICLE_ID)?.position)
+        assertEquals(Progress.CLEARED_BOUNDARY, database.progressDao().getById(ARTICLE_ID)?.readBoundary)
+    }
+
+    @Test
     fun theReadingPositionLandsOnTheCoveringRow() {
         val items = listOf(
             ParagraphItem("p1", emptyList(), QuoteMeta.NONE, firstTokenIndex = 0, lastTokenIndex = 4),

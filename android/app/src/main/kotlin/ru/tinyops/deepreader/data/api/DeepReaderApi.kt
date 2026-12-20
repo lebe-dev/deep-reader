@@ -277,7 +277,8 @@ data class HealthResponse(
 data class ProgressUpdate(
     val position: Int,
     @SerialName("is_read") val isRead: Boolean,
-    @SerialName("updated_at") val updatedAt: String
+    @SerialName("updated_at") val updatedAt: String,
+    @SerialName("read_boundary") val readBoundary: Int? = null
 )
 
 /** `PUT /api/articles/{id}/collapse` body. */

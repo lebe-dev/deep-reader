@@ -309,7 +309,8 @@ class LocalToServerMigrator @Inject constructor(
                     ProgressUpdate(
                         position = progress.position,
                         isRead = progress.isRead,
-                        updatedAt = progress.updatedAt
+                        updatedAt = progress.updatedAt,
+                        readBoundary = progress.readBoundary
                     )
                 )
             }

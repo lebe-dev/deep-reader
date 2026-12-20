@@ -121,6 +121,29 @@ class Migration3To4Test {
         assertSchema(file, version = CURRENT_VERSION)
     }
 
+    @Test
+    fun migrationFromVersion7KeepsProgressWithoutInventingAReadBoundary() = runBlocking {
+        val file = File(tempFolder.root, "deep_reader.db")
+        seedDatabase(file, version = 7)
+        SQLiteDatabase.openDatabase(file.path, null, SQLiteDatabase.OPEN_READWRITE).use { db ->
+            db.execSQL(
+                "INSERT INTO progress (article_id, position, is_read, updated_at) VALUES (?, ?, ?, ?)",
+                arrayOf<Any?>("a1", 7, 0, TIMESTAMP)
+            )
+        }
+
+        val database = openDatabase(file)
+        try {
+            val progress = assertNotNull(database.progressDao().getById("a1"))
+            assertEquals(7, progress.position)
+            assertEquals(null, progress.readBoundary)
+            database.progressDao().upsert(progress.copy(readBoundary = 42))
+            assertEquals(42, database.progressDao().getById("a1")?.readBoundary)
+        } finally {
+            database.close()
+        }
+    }
+
     private fun seedVersion3Database(file: File) = seedDatabase(file, version = 3)
 
     private fun seedDatabase(file: File, version: Int) {
@@ -176,7 +199,15 @@ class Migration3To4Test {
         DeepReaderDatabase::class.java,
         file.absolutePath
     )
-        .addMigrations(MIGRATION_1_2, MIGRATION_2_3, MIGRATION_3_4, MIGRATION_4_5, MIGRATION_5_6, MIGRATION_6_7)
+        .addMigrations(
+            MIGRATION_1_2,
+            MIGRATION_2_3,
+            MIGRATION_3_4,
+            MIGRATION_4_5,
+            MIGRATION_5_6,
+            MIGRATION_6_7,
+            MIGRATION_7_8
+        )
         .allowMainThreadQueries()
         .build()
 
@@ -286,6 +317,6 @@ class Migration3To4Test {
         const val DATABASE_CLASS = "ru.tinyops.deepreader.data.db.DeepReaderDatabase"
         const val TIMESTAMP = "2026-01-02T00:00:00Z"
         const val HASH = "hash-a1"
-        const val CURRENT_VERSION = 7
+        const val CURRENT_VERSION = 8
     }
 }

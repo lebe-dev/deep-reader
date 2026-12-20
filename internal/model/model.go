@@ -608,6 +608,8 @@ type Progress struct {
 	Position  int       `json:"position"`
 	IsRead    bool      `json:"is_read"`
 	UpdatedAt time.Time `json:"updated_at"`
+	// ReadBoundary is a UTF-8 byte offset, or -1 when explicitly cleared.
+	ReadBoundary *int32 `json:"read_boundary,omitempty"`
 }
 
 // ThreadCollapse is the set of comment branches the user folded in one article,

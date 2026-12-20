@@ -264,7 +264,8 @@ internal class OutboxDispatcher(
                     articleId = serverId,
                     position = progress.position,
                     isRead = progress.isRead,
-                    updatedAt = progress.updatedAt
+                    updatedAt = progress.updatedAt,
+                    readBoundary = progress.readBoundary
                 )
             )
         }
@@ -307,7 +308,8 @@ internal class OutboxDispatcher(
         val update = ProgressUpdate(
             position = payload.position,
             isRead = payload.isRead,
-            updatedAt = payload.updatedAt
+            updatedAt = payload.updatedAt,
+            readBoundary = payload.readBoundary
         )
         safeApiCall { api.putProgress(payload.articleId, update) }
     }

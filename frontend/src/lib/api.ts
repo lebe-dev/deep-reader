@@ -451,6 +451,7 @@ export function putThreadCollapse(tc: ThreadCollapse, signal?: AbortSignal): Pro
 export function putProgress(p: Progress, signal?: AbortSignal): Promise<void> {
 	const body: ProgressUpdate = {
 		position: p.position,
+		read_boundary: p.read_boundary,
 		is_read: p.is_read,
 		updated_at: p.updated_at
 	};

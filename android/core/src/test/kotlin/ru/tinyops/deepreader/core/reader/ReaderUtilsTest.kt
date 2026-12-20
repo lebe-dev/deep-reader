@@ -447,7 +447,7 @@ class ReaderUtilsTest {
         val segments = buildRenderSegments(wordTokens(text), text)
 
         assertEquals(
-            RenderSegment.Link(text = "the blog", url = "https://ex.com/post"),
+            RenderSegment.Link(text = "the blog", url = "https://ex.com/post", sourceStart = text.indexOf("the blog")),
             segments.filterIsInstance<RenderSegment.Link>().single()
         )
         assertFalse(wordTexts(segments).contains("blog"))

@@ -140,8 +140,13 @@ data class Progress(
     @SerialName("article_id") val articleId: String,
     val position: Int,
     @SerialName("is_read") val isRead: Boolean,
-    @SerialName("updated_at") val updatedAt: String
-)
+    @SerialName("updated_at") val updatedAt: String,
+    @SerialName("read_boundary") val readBoundary: Int? = null
+) {
+    companion object {
+        const val CLEARED_BOUNDARY = -1
+    }
+}
 
 /** The comment branches folded in one article. */
 @Serializable

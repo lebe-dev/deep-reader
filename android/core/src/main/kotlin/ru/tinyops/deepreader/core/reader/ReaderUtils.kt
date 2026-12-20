@@ -81,7 +81,7 @@ sealed interface RenderSegment {
     data class Image(val alt: String, val url: String) : RenderSegment
 
     /** A markdown link found in the prose. */
-    data class Link(val text: String, val url: String) : RenderSegment
+    data class Link(val text: String, val url: String, val sourceStart: Int? = null) : RenderSegment
 }
 
 /** Whether a detected markdown span is an image or a link. */
@@ -344,7 +344,7 @@ private class RenderSegmentBuilder(
             emitWordsUntil(span.start)
             segments += when (span.kind) {
                 MarkdownSpanKind.IMAGE -> RenderSegment.Image(span.text, span.url)
-                MarkdownSpanKind.LINK -> RenderSegment.Link(span.text, span.url)
+                MarkdownSpanKind.LINK -> RenderSegment.Link(span.text, span.url, span.start + 1)
             }
             while (tokenPosition < tokens.size && charIndex(tokens[tokenPosition].start) < span.end) {
                 tokenPosition++

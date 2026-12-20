@@ -42,6 +42,7 @@ import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
@@ -55,8 +56,12 @@ import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.draw.drawBehind
+import androidx.compose.ui.geometry.Offset
 import androidx.compose.ui.geometry.Rect
+import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.ClipboardManager
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
@@ -269,11 +274,17 @@ private fun ReaderScreenContent(
         }
     )
 
+    val payload = state.article.payload
+    val backgroundGeometry = remember(articleId, payload?.originalText, payload?.tokens) {
+        ReaderReadBackground(payload)
+    }
+    val pendingBoundary by viewModel.pendingBoundary.collectAsStateWithLifecycle()
     val restored = ReaderProgressEffects(
         articleId = articleId,
         state = state,
         listState = listState,
-        viewModel = viewModel
+        viewModel = viewModel,
+        readBackground = backgroundGeometry
     )
 
     ReaderLayout(
@@ -286,6 +297,7 @@ private fun ReaderScreenContent(
         onRetry = viewModel::retry,
         onResume = resumeReading,
         resumeReady = restored,
+        readBackground = ReaderBackgroundUi(backgroundGeometry, pendingBoundary),
         overlay = { ReaderOverlaysHost(ui = overlayUi) },
         modifier = modifier
     )
@@ -451,6 +463,7 @@ private fun ReaderLayout(
     onRetry: () -> Unit,
     onResume: (Int) -> Unit,
     resumeReady: Boolean,
+    readBackground: ReaderBackgroundUi,
     overlay: @Composable () -> Unit,
     modifier: Modifier = Modifier
 ) {
@@ -495,6 +508,7 @@ private fun ReaderLayout(
                     state = state,
                     listState = listState,
                     ui = ui,
+                    readBackground = readBackground,
                     modifier = Modifier.weight(1f)
                 )
 
@@ -620,7 +634,7 @@ private fun ReaderOverflowMenu(expanded: Boolean, state: ReaderUiState, chrome: 
         ReadingItems(
             chrome = chrome,
             isRead = isRead,
-            position = position
+            canReset = position > 0 || isRead || (state.article.progress?.readBoundary ?: -1) >= 0
         )
         if (payload != null) {
             HorizontalDivider()
@@ -719,7 +733,7 @@ private fun ProviderHintLine() {
 }
 
 @Composable
-private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, position: Int) {
+private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, canReset: Boolean) {
     DropdownMenuItem(
         text = { Text(text = stringResource(R.string.reader_ask_article)) },
         onClick = {
@@ -738,7 +752,7 @@ private fun ReadingItems(chrome: ReaderChromeUi, isRead: Boolean, position: Int)
             chrome.onToggleRead()
         }
     )
-    if (position > 0) {
+    if (canReset) {
         DropdownMenuItem(
             text = { Text(text = stringResource(R.string.reader_reset_progress)) },
             onClick = {
@@ -812,6 +826,7 @@ private fun ReaderBody(
     state: ReaderUiState,
     listState: LazyListState,
     ui: ReaderBodyUi,
+    readBackground: ReaderBackgroundUi,
     modifier: Modifier = Modifier
 ) {
     val thresholdPx = with(LocalDensity.current) { BACK_TO_TOP_THRESHOLD_DP.dp.roundToPx() }
@@ -824,15 +839,48 @@ private fun ReaderBody(
             )
         }
     }
+    val tokens = state.article.payload?.tokens.orEmpty()
+    val openingEstimate = remember(readBackground.geometry) {
+        readerSavedBoundary(state.article.progress?.takeIf { it.readBoundary == null }, tokens)
+    }
+    val offset = readBackground.pendingBoundary ?: state.article.progress?.readBoundary ?: openingEstimate
+    val boundary = offset?.takeIf { it >= 0 }
+    val read = state.article.progress?.isRead == true
+    val backgroundColor = LocalDeepReaderColors.current.readBackground
+    val body = remember(state.items) {
+        val start = state.items.indexOfFirst { it.isBodyItem() }
+        val end = state.items.indexOfLast { it.isBodyItem() }
+        if (start < 0) IntRange.EMPTY else start..end
+    }
     BoxWithConstraints(modifier = modifier.fillMaxSize()) {
         val side = ((maxWidth - state.appearance.measure.width) / 2).coerceAtLeast(16.dp)
-        LazyColumn(
-            state = listState,
-            modifier = Modifier.fillMaxSize().navigationBarsPadding(),
-            contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 32.dp)
-        ) {
-            items(items = state.items, key = { it.key }, contentType = { it.contentType }) { item ->
-                ReaderListItemContent(item = item, state = state, ui = ui)
+        CompositionLocalProvider(LocalReaderReadBackground provides readBackground.geometry) {
+            LazyColumn(
+                state = listState,
+                modifier = Modifier
+                    .fillMaxSize()
+                    .navigationBarsPadding()
+                    .onGloballyPositioned(readBackground.geometry::placeViewport)
+                    .drawBehind {
+                        val (start, end) = readBackground.geometry.shadeRange(
+                            listState,
+                            state.items,
+                            body,
+                            boundary,
+                            read
+                        ) ?: return@drawBehind
+                        val top = start.coerceIn(0f, size.height)
+                        val bottom = end.coerceIn(0f, size.height)
+                        val inset = side.toPx()
+                        if (bottom > top && size.width > inset * 2) {
+                            drawRect(backgroundColor, Offset(inset, top), Size(size.width - inset * 2, bottom - top))
+                        }
+                    },
+                contentPadding = PaddingValues(start = side, end = side, top = 8.dp, bottom = 32.dp)
+            ) {
+                items(items = state.items, key = { it.key }, contentType = { it.contentType }) { item ->
+                    ReaderListItemContent(item = item, state = state, ui = ui)
+                }
             }
         }
         ReaderBackToTopButton(
@@ -844,6 +892,14 @@ private fun ReaderBody(
                 .padding(end = 16.dp, bottom = 16.dp)
         )
     }
+}
+
+private data class ReaderBackgroundUi(val geometry: ReaderReadBackground, val pendingBoundary: Int?)
+
+private fun ReaderListItem.isBodyItem(): Boolean = when (this) {
+    is HeadingItem, is ParagraphItem, is ListItemBlock, is CodeBlockItem,
+    is TableBlockItem, is ImageBlockItem, is HorizontalRuleItem, is CommentHeaderItem -> true
+    else -> false
 }
 
 @Suppress("CyclomaticComplexMethod")

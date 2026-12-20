@@ -29,6 +29,7 @@
 	import { onMount, onDestroy } from 'svelte';
 	import type { Enrichment, Token } from '$lib/types';
 	import {
+		buildByteToStrMap,
 		buildDifficultWordMap,
 		buildInteractiveIndices,
 		buildPhraseMap,
@@ -66,6 +67,7 @@
 		matchWord,
 		type VocabIndex
 	} from '$lib/vocab/overlay';
+	import { createReadGeometry } from './read-background';
 	import ImageLightbox from './ImageLightbox.svelte';
 
 	const TOKEN_CLASS_PLAIN = 'token rounded-sm px-[1px] transition-colors duration-100';
@@ -85,6 +87,9 @@
 		initialPosition?: number;
 		/** Called with the furthest-seen token index as the user scrolls (debounce externally). */
 		onProgress: (tokenIndex: number) => void;
+		readBoundary?: number;
+		isRead?: boolean;
+		onReadBoundary?: (offset: number) => void;
 		/**
 		 * The user's collected vocabulary, as a prebuilt matcher index. Words in
 		 * it are hinted from the local dictionary in place of the annotations the
@@ -139,6 +144,9 @@
 		vocabIndex = emptyVocabIndex(),
 		activePopover = null,
 		onProgress,
+		readBoundary,
+		isRead = false,
+		onReadBoundary,
 		onWordClick,
 		onSentenceMenu,
 		phraseAnchor = null,
@@ -388,6 +396,158 @@
 	// DOM refs and intersection observer
 	// ---------------------------------------------------------------------------
 
+	let column: HTMLElement | undefined = $state();
+	const byteToStr = $derived(buildByteToStrMap(originalText));
+	let shadeHeight = $state(0);
+	let hasScrolledDown = false;
+
+	$effect(() => {
+		const body = column;
+		if (!body) return;
+		const mapping = byteToStr;
+		let geometry: ReturnType<typeof createReadGeometry> | undefined;
+		let frame = 0;
+		let lastY = window.scrollY;
+		let scrollingDown = false;
+		let settled = false;
+		let readingUntil = 0;
+		let touchY: number | undefined;
+		let scrollbarPressed = false;
+		const events = new AbortController();
+		const passive = { passive: true, signal: events.signal };
+		const viewport = window.visualViewport;
+		const continueReading = () => (readingUntil = performance.now() + 250);
+
+		function schedule() {
+			if (frame) return;
+			frame = requestAnimationFrame(() => {
+				frame = 0;
+				if (!settled) {
+					lastY = window.scrollY;
+					settled = true;
+				}
+				geometry ??= createReadGeometry(body!, mapping);
+				if (scrollingDown && !isRead) {
+					const header = document.querySelector('[data-reader-header]');
+					const viewportTop = viewport?.offsetTop ?? 0;
+					const top = Math.max(viewportTop, header?.getBoundingClientRect().bottom ?? 0);
+					const bottom = viewportTop + (viewport?.height ?? window.innerHeight);
+					const boundary = geometry.firstLine(top, bottom);
+					if (boundary !== undefined) onReadBoundary?.(boundary);
+				}
+				scrollingDown = false;
+				shadeHeight = geometry.boundaryHeight(readBoundary ?? -1);
+			});
+		}
+
+		const scheduleProjection = () => schedule();
+		updateReadProjection = scheduleProjection;
+		function reproject() {
+			scrollingDown = false;
+			readingUntil = 0;
+			lastY = window.scrollY;
+			schedule();
+		}
+
+		function onScroll() {
+			const y = window.scrollY;
+			scrollingDown =
+				settled && y > lastY && (scrollbarPressed || performance.now() < readingUntil);
+			lastY = y;
+			if (!scrollingDown) return;
+			hasScrolledDown = true;
+			continueReading();
+			schedule();
+		}
+
+		window.addEventListener(
+			'wheel',
+			(event) => {
+				if (event.deltaY > 0 && !event.ctrlKey) continueReading();
+			},
+			passive
+		);
+		window.addEventListener(
+			'touchstart',
+			(event) => {
+				touchY = event.touches.length === 1 ? event.touches[0].clientY : undefined;
+			},
+			passive
+		);
+		window.addEventListener(
+			'touchmove',
+			(event) => {
+				const y = event.touches.length === 1 ? event.touches[0].clientY : undefined;
+				if (touchY !== undefined && y !== undefined && y < touchY) continueReading();
+				touchY = y;
+			},
+			passive
+		);
+		window.addEventListener(
+			'keydown',
+			(event) => {
+				if (event.defaultPrevented || event.altKey || event.metaKey) return;
+				const target = event.target;
+				if (
+					target instanceof Element &&
+					target.closest('input, textarea, select, [contenteditable=true]')
+				)
+					return;
+				const pageSpace =
+					event.key === ' ' &&
+					!event.shiftKey &&
+					!(target instanceof Element && target.closest('button, [role=button]'));
+				if (pageSpace || ['ArrowDown', 'PageDown', 'End'].includes(event.key)) continueReading();
+			},
+			passive
+		);
+		window.addEventListener(
+			'pointerdown',
+			(event) => {
+				const border = document.documentElement.getBoundingClientRect();
+				scrollbarPressed =
+					event.button === 0 && (event.clientX >= border.right || event.clientX < border.left);
+				if (scrollbarPressed) continueReading();
+			},
+			passive
+		);
+		window.addEventListener('pointerup', () => (scrollbarPressed = false), passive);
+		window.addEventListener('pointercancel', () => (scrollbarPressed = false), passive);
+		window.addEventListener('scrollend', () => (readingUntil = 0), passive);
+		const changes = new MutationObserver(() => {
+			geometry = undefined;
+			reproject();
+		});
+		changes.observe(body, {
+			childList: true,
+			subtree: true,
+			characterData: true,
+			attributes: true,
+			attributeFilter: ['data-read-source']
+		});
+		const resize = new ResizeObserver(reproject);
+		resize.observe(body);
+		window.addEventListener('scroll', onScroll, passive);
+		window.addEventListener('resize', reproject, passive);
+		viewport?.addEventListener('resize', reproject, passive);
+		document.fonts.addEventListener('loadingdone', reproject, passive);
+		schedule();
+		return () => {
+			updateReadProjection = undefined;
+			cancelAnimationFrame(frame);
+			events.abort();
+			resize.disconnect();
+			changes.disconnect();
+		};
+	});
+
+	let updateReadProjection: (() => void) | undefined = $state();
+	$effect(() => {
+		// Repaint when a reset, restore, or synchronized boundary changes.
+		if (readBoundary === undefined) shadeHeight = 0;
+		updateReadProjection?.();
+	});
+
 	/** token index → span element (populated by the `track` action). */
 	const tokenEls = new Map<number, HTMLElement>();
 
@@ -395,6 +555,10 @@
 	// svelte-ignore state_referenced_locally
 	let furthestSeen = $state(initialPosition);
 	let observer: IntersectionObserver | undefined;
+
+	$effect(() => {
+		if (initialPosition === 0) furthestSeen = 0;
+	});
 
 	/** Register a token span and observe sampled progress checkpoints. */
 	function track(el: HTMLElement, index: number) {
@@ -428,6 +592,7 @@
 					settling = false;
 					return;
 				}
+				if (!hasScrolledDown) return;
 				let changed = false;
 				for (const entry of entries) {
 					if (!entry.isIntersecting) continue;
@@ -710,6 +875,7 @@
 	<span
 		use:track={index}
 		data-index={index}
+		data-read-source={byteToStr[tokens[index]?.start]}
 		class="{tokenClass(index)}{extra}"
 		role={clickable ? 'button' : undefined}
 		tabindex={clickable ? -1 : undefined}>{text}</span
@@ -753,6 +919,7 @@
 		{:else if seg.kind === 'link'}
 			<a
 				class="reader-link{marksClass(seg.marks)}"
+				data-read-source={seg.sourceStart}
 				href={seg.url}
 				target="_blank"
 				rel="noopener noreferrer">{seg.text}</a
@@ -847,7 +1014,11 @@
 				</ul>
 			{/if}
 		{:else if node.kind === 'code'}
-			<pre class="reader-pre"><code>{node.text}</code></pre>
+			<pre class="reader-pre"><code
+					>{#each node.lines as line, i (i)}{#if i > 0}{'\n'}{/if}<span
+							data-read-source={line.start}>{line.text}</span
+						>{/each}</code
+				></pre>
 		{:else if node.kind === 'table'}
 			<div class="reader-table-wrap">
 				<table class="reader-table">
@@ -877,6 +1048,8 @@
 		 announce a nesting the reader does not have. -->
 	<!-- svelte-ignore a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
 	<div
+		bind:this={column}
+		style:--reader-read-height={isRead ? '100%' : `${shadeHeight}px`}
 		class="reader-content reader-markdown"
 		onclick={delegatedClick}
 		onkeydown={delegatedKeydown}
@@ -891,6 +1064,8 @@
 {:else}
 	<!-- svelte-ignore a11y_no_static_element_interactions a11y_no_noninteractive_element_interactions -->
 	<div
+		bind:this={column}
+		style:--reader-read-height={isRead ? '100%' : `${shadeHeight}px`}
 		class="reader-content"
 		onclick={delegatedClick}
 		onkeydown={delegatedKeydown}
@@ -906,8 +1081,12 @@
 			{:else if segment.kind === 'image'}
 				{@render articleImage(segment.url, segment.alt)}
 			{:else if segment.kind === 'link'}
-				<a class="reader-link" href={segment.url} target="_blank" rel="noopener noreferrer"
-					>{segment.text}</a
+				<a
+					class="reader-link"
+					data-read-source={segment.sourceStart}
+					href={segment.url}
+					target="_blank"
+					rel="noopener noreferrer">{segment.text}</a
 				>
 			{:else}
 				{segment.text}
@@ -920,6 +1099,11 @@
 
 <style>
 	.reader-content {
+		background-image: linear-gradient(
+			to bottom,
+			var(--reader-read-background) 0 var(--reader-read-height),
+			transparent var(--reader-read-height)
+		);
 		/* Driven by the synced Appearance settings via custom properties set on an
 		   ancestor; the fallbacks reproduce the previous hard-coded defaults. */
 		font-size: var(--reader-font-size, 1.0625rem);

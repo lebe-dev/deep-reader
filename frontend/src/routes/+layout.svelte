@@ -254,6 +254,7 @@
 				{/if}
 				<MarkdownBudgetBanner />
 				<header
+					data-reader-header
 					class={cn(
 						'bg-background/95 supports-[backdrop-filter]:bg-background/60 sticky top-0 z-40 w-full border-b pt-[env(safe-area-inset-top)] backdrop-blur transition-transform duration-300',
 						headerHidden && '-translate-y-full'

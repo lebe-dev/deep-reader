@@ -167,7 +167,8 @@ data class CodeBlockItem(
     val text: String,
     val quote: QuoteMeta,
     override val firstTokenIndex: Int,
-    override val lastTokenIndex: Int
+    override val lastTokenIndex: Int,
+    val sourceLineStarts: List<Int> = emptyList()
 ) : ReaderListItem
 
 /** A GFM table with a header row and body rows. */

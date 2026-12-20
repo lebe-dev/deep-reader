@@ -108,7 +108,7 @@ export type RenderSegment =
 	| { kind: 'word'; text: string; index: number }
 	| { kind: 'gap'; text: string }
 	| { kind: 'image'; alt: string; url: string }
-	| { kind: 'link'; text: string; url: string };
+	| { kind: 'link'; text: string; url: string; sourceStart: number };
 
 /** A markdown image/link occurrence located in the source text (string indices). */
 export interface MarkdownSpan {
@@ -224,7 +224,7 @@ export function buildRenderSegments(tokens: Token[], originalText: string): Rend
 		segs.push(
 			span.kind === 'image'
 				? { kind: 'image', alt: span.text, url: span.url }
-				: { kind: 'link', text: span.text, url: span.url }
+				: { kind: 'link', text: span.text, url: span.url, sourceStart: span.start + 1 }
 		);
 		while (ti < tokens.length && strIdx(tokens[ti].start) < span.end) ti++;
 		cursor = span.end;

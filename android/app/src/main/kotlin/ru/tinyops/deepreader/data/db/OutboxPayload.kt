@@ -80,13 +80,15 @@ sealed interface OutboxPayload {
         @SerialName("article_id") val articleId: String,
         val position: Int,
         @SerialName("is_read") val isRead: Boolean,
-        @SerialName("updated_at") val updatedAt: String
+        @SerialName("updated_at") val updatedAt: String,
+        @SerialName("read_boundary") val readBoundary: Int? = null
     ) : OutboxPayload {
         fun toModel(): Progress = Progress(
             articleId = articleId,
             position = position,
             isRead = isRead,
-            updatedAt = updatedAt
+            updatedAt = updatedAt,
+            readBoundary = readBoundary
         )
 
         companion object {
@@ -94,7 +96,8 @@ sealed interface OutboxPayload {
                 articleId = value.articleId,
                 position = value.position,
                 isRead = value.isRead,
-                updatedAt = value.updatedAt
+                updatedAt = value.updatedAt,
+                readBoundary = value.readBoundary
             )
         }
     }

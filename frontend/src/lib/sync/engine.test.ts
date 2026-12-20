@@ -273,6 +273,7 @@ import {
 	pull,
 	flushOutbox,
 	enqueueProgress,
+	enqueueResetProgress,
 	enqueueThreadCollapse,
 	enqueueClearChat,
 	enqueueDelete,
@@ -792,6 +793,30 @@ describe('enqueueProgress', () => {
 		expect((await progress.get('a'))!.position).toBe(4);
 		const entries = await outbox.toArray();
 		expect(entries[0].kind).toBe('progress');
+	});
+
+	it('persists and dispatches a measured boundary, then clears it on reset', async () => {
+		await enqueueProgress(
+			{
+				article_id: 'a',
+				position: 4,
+				read_boundary: 19,
+				is_read: false,
+				updated_at: '2026-01-02T00:00:00.000Z'
+			},
+			false
+		);
+		expect((await progress.get('a'))?.read_boundary).toBe(19);
+		await flushOutbox();
+		expect(putProgress).toHaveBeenLastCalledWith(expect.objectContaining({ read_boundary: 19 }));
+		await enqueueResetProgress('a');
+		expect(await progress.get('a')).toMatchObject({
+			position: 0,
+			read_boundary: -1,
+			is_read: false
+		});
+		await flushOutbox();
+		expect(putProgress).toHaveBeenLastCalledWith(expect.objectContaining({ read_boundary: -1 }));
 	});
 
 	it('does not overwrite a strictly-newer local progress row', async () => {

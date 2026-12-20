@@ -243,6 +243,8 @@ export interface Progress {
 	article_id: string;
 	/** Reading position (token index or percent, per backend convention). */
 	position: number;
+	/** UTF-8 byte offset at the read boundary, or -1 when cleared. */
+	read_boundary?: number;
 	is_read: boolean;
 	updated_at: string;
 }
@@ -711,6 +713,8 @@ export interface AddArticleResponse {
 /** `PUT /api/articles/:id/progress` request body. */
 export interface ProgressUpdate {
 	position: number;
+	/** UTF-8 byte offset at the read boundary, or -1 when cleared. */
+	read_boundary?: number;
 	is_read: boolean;
 	updated_at: string;
 }

@@ -587,7 +587,7 @@ func (s *Server) reEnrichArticleCore(ctx context.Context, id, mode string) (*mod
 }
 
 // putProgress handles PUT /api/articles/:id/progress. Body:
-// {position,is_read,updated_at}. The store applies LWW on UpdatedAt; the
+// {position,is_read,updated_at,read_boundary?}. The store applies LWW on UpdatedAt; the
 // response reports whether the incoming record won via {applied: bool}.
 func (s *Server) putProgress(c fiber.Ctx) error {
 	id := c.Params("id")
@@ -599,12 +599,16 @@ func (s *Server) putProgress(c fiber.Ctx) error {
 	if body.UpdatedAt.IsZero() {
 		return sendError(c, fiber.StatusBadRequest, "updated_at is required")
 	}
+	if body.ReadBoundary != nil && *body.ReadBoundary < -1 {
+		return sendError(c, fiber.StatusBadRequest, "read_boundary must be -1 or a nonnegative byte offset")
+	}
 
 	applied, err := s.store.UpsertProgress(c.Context(), model.Progress{
-		ArticleID: id,
-		Position:  body.Position,
-		IsRead:    body.IsRead,
-		UpdatedAt: body.UpdatedAt.UTC(),
+		ArticleID:    id,
+		Position:     body.Position,
+		IsRead:       body.IsRead,
+		UpdatedAt:    body.UpdatedAt.UTC(),
+		ReadBoundary: body.ReadBoundary,
 	})
 	if err != nil {
 		if errors.Is(err, ports.ErrNotFound) {
@@ -824,9 +828,10 @@ func maskSecret(s string) string {
 // progressRequest is the PUT /api/articles/:id/progress body. ArticleID comes
 // from the path, not the body, so it is intentionally omitted here.
 type progressRequest struct {
-	Position  int       `json:"position"`
-	IsRead    bool      `json:"is_read"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Position     int       `json:"position"`
+	IsRead       bool      `json:"is_read"`
+	UpdatedAt    time.Time `json:"updated_at"`
+	ReadBoundary *int32    `json:"read_boundary"`
 }
 
 // progressResponse reports the LWW outcome of a progress upsert.

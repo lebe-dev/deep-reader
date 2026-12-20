@@ -493,12 +493,13 @@ class ArticleRepository @Inject constructor(
     }
 
     /** Stores a reading position and, in server mode, queues it for the server. */
-    suspend fun saveProgress(articleId: String, position: Int, isRead: Boolean) {
+    suspend fun saveProgress(articleId: String, position: Int, isRead: Boolean, readBoundary: Int? = null) {
         val progress = Progress(
             articleId = articleId,
             position = position,
             isRead = isRead,
-            updatedAt = nowIsoTimestamp()
+            updatedAt = nowIsoTimestamp(),
+            readBoundary = readBoundary
         )
         if (authStore.isLocalMode()) {
             storeProgress(progress, enqueue = false)
@@ -514,9 +515,10 @@ class ArticleRepository @Inject constructor(
     }
 
     /** Marks an article read or unread and rewinds the position to the start. */
-    suspend fun setRead(articleId: String, isRead: Boolean) = saveProgress(articleId, position = 0, isRead = isRead)
+    suspend fun setRead(articleId: String, isRead: Boolean) =
+        saveProgress(articleId, position = 0, isRead = isRead, readBoundary = Progress.CLEARED_BOUNDARY)
 
-    suspend fun resetProgress(articleId: String) = saveProgress(articleId, position = 0, isRead = false)
+    suspend fun resetProgress(articleId: String) = setRead(articleId, isRead = false)
 
     /** Stores the folded comment branches, replacing the whole set. */
     suspend fun setCollapsed(articleId: String, collapsed: List<Int>) {
@@ -543,11 +545,12 @@ class ArticleRepository @Inject constructor(
     private suspend fun storeProgress(progress: Progress, enqueue: Boolean) {
         database.withTransaction {
             val local = database.progressDao().getById(progress.articleId)
+            val update = progress.copy(readBoundary = progress.readBoundary ?: local?.readBoundary)
             if (local == null || !TimestampUtils.isNewer(local.updatedAt, progress.updatedAt)) {
-                database.progressDao().upsert(progress.toEntity())
+                database.progressDao().upsert(update.toEntity())
             }
             if (enqueue) {
-                outboxWriter.insertOnly(OutboxKind.PROGRESS, OutboxPayload.ProgressState.from(progress))
+                outboxWriter.insertOnly(OutboxKind.PROGRESS, OutboxPayload.ProgressState.from(update))
             }
         }
         if (enqueue) outboxWriter.scheduleDrain()

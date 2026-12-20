@@ -41,6 +41,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.layout.ContentScale
+import androidx.compose.ui.layout.onGloballyPositioned
 import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.res.pluralStringResource
@@ -322,6 +323,9 @@ internal fun ListItemBlockContent(
 /** A fenced code block, verbatim and non-interactive. */
 @Composable
 internal fun CodeBlockContent(item: CodeBlockItem, bodyStyle: TextStyle) {
+    val background = LocalReaderReadBackground.current
+    val runs = remember(background, item) { background?.sourceRuns(item).orEmpty() }
+    val readPlacement = rememberReadPlacement(background, runs)
     Box(modifier = Modifier.fillMaxWidth().padding(bottom = BlockSpacing)) {
         QuoteRailWrapper(quote = item.quote) {
             Box(
@@ -339,6 +343,8 @@ internal fun CodeBlockContent(item: CodeBlockItem, bodyStyle: TextStyle) {
                         lineHeight = bodyStyle.fontSize * 1.5f
                     ),
                     modifier = Modifier.horizontalScroll(rememberScrollState())
+                        .onGloballyPositioned { readPlacement?.place(it) },
+                    onTextLayout = { readPlacement?.layout(it) }
                 )
             }
         }

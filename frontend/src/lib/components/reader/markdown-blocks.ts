@@ -39,14 +39,14 @@ export type InlineSegment =
 	| { kind: 'word'; text: string; index: number; marks: InlineMark[] }
 	| { kind: 'gap'; text: string; marks: InlineMark[] }
 	| { kind: 'image'; alt: string; url: string }
-	| { kind: 'link'; text: string; url: string; marks: InlineMark[] };
+	| { kind: 'link'; text: string; url: string; marks: InlineMark[]; sourceStart: number };
 
 /** A structural block parsed from the Markdown. */
 export type BlockBody =
 	| { kind: 'heading'; level: number; inline: InlineSegment[] }
 	| { kind: 'paragraph'; inline: InlineSegment[] }
 	| { kind: 'list'; ordered: boolean; items: InlineSegment[][] }
-	| { kind: 'code'; text: string }
+	| { kind: 'code'; text: string; lines: Line[] }
 	| { kind: 'table'; header: InlineSegment[][]; rows: InlineSegment[][][] }
 	| { kind: 'hr' };
 
@@ -335,7 +335,7 @@ function appendRange(
 		out.push(
 			sp.kind === 'image'
 				? { kind: 'image', alt: sp.text, url: sp.url }
-				: { kind: 'link', text: sp.text, url: sp.url, marks: [] }
+				: { kind: 'link', text: sp.text, url: sp.url, marks: [], sourceStart: sp.start + 1 }
 		);
 		cursor = sp.end;
 	}
@@ -488,14 +488,17 @@ export function buildMarkdownBlocks(tokens: Token[], text: string): Block[] {
 		// Fenced code block — collect verbatim, drop the fences.
 		const fence = fenceMarker(trimmed);
 		if (fence) {
-			const codeLines: string[] = [];
+			const codeLines: Line[] = [];
 			i++;
 			while (i < lines.length && !lines[i].text.trim().startsWith(fence)) {
-				codeLines.push(lines[i].text);
+				codeLines.push(lines[i]);
 				i++;
 			}
 			if (i < lines.length) i++; // consume closing fence
-			push({ kind: 'code', text: codeLines.join('\n') }, depth);
+			push(
+				{ kind: 'code', text: codeLines.map((line) => line.text).join('\n'), lines: codeLines },
+				depth
+			);
 			continue;
 		}
 

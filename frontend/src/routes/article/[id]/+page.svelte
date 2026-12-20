@@ -127,6 +127,7 @@
 	let meta: ArticleMeta | undefined = $state();
 	let payload: ArticlePayload | undefined = $state();
 	let progress: Progress | undefined = $state();
+	let legacyReadBoundary: number | undefined = $state();
 	// Folded comment branches of this thread, by author-line token index. Held
 	// here rather than in the renderer because the state is persisted locally and
 	// synced to the server, which is this page's job (as it is for progress).
@@ -207,6 +208,14 @@
 	// Load article
 	// ---------------------------------------------------------------------------
 
+	function restoreProgress(saved: Progress | undefined, article: ArticlePayload) {
+		progress = saved;
+		legacyReadBoundary =
+			saved && saved.read_boundary === undefined && saved.position > 0
+				? article.tokens[saved.position]?.start
+				: undefined;
+	}
+
 	async function loadArticle(id: string): Promise<void> {
 		loadState = 'loading';
 		errorMessage = undefined;
@@ -219,7 +228,7 @@
 
 		if (cached) {
 			payload = cached;
-			progress = await db.progress.get(id);
+			restoreProgress(await db.progress.get(id), cached);
 			collapsed = await loadCollapsed(id);
 			loadState = 'ready';
 			return;
@@ -240,7 +249,7 @@
 			await db.articles_payload.put(fetched);
 
 			payload = fetched;
-			progress = await db.progress.get(id);
+			restoreProgress(await db.progress.get(id), fetched);
 			collapsed = await loadCollapsed(id);
 			loadState = 'ready';
 		} catch (err) {
@@ -321,7 +330,7 @@
 				if (fetched.status === 'enriched' && !pending) {
 					await db.articles_payload.put(fetched);
 					payload = fetched;
-					progress = await db.progress.get(id);
+					restoreProgress(await db.progress.get(id), fetched);
 					meta = (await db.articles_meta.get(id)) ?? meta;
 					loadState = 'ready';
 					reEnrichMode = undefined;
@@ -375,40 +384,43 @@
 
 	const PROGRESS_DEBOUNCE_MS = 2000;
 
-	// Pending progress-save timer. We roll our own debounce (rather than the shared
-	// reader-utils one) because we MUST be able to cancel a pending tick on
-	// navigation/destroy: otherwise a tick scheduled while reading article A can
-	// fire after the page has switched to article B and write A's scroll position
-	// onto B — corrupting B locally and on the server, and losing A's progress.
 	let progressTimer: ReturnType<typeof setTimeout> | undefined;
+	let progressWrite = Promise.resolve();
+	let updatingReadStatus = false;
 
-	function cancelPendingProgress() {
+	function flushProgress() {
 		if (!progressTimer) return;
 		clearTimeout(progressTimer);
 		progressTimer = undefined;
+		void progressWrite.then(triggerSync);
+	}
+
+	function saveProgress(
+		position: number,
+		readBoundary = progress?.read_boundary ?? (legacyReadBoundary === undefined ? -1 : undefined)
+	) {
+		const id = currentId;
+		if (!id || id !== articleId || updatingReadStatus || progress?.is_read) return;
+		const previousTime = Date.parse(progress?.updated_at ?? '');
+		const updated: Progress = {
+			article_id: id,
+			position,
+			read_boundary: readBoundary,
+			is_read: false,
+			updated_at: new Date(Math.max(Date.now(), (previousTime || 0) + 1)).toISOString()
+		};
+		progress = updated;
+		progressWrite = enqueueProgress(updated, false).catch(console.warn);
+		clearTimeout(progressTimer);
+		progressTimer = setTimeout(flushProgress, PROGRESS_DEBOUNCE_MS);
 	}
 
 	function handleProgress(tokenIndex: number) {
-		// Bind the article id at call time so a pending write can never be retargeted
-		// at a different article that becomes current before the timer fires.
-		const id = articleId;
-		if (!id) return;
-		cancelPendingProgress();
-		progressTimer = setTimeout(() => {
-			progressTimer = undefined;
-			// The page navigated to another article while this tick was pending —
-			// drop the stale write rather than persist A's position under B.
-			if (id !== currentId) return;
-			const now = new Date().toISOString();
-			const updated: Progress = {
-				article_id: id,
-				position: tokenIndex,
-				is_read: progress?.is_read ?? false,
-				updated_at: now
-			};
-			progress = updated;
-			enqueueProgress(updated).catch(console.warn);
-		}, PROGRESS_DEBOUNCE_MS);
+		if (tokenIndex > (progress?.position ?? 0)) saveProgress(tokenIndex);
+	}
+
+	function handleReadBoundary(boundary: number) {
+		if (boundary > (progress?.read_boundary ?? -1)) saveProgress(progress?.position ?? 0, boundary);
 	}
 
 	// Whether this article is a comment thread, and so gets foldable branches.
@@ -444,33 +456,32 @@
 	}
 
 	async function handleToggleRead() {
-		if (!articleId) return;
-		const next = !progress?.is_read;
-		try {
-			await enqueueSetRead(articleId, next);
-			progress = await db.progress.get(articleId);
-			// Marking as read resets the stored position to the start, so bring the
-			// view back to the top too — otherwise the reader stays parked mid-article
-			// on a piece it just declared finished (and the scroll debounce would
-			// write that position straight back).
-			if (next) {
-				cancelPendingProgress();
-				scrollToTop();
-			}
-			toast(next ? 'Marked as read.' : 'Marked as unread.');
-		} catch {
-			toast.error('Failed to update read status.');
-		}
+		await updateReadStatus(!progress?.is_read);
 	}
 
 	async function handleResetProgress() {
-		if (!articleId) return;
+		await updateReadStatus(false, true);
+	}
+
+	async function updateReadStatus(isRead: boolean, reset = false) {
+		const id = articleId;
+		if (!id || updatingReadStatus) return;
+		updatingReadStatus = true;
+		clearTimeout(progressTimer);
+		progressTimer = undefined;
 		try {
-			await enqueueResetProgress(articleId);
-			progress = await db.progress.get(articleId);
-			toast('Reading progress reset.');
+			await progressWrite;
+			if (reset) await enqueueResetProgress(id);
+			else await enqueueSetRead(id, isRead);
+			const updated = await db.progress.get(id);
+			if (id !== articleId) return;
+			progress = updated;
+			if (isRead) scrollToTop();
+			toast(reset ? 'Reading progress reset.' : isRead ? 'Marked as read.' : 'Marked as unread.');
 		} catch {
-			toast.error('Failed to reset progress.');
+			toast.error(reset ? 'Failed to reset progress.' : 'Failed to update read status.');
+		} finally {
+			updatingReadStatus = false;
 		}
 	}
 
@@ -697,9 +708,7 @@
 		if (!browser) return;
 		const id = articleId;
 		if (!id || id === currentId) return;
-		// Drop any progress-save still pending for the outgoing article before
-		// currentId flips, so it can never be misattributed to the new one.
-		cancelPendingProgress();
+		flushProgress();
 		closeWordPopover();
 		currentId = id;
 		stopPolling();
@@ -752,9 +761,7 @@
 	});
 
 	onDestroy(stopPolling);
-	// Flush nothing, just drop: a pending tick on teardown would otherwise fire
-	// after the component is gone (and could target a since-changed article).
-	onDestroy(cancelPendingProgress);
+	onDestroy(flushProgress);
 	// Immersive mode is reader-only; leave it when navigating away.
 	onDestroy(exitReaderFullscreen);
 </script>
@@ -1007,7 +1014,7 @@
 								Mark as read
 							{/if}
 						</DropdownMenu.Item>
-						{#if (progress?.position ?? 0) > 0}
+						{#if progress?.is_read || (progress?.position ?? 0) > 0 || (progress?.read_boundary ?? -1) >= 0}
 							<DropdownMenu.Item onSelect={handleResetProgress}>
 								<RotateCcwIcon class="size-4" />
 								Reset reading progress
@@ -1068,6 +1075,9 @@
 				vocabIndex={readerVocabIndex}
 				activePopover={wordContent}
 				onProgress={handleProgress}
+				readBoundary={progress?.read_boundary ?? legacyReadBoundary}
+				isRead={progress?.is_read ?? false}
+				onReadBoundary={handleReadBoundary}
 				onWordClick={handleWordClick}
 				onSentenceMenu={handleSentenceMenu}
 				{phraseAnchor}

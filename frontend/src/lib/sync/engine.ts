@@ -619,46 +619,39 @@ export function triggerSync(): void {
 }
 
 /** Enqueue a progress update and optimistically update local db. */
-export async function enqueueProgress(progress: Progress): Promise<void> {
-	// Optimistic update. Write on newer-or-equal (parsed instants), so a same-
-	// instant update from this device still applies.
-	const local = await db.progress.get(progress.article_id);
-	if (!local || !isNewer(local.updated_at, progress.updated_at)) {
-		await db.progress.put(progress);
-	}
-
-	await enqueueOutbox('progress', {
-		article_id: progress.article_id,
-		position: progress.position,
-		is_read: progress.is_read,
-		updated_at: progress.updated_at
+export async function enqueueProgress(progress: Progress, syncNow = true): Promise<void> {
+	await db.transaction('rw', [db.progress, db.outbox], async () => {
+		const local = await db.progress.get(progress.article_id);
+		if (!local || !isNewer(local.updated_at, progress.updated_at)) {
+			await db.progress.put(progress);
+		}
+		await enqueueOutbox('progress', progress);
 	});
-
-	if (isOnline()) sync().catch(console.warn);
+	if (syncNow) triggerSync();
 }
 
-/**
- * Mark an article read/unread and reset the reading position to the start.
- * Marking read clears the position so a re-opened article starts fresh; the
- * library hides the progress bar for read articles regardless.
- */
+/** Set the read flag and clear the saved reading positions. */
 export async function enqueueSetRead(articleId: string, isRead: boolean): Promise<void> {
-	await enqueueProgress({
-		article_id: articleId,
-		position: 0,
-		is_read: isRead,
-		updated_at: new Date().toISOString()
+	await db.transaction('rw', [db.progress, db.outbox], async () => {
+		const local = await db.progress.get(articleId);
+		const previousTime = Date.parse(local?.updated_at ?? '');
+		await enqueueProgress(
+			{
+				article_id: articleId,
+				position: 0,
+				read_boundary: -1,
+				is_read: isRead,
+				updated_at: new Date(Math.max(Date.now(), (previousTime || 0) + 1)).toISOString()
+			},
+			false
+		);
 	});
+	triggerSync();
 }
 
-/** Reset reading progress for an article (position to start, clears read flag). */
+/** Reset reading progress for an article. */
 export async function enqueueResetProgress(articleId: string): Promise<void> {
-	await enqueueProgress({
-		article_id: articleId,
-		position: 0,
-		is_read: false,
-		updated_at: new Date().toISOString()
-	});
+	await enqueueSetRead(articleId, false);
 }
 
 /** Enqueue a settings patch and optimistically merge into sync_state.settings. */

@@ -117,14 +117,16 @@ fun ProgressEntity.toModel(): Progress = Progress(
     articleId = articleId,
     position = position,
     isRead = isRead,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    readBoundary = readBoundary
 )
 
 fun Progress.toEntity(): ProgressEntity = ProgressEntity(
     articleId = articleId,
     position = position,
     isRead = isRead,
-    updatedAt = updatedAt
+    updatedAt = updatedAt,
+    readBoundary = readBoundary
 )
 
 fun ThreadCollapseEntity.toModel(): ThreadCollapse = ThreadCollapse(

@@ -18,7 +18,8 @@ data class DeepReaderColors(
     val processingShimmerStart: Color,
     val processingShimmerEnd: Color,
     val quoteRail: Color,
-    val surfaceBorder: Color
+    val surfaceBorder: Color,
+    val readBackground: Color = Color.Transparent
 )
 
 internal val LightDeepReaderColors = DeepReaderColors(
@@ -30,7 +31,8 @@ internal val LightDeepReaderColors = DeepReaderColors(
     processingShimmerStart = Color(DeepReaderPalette.PROCESSING_SHIMMER_START),
     processingShimmerEnd = Color(DeepReaderPalette.PROCESSING_SHIMMER_END),
     quoteRail = Color(DeepReaderPalette.LIGHT_OUTLINE_VARIANT),
-    surfaceBorder = Color(DeepReaderPalette.LIGHT_OUTLINE_VARIANT)
+    surfaceBorder = Color(DeepReaderPalette.LIGHT_OUTLINE_VARIANT),
+    readBackground = Color(0xFFF1F0EC)
 )
 
 internal val SepiaDeepReaderColors = DeepReaderColors(
@@ -42,7 +44,8 @@ internal val SepiaDeepReaderColors = DeepReaderColors(
     processingShimmerStart = Color(DeepReaderPalette.PROCESSING_SHIMMER_START),
     processingShimmerEnd = Color(DeepReaderPalette.PROCESSING_SHIMMER_END),
     quoteRail = Color(DeepReaderPalette.SEPIA_OUTLINE_VARIANT),
-    surfaceBorder = Color(DeepReaderPalette.SEPIA_OUTLINE_VARIANT)
+    surfaceBorder = Color(DeepReaderPalette.SEPIA_OUTLINE_VARIANT),
+    readBackground = Color(0xFFE7DECA)
 )
 
 internal val DarkDeepReaderColors = DeepReaderColors(
@@ -54,7 +57,8 @@ internal val DarkDeepReaderColors = DeepReaderColors(
     processingShimmerStart = Color(DeepReaderPalette.PROCESSING_SHIMMER_START),
     processingShimmerEnd = Color(DeepReaderPalette.PROCESSING_SHIMMER_END),
     quoteRail = Color(DeepReaderPalette.DARK_OUTLINE_VARIANT),
-    surfaceBorder = Color(DeepReaderPalette.DARK_OUTLINE_VARIANT)
+    surfaceBorder = Color(DeepReaderPalette.DARK_OUTLINE_VARIANT),
+    readBackground = Color(0xFF1F1F1F)
 )
 
 internal val SkyCastleDeepReaderColors = DeepReaderColors(
@@ -66,7 +70,8 @@ internal val SkyCastleDeepReaderColors = DeepReaderColors(
     processingShimmerStart = Color(DeepReaderPalette.SKY_CASTLE_SHIMMER_START),
     processingShimmerEnd = Color(DeepReaderPalette.SKY_CASTLE_SHIMMER_END),
     quoteRail = Color(DeepReaderPalette.SKY_CASTLE_PRIMARY),
-    surfaceBorder = Color(DeepReaderPalette.SKY_CASTLE_OUTLINE_VARIANT)
+    surfaceBorder = Color(DeepReaderPalette.SKY_CASTLE_OUTLINE_VARIANT),
+    readBackground = Color(0xFF1D2562)
 )
 
 /**

@@ -192,6 +192,7 @@ private class ReaderFlattener(private val input: ReaderFlattenInput) {
         items += CodeBlockItem(
             key = path,
             text = block.text,
+            sourceLineStarts = block.sourceLineStarts,
             quote = quoteOf(block.depth, quotation),
             firstTokenIndex = lastToken,
             lastTokenIndex = lastToken
@@ -290,7 +291,11 @@ private class ReaderFlattener(private val input: ReaderFlattenInput) {
             when (segment) {
                 is RenderSegment.Word -> paragraph += InlineSegment.Word(segment.text, segment.index)
                 is RenderSegment.Gap -> appendGap(segment.text)
-                is RenderSegment.Link -> paragraph += InlineSegment.Link(segment.text, segment.url)
+                is RenderSegment.Link -> paragraph += InlineSegment.Link(
+                    segment.text,
+                    segment.url,
+                    sourceStart = segment.sourceStart
+                )
                 is RenderSegment.Image -> {
                     flush()
                     items += ImageBlockItem(

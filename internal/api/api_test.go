@@ -1140,13 +1140,14 @@ func TestLogout(t *testing.T) {
 }
 
 func TestConfigReturnsSettingsAndArticles(t *testing.T) {
+	boundary := int32(42)
 	st := &fakeStore{
 		settings: model.Settings{CEFRLevel: model.CEFRB1, TargetLanguage: "ru"},
 		metas: []model.ArticleMeta{
 			{ID: "a1", Title: "One", Status: model.StatusEnriched},
 			{ID: "a2", Title: "Two", Status: model.StatusQueued},
 		},
-		progress:  []model.Progress{{ArticleID: "a1", Position: 5}},
+		progress:  []model.Progress{{ArticleID: "a1", Position: 5, ReadBoundary: &boundary}},
 		collapsed: []model.ThreadCollapse{{ArticleID: "a1", Collapsed: []int{4}}},
 	}
 	s := newTestServer(t, st, &fakeIngestor{})
@@ -1162,8 +1163,8 @@ func TestConfigReturnsSettingsAndArticles(t *testing.T) {
 	if len(got.Articles) != 2 {
 		t.Errorf("articles = %d, want 2", len(got.Articles))
 	}
-	if len(got.Progress) != 1 {
-		t.Errorf("progress = %d, want 1", len(got.Progress))
+	if len(got.Progress) != 1 || got.Progress[0].ReadBoundary == nil || *got.Progress[0].ReadBoundary != boundary {
+		t.Errorf("progress = %+v, want one record with read_boundary %d", got.Progress, boundary)
 	}
 	if len(got.Collapsed) != 1 || len(got.Collapsed[0].Collapsed) != 1 {
 		t.Errorf("collapsed = %v, want the folded branches of a1", got.Collapsed)
@@ -1892,7 +1893,8 @@ func TestProgressLWW(t *testing.T) {
 	t.Run("applied", func(t *testing.T) {
 		st := &fakeStore{upsertApplied: true}
 		s := newTestServer(t, st, &fakeIngestor{})
-		body := progressRequest{Position: 42, IsRead: true, UpdatedAt: now}
+		offset := int32(120)
+		body := progressRequest{Position: 42, IsRead: true, UpdatedAt: now, ReadBoundary: &offset}
 		resp := doReq(t, s, http.MethodPut, "/api/articles/a1/progress", body, testToken)
 		if resp.StatusCode != http.StatusOK {
 			t.Fatalf("status = %d, want 200", resp.StatusCode)
@@ -1903,6 +1905,9 @@ func TestProgressLWW(t *testing.T) {
 		}
 		if st.lastUpsert.ArticleID != "a1" || st.lastUpsert.Position != 42 || !st.lastUpsert.IsRead {
 			t.Errorf("store got %+v", st.lastUpsert)
+		}
+		if got := st.lastUpsert.ReadBoundary; got == nil || *got != offset {
+			t.Errorf("store did not receive read_boundary %d", offset)
 		}
 	})
 
@@ -1926,6 +1931,17 @@ func TestProgressLWW(t *testing.T) {
 		resp := doReq(t, s, http.MethodPut, "/api/articles/a1/progress", body, testToken)
 		if resp.StatusCode != http.StatusBadRequest {
 			t.Fatalf("status = %d, want 400", resp.StatusCode)
+		}
+	})
+
+	t.Run("invalid read boundary", func(t *testing.T) {
+		s := newTestServer(t, &fakeStore{}, &fakeIngestor{})
+		for _, offset := range []int64{-2, 1 << 31} {
+			body := map[string]any{"updated_at": now, "read_boundary": offset}
+			resp := doReq(t, s, http.MethodPut, "/api/articles/a1/progress", body, testToken)
+			if resp.StatusCode != http.StatusBadRequest {
+				t.Errorf("status for read_boundary %d = %d, want 400", offset, resp.StatusCode)
+			}
 		}
 	})
 }

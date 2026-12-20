@@ -44,7 +44,13 @@ data class UnderlineSpan(val start: Int, val end: Int, val style: UnderlineStyle
 data class TokenRange(val tokenIndex: Int, val start: Int, val end: Int)
 
 /** A link run inside the rendered text. */
-data class LinkRange(val url: String, val start: Int, val end: Int, val hasCopy: Boolean = false)
+data class LinkRange(
+    val url: String,
+    val start: Int,
+    val end: Int,
+    val hasCopy: Boolean = false,
+    val sourceStart: Int? = null
+)
 
 /**
  * The precomputed annotated text of one block: its spans and annotations, plus
@@ -238,7 +244,7 @@ private fun appendLink(
     builder.addStringAnnotation(TAG_LINK, segment.url, start, end)
     builder.addStyle(styles.link, start, end)
     val copy = copyLinks && segment.url.isNotBlank()
-    links += LinkRange(segment.url, start, end, hasCopy = copy)
+    links += LinkRange(segment.url, start, end, hasCopy = copy, sourceStart = segment.sourceStart)
     if (copy) {
         builder.append(" ")
         builder.appendInlineContent(copyContentId(links.lastIndex), COPY_ALTERNATE_TEXT)

@@ -25,6 +25,7 @@
 	/* Warm off-white over near-black instead of pure #fff/#000 — pure-contrast
 	   "shimmer" tires the eye on long reads. */
 	--background: oklch(0.985 0.004 83);
+	--reader-read-background: color-mix(in oklab, var(--background) 96%, black);
 	--foreground: oklch(0.255 0.006 65);
 	--card: oklch(0.995 0.003 83);
 	--card-foreground: oklch(0.255 0.006 65);
@@ -66,6 +67,7 @@
 
 .dark {
 	--background: oklch(0.145 0 0);
+	--reader-read-background: color-mix(in oklab, var(--background) 95%, white);
 	--foreground: oklch(0.985 0 0);
 	--card: oklch(0.205 0 0);
 	--card-foreground: oklch(0.985 0 0);

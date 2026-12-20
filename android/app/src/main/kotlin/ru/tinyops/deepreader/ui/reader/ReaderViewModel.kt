@@ -9,13 +9,13 @@ import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.ExperimentalCoroutinesApi
 import kotlinx.coroutines.Job
-import kotlinx.coroutines.NonCancellable
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.catch
 import kotlinx.coroutines.flow.combine
+import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.flatMapLatest
 import kotlinx.coroutines.flow.map
@@ -254,10 +254,11 @@ class ReaderViewModel @Inject constructor(
         )
 
     private var pollJob: Job? = null
-    private var progressJob: Job? = null
     private val collapseMutex = Mutex()
-    private var furthestSeen = 0
-    private var pendingFurthest: Int? = null
+    private val progressWriter = ReaderProgressWriter(viewModelScope, articleRepository, articleId) {
+        content.value.progress
+    }
+    val pendingBoundary = progressWriter.pendingBoundary
 
     @Volatile
     private var cachedFlatten: CachedFlatten? = null
@@ -265,6 +266,11 @@ class ReaderViewModel @Inject constructor(
     init {
         captureSession.reset()
         viewModelScope.launch { loadArticle() }
+        viewModelScope.launch {
+            content.map { it.progress }.distinctUntilChanged().collect { progress ->
+                progressWriter.onStoredProgress(progress)
+            }
+        }
         viewModelScope.launch {
             networkMonitor.isOnline.drop(1).collect { online -> if (online) loadArticle() }
         }
@@ -297,17 +303,9 @@ class ReaderViewModel @Inject constructor(
         }
     }
 
-    fun markRead(isRead: Boolean) {
-        furthestSeen = 0
-        cancelProgress()
-        viewModelScope.launch { articleRepository.setRead(articleId, isRead) }
-    }
+    fun markRead(isRead: Boolean) = progressWriter.markRead(isRead)
 
-    fun resetProgress() {
-        furthestSeen = 0
-        cancelProgress()
-        viewModelScope.launch { articleRepository.resetProgress(articleId) }
-    }
+    fun resetProgress() = markRead(false)
 
     /** Queues a failed enrichment retry while the cached body stays readable. */
     fun retryEnrichment() {
@@ -451,43 +449,15 @@ class ReaderViewModel @Inject constructor(
      * Only forward movement is stored, so scrolling back never rewinds the
      * position.
      */
-    fun reportProgress(tokenIndex: Int) {
-        if (content.value.payload == null) return
-        val stored = content.value.progress?.position ?: 0
-        if (furthestSeen < stored) furthestSeen = stored
-        val highWater = maxOf(furthestSeen, pendingFurthest ?: 0)
-        if (tokenIndex <= highWater) return
-        pendingFurthest = tokenIndex
-        progressJob?.cancel()
-        progressJob = viewModelScope.launch {
-            delay(PROGRESS_DEBOUNCE_MS)
-            val target = pendingFurthest ?: return@launch
-            val isRead = content.value.progress?.isRead ?: false
-            articleRepository.saveProgress(articleId, target, isRead)
-            furthestSeen = maxOf(furthestSeen, target)
-            if (pendingFurthest == target) pendingFurthest = null
-        }
+    fun reportProgress(tokenIndex: Int, readBoundary: Int? = null) {
+        if (content.value.payload != null) progressWriter.report(tokenIndex, readBoundary)
     }
 
     /** Flushes any pending progress write immediately, called when leaving the reader. */
-    fun flushProgress() {
-        val target = pendingFurthest ?: return
-        progressJob?.cancel()
-        progressJob = null
-        pendingFurthest = null
-        val isRead = content.value.progress?.isRead ?: false
-        viewModelScope.launch(NonCancellable) {
-            articleRepository.saveProgress(articleId, target, isRead)
-            furthestSeen = maxOf(furthestSeen, target)
-        }
-    }
+    fun flushProgress() = progressWriter.flush()
 
     /** Drops a pending progress write without persisting it. */
-    fun cancelProgress() {
-        progressJob?.cancel()
-        progressJob = null
-        pendingFurthest = null
-    }
+    fun cancelProgress() = progressWriter.cancel()
 
     @Suppress("TooGenericExceptionCaught", "SwallowedException")
     private suspend fun loadArticle() {
@@ -917,7 +887,6 @@ class ReaderViewModel @Inject constructor(
         private const val TAG = "Reader"
         private const val OPERATION_LOAD_ARTICLE = "load_article"
         private const val STOP_TIMEOUT_MS = 5_000L
-        private const val PROGRESS_DEBOUNCE_MS = 2_000L
         private const val POLL_INTERVAL_MS = 4_000L
         private const val MAX_MANUAL_PHRASE_TOKENS = 15
 

@@ -89,7 +89,7 @@ HTTP requests add one debug line per exchange with method, host, path, status, a
 
 ## Data Layer
 
-Room (`data/db/`, database `deep_reader.db`, schema version 7) stores:
+Room (`data/db/`, database `deep_reader.db`, schema version 8) stores:
 
 | Table | Contents |
 |---|---|
@@ -107,7 +107,7 @@ Room (`data/db/`, database `deep_reader.db`, schema version 7) stores:
 | `local_lookup_dedupe` | Counted lookup spans, so repeated taps are idempotent |
 | `transcription_jobs` | Queued, running, failed, and cancelled YouTube transcriptions with stage, progress, error, chapters, chunk manifest, and completed chunk checkpoint |
 
-Room upgrades run through the explicit migrations registered in `StorageModule`; `MIGRATION_2_3` creates `transcription_jobs`, `MIGRATION_3_4` adds the local pipeline resume columns (`retry_stage` and `completed_spans_json`), `MIGRATION_4_5` creates `article_chats`, `MIGRATION_5_6` adds the local `local_pipeline` column, and `MIGRATION_6_7` adds the per-provider `reasoning_effort` to `local_providers`. Existing article rows survive each upgrade. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.data.db.DeepReaderDatabase/7.json`.
+Room upgrades run through the explicit migrations registered in `StorageModule`; `MIGRATION_2_3` creates `transcription_jobs`, `MIGRATION_3_4` adds the local pipeline resume columns (`retry_stage` and `completed_spans_json`), `MIGRATION_4_5` creates `article_chats`, `MIGRATION_5_6` adds the local `local_pipeline` column, `MIGRATION_6_7` adds the per-provider `reasoning_effort` to `local_providers`, and `MIGRATION_7_8` adds the optional read boundary to `progress`. Existing article rows survive each upgrade. Destructive migrations are never enabled, because in standalone mode the database is the only copy of the library. The exported schema is `android/app/schemas/ru.tinyops.deepreader.data.db.DeepReaderDatabase/8.json`.
 
 `EncryptedAuthStore` keeps the server URL, bearer token, username, passkey flag, and operation mode in a Tink-encrypted (AES-256-GCM) DataStore file outside Room, so clearing the article cache never signs the user out. `EncryptedProviderSecretsStore` keeps the standalone provider API keys in a second encrypted file at `files/auth/provider_secrets.enc`; Room only holds a masked `key_preview` and a `has_key` flag, and the key material never reaches the outbox, a log line, a crash report, or a backup archive.
 
@@ -258,6 +258,8 @@ The library header offers one `Add` button that opens `AddArticleSheet`, which s
 `TokenText` renders one block as an annotated string and reports taps through `TextLayoutResult` hit testing. It draws dotted and solid word marks with `drawBehind`, highlights the active token, opens links, and exposes accessible custom actions for the marked words and sentence menu. Word popovers, the sentence sheet, the article Q&A sheet (`ArticleChatSheet`), the image lightbox, the glossary, and the publish dialog are overlays on top of the list. The top bar and the sentence menu both open `ArticleChatSheet`, with the sentence menu pre-attaching the selected passage as a quote. The article options menu also copies the article as a Markdown document or as a JSON bundle with its metadata and enrichment for an agent.
 
 An article opens whenever a cached body exists, even before enrichment finishes: the reader renders the raw tokenized text with saved vocabulary overlays and a compact banner that shows the live stage, the queued-while-offline state, or the failure with an inline retry. A missing body with a queued or processing article shows its queue state instead of a generic offline screen, and a missing body in local mode reports the stored status. Publish is hidden in local mode and disabled while offline in server mode, re-enrich and top-up are blocked without an active provider in local mode, and the word popover points to the model settings when no provider is configured. Reading progress is debounced and queued; re-enrich polling ignores an `enriched` status while a queued re-enrich request for that article is still pending.
+
+The reader measures the first fully visible text line as the user scrolls down. It stores the furthest read boundary as a UTF-8 source offset in the progress row and resolves that offset against the current layout when reopened. The theme supplies a shaded background for the read portion. Progress sync carries the offset when connected, and Room restores it offline.
 
 Every source type remembers its reading position the same way. The saved value is the first visible text row, so reopening the article restores that row to the top instead of skipping the rows above the fold, and reaching the end of the body stores the last token. A pending write is flushed when the app leaves the foreground. The top bar carries a compact resume control that appears once the viewport drops a few points behind the furthest position reached and returns the text to it, while a small floating control jumps back to the top as soon as the article header scrolls away.
 

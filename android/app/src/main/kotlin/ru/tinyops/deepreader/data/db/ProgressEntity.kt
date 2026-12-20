@@ -14,5 +14,6 @@ data class ProgressEntity(
     @PrimaryKey @ColumnInfo(name = "article_id") val articleId: String,
     val position: Int,
     @ColumnInfo(name = "is_read") val isRead: Boolean,
-    @ColumnInfo(name = "updated_at") val updatedAt: String
+    @ColumnInfo(name = "updated_at") val updatedAt: String,
+    @ColumnInfo(name = "read_boundary") val readBoundary: Int? = null
 )

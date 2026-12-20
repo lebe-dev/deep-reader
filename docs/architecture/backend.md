@@ -105,6 +105,8 @@ Main tables:
 - `publications` - Publicly shared article links with token, metadata, and expiration timestamp; one per article, so republishing replaces the previous link and its file.
 - `markdown_usage` - Daily conversion counter for `markdown.new` budget enforcement.
 
+Reading progress sync carries an optional `read_boundary` field independently of the resume position. A nonnegative value is a UTF-8 byte offset into the article body, and `-1` clears the boundary. Progress writes that omit the field preserve a stored boundary until they reset the resume position to zero.
+
 ## Extraction and Model Client
 
 - **Extractor chain**: `comments.NewRouter` intercepts supported discussion URLs (Hacker News) and renders nested comment trees as Markdown. All other URLs pass to `markdown.NewChain` (when enabled, uses `markdown.new` within the daily limit and falls back to `extract.Extractor`) or directly to `extract.Extractor` (`go-readability` with SSRF protection).

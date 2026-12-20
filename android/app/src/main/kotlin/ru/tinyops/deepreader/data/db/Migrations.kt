@@ -128,3 +128,9 @@ val MIGRATION_6_7: Migration = object : Migration(6, 7) {
         db.execSQL("ALTER TABLE local_providers ADD COLUMN reasoning_effort TEXT NOT NULL DEFAULT 'medium'")
     }
 }
+
+val MIGRATION_7_8: Migration = object : Migration(7, 8) {
+    override fun migrate(db: SupportSQLiteDatabase) {
+        db.execSQL("ALTER TABLE progress ADD COLUMN read_boundary INTEGER")
+    }
+}

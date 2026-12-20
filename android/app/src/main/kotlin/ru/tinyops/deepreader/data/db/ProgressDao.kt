@@ -5,6 +5,7 @@ import androidx.room.Query
 import androidx.room.Transaction
 import androidx.room.Upsert
 import kotlinx.coroutines.flow.Flow
+import ru.tinyops.deepreader.core.model.Progress
 import ru.tinyops.deepreader.core.serialization.TimestampUtils
 
 /** Reading progress, merged last-writer-wins on the update timestamp. */
@@ -31,7 +32,10 @@ abstract class ProgressDao {
     open suspend fun upsertIfNewer(progress: ProgressEntity) {
         val current = getById(progress.articleId)
         if (current == null || TimestampUtils.isNewer(progress.updatedAt, current.updatedAt)) {
-            upsert(progress)
+            val boundary = progress.readBoundary ?: current?.readBoundary?.let {
+                if (progress.position == 0) Progress.CLEARED_BOUNDARY else it
+            }
+            upsert(progress.copy(readBoundary = boundary))
         }
     }
 

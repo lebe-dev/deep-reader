@@ -416,7 +416,7 @@ describe('buildRenderSegments', () => {
 		const text = 'Read [the blog](https://ex.com/post) now.';
 		const segs = buildRenderSegments(wordTokens(text), text);
 		const link = segs.find((s) => s.kind === 'link');
-		expect(link).toEqual({ kind: 'link', text: 'the blog', url: 'https://ex.com/post' });
+		expect(link).toMatchObject({ kind: 'link', text: 'the blog', url: 'https://ex.com/post' });
 		const wordText = segs.flatMap((s) => (s.kind === 'word' ? [s.text] : []));
 		expect(wordText).not.toContain('blog');
 	});

@@ -39,7 +39,8 @@ sealed interface InlineSegment {
     data class Link(
         val text: String,
         val url: String,
-        val marks: List<InlineMark> = emptyList()
+        val marks: List<InlineMark> = emptyList(),
+        val sourceStart: Int? = null
     ) : InlineSegment
 }
 
@@ -89,7 +90,8 @@ data class ListBlock(
 data class CodeBlock(
     val text: String,
     override val depth: Int,
-    override val breakDepth: Int
+    override val breakDepth: Int,
+    val sourceLineStarts: List<Int> = emptyList()
 ) : Block
 
 /** A GFM table with a header row and body rows. */
@@ -492,7 +494,7 @@ private class InlineBuilder(
             appendEmphasized(out, TextRange(cursor, span.start))
             out += when (span.kind) {
                 MarkdownSpanKind.IMAGE -> InlineSegment.Image(span.text, span.url)
-                MarkdownSpanKind.LINK -> InlineSegment.Link(span.text, span.url)
+                MarkdownSpanKind.LINK -> InlineSegment.Link(span.text, span.url, sourceStart = span.start + 1)
             }
             cursor = span.end
         }
@@ -606,12 +608,14 @@ private class MarkdownParser(
 
     private fun parseFence(fence: String, depth: Int) {
         val code = mutableListOf<String>()
+        val sourceLineStarts = mutableListOf<Int>()
         position++
         while (position < lines.size &&
             depths[position] >= depth &&
             !BlockPatterns.isClosingFence(lines[position].text.trim(), fence)
         ) {
             code += lines[position].text
+            sourceLineStarts += lines[position].start
             position++
         }
         if (position < lines.size &&
@@ -621,7 +625,7 @@ private class MarkdownParser(
             position++
         }
         val value = code.joinToString("\n")
-        push(depth) { blockDepth, blockBreak -> CodeBlock(value, blockDepth, blockBreak) }
+        push(depth) { blockDepth, blockBreak -> CodeBlock(value, blockDepth, blockBreak, sourceLineStarts) }
     }
 
     private fun parseHeading(match: MatchResult, contentEnd: Int, depth: Int) {

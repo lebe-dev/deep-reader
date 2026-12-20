@@ -660,6 +660,101 @@ func TestUpsertProgress_LWW(t *testing.T) {
 	}
 }
 
+func TestUpsertProgressReadBoundary(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	article := makeArticle("https://example.com/read-boundary")
+	if err := s.CreateArticle(ctx, article); err != nil {
+		t.Fatalf("CreateArticle: %v", err)
+	}
+
+	base := time.Now().UTC().Truncate(time.Second)
+	cleared, start, measured := int32(-1), int32(0), int32(42)
+	for _, tc := range []struct {
+		name     string
+		offset   *int32
+		position int
+		second   int
+		applied  bool
+		want     *int32
+	}{
+		{"absent", nil, 10, 0, true, nil},
+		{"measured at byte zero", &start, 15, 1, true, &start},
+		{"measured at another byte", &measured, 20, 2, true, &measured},
+		{"position-only write", nil, 30, 3, true, &measured},
+		{"stale reset", &cleared, 0, 2, false, &measured},
+		{"reset by position", nil, 0, 4, true, &cleared},
+		{"explicit measurement after reset", &measured, 5, 5, true, &measured},
+		{"explicit reset", &cleared, 0, 6, true, &cleared},
+		{"stale measurement", &measured, 20, 5, false, &cleared},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			applied, err := s.UpsertProgress(ctx, model.Progress{
+				ArticleID:    article.ID,
+				Position:     tc.position,
+				UpdatedAt:    base.Add(time.Duration(tc.second) * time.Second),
+				ReadBoundary: tc.offset,
+			})
+			if err != nil || applied != tc.applied {
+				t.Fatalf("UpsertProgress = %t, %v, want %t, nil", applied, err, tc.applied)
+			}
+			progress, err := s.ListProgress(ctx, base)
+			if err != nil || len(progress) != 1 {
+				t.Fatalf("ListProgress = %+v, %v, want one record", progress, err)
+			}
+			got := progress[0].ReadBoundary
+			if tc.want == nil {
+				if got != nil {
+					t.Fatalf("read_boundary = %d, want absent", *got)
+				}
+				return
+			}
+			if got == nil {
+				t.Fatalf("read_boundary is absent, want %d", *tc.want)
+			}
+			if *got != *tc.want {
+				t.Fatalf("read_boundary = %d, want %d", *got, *tc.want)
+			}
+		})
+	}
+}
+
+func TestUpsertProgressRejectsDelayedReadBoundaryAfterSameSecondReset(t *testing.T) {
+	s := openStore(t)
+	ctx := context.Background()
+	article := makeArticle("https://example.com/read-boundary-same-second")
+	if err := s.CreateArticle(ctx, article); err != nil {
+		t.Fatalf("CreateArticle: %v", err)
+	}
+
+	second := time.Now().UTC().Truncate(time.Second)
+	cleared, measured := int32(-1), int32(42)
+	resetAt := second.Add(200 * time.Millisecond)
+	reset := model.Progress{ArticleID: article.ID, UpdatedAt: resetAt, ReadBoundary: &cleared}
+	if applied, err := s.UpsertProgress(ctx, reset); err != nil || !applied {
+		t.Fatalf("reset: applied=%t, err=%v", applied, err)
+	}
+	delayed := model.Progress{
+		ArticleID:    article.ID,
+		Position:     12,
+		UpdatedAt:    second.Add(100 * time.Millisecond),
+		ReadBoundary: &measured,
+	}
+	if applied, err := s.UpsertProgress(ctx, delayed); err != nil || applied {
+		t.Fatalf("delayed progress: applied=%t, err=%v", applied, err)
+	}
+
+	// Config deltas overlap the full cursor second, including earlier fractions.
+	progress, err := s.ListProgress(ctx, second.Add(900*time.Millisecond))
+	if err != nil || len(progress) != 1 {
+		t.Fatalf("ListProgress = %+v, %v, want one record", progress, err)
+	}
+	got := progress[0]
+	if got.Position != 0 || got.ReadBoundary == nil || *got.ReadBoundary != cleared || !got.UpdatedAt.Equal(resetAt) {
+		t.Fatalf("ListProgress = %+v, want reset at %s", got, resetAt)
+	}
+}
+
 // ── Since cursor for ListProgress ─────────────────────────────────────────────
 
 func TestListProgress_Since(t *testing.T) {

@@ -79,6 +79,9 @@ fun TokenText(
     val haptics = LocalHapticFeedback.current
     var layout by remember { mutableStateOf<TextLayoutResult?>(null) }
     var origin by remember { mutableStateOf(Offset.Zero) }
+    val readBackground = LocalReaderReadBackground.current
+    val readRuns = remember(readBackground, model) { readBackground?.sourceRuns(model).orEmpty() }
+    val readPlacement = rememberReadPlacement(readBackground, readRuns)
     var markedCursor by remember(model) { mutableIntStateOf(-1) }
     val nextMarkedLabel = stringResource(R.string.reader_next_marked_word)
     val previousMarkedLabel = stringResource(R.string.reader_previous_marked_word)
@@ -105,7 +108,10 @@ fun TokenText(
     BasicText(
         text = text,
         modifier = modifier
-            .onGloballyPositioned { origin = it.positionInRoot() }
+            .onGloballyPositioned {
+                origin = it.positionInRoot()
+                readPlacement?.place(it)
+            }
             .semantics {
                 if (model.annotatedTokens.isNotEmpty() && env.actions.onTokenTap != null) {
                     customActions = listOf(
@@ -130,7 +136,10 @@ fun TokenText(
             },
         style = textStyle.copy(color = resolvedColor),
         inlineContent = inlineContent,
-        onTextLayout = { layout = it }
+        onTextLayout = {
+            layout = it
+            readPlacement?.layout(it)
+        }
     )
 }
 

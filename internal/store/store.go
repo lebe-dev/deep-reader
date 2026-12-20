@@ -1297,6 +1297,13 @@ func (s *SQLite) RefundMarkdownUnits(ctx context.Context, cost int) error {
 
 // ── Progress ──────────────────────────────────────────────────────────────────
 
+func fmtProgressTime(t time.Time) string {
+	if t.IsZero() {
+		return ""
+	}
+	return t.UTC().Format("2006-01-02T15:04:05.000000000Z")
+}
+
 // UpsertProgress stores progress with Last-Write-Wins semantics on UpdatedAt.
 // Returns applied=true when the incoming record won (was stored), false when
 // an existing record had a newer-or-equal UpdatedAt.
@@ -1336,27 +1343,27 @@ func (s *SQLite) UpsertProgress(ctx context.Context, p model.Progress) (bool, er
 	if p.IsRead {
 		isRead = 1
 	}
-	const q = `INSERT INTO progress (article_id, position, is_read, updated_at)
-               VALUES (?,?,?,?)
+	const q = `INSERT INTO progress (article_id, position, is_read, updated_at, read_boundary)
+               VALUES (?,?,?,?,?)
                ON CONFLICT(article_id) DO UPDATE SET
                    position=excluded.position,
                    is_read=excluded.is_read,
-                   updated_at=excluded.updated_at`
+                   updated_at=excluded.updated_at,
+                   read_boundary=CASE
+                       WHEN excluded.read_boundary IS NOT NULL THEN excluded.read_boundary
+                       WHEN excluded.position=0 AND progress.read_boundary IS NOT NULL THEN -1
+                       ELSE progress.read_boundary
+                   END`
 	if _, err := s.write.ExecContext(ctx, q,
-		p.ArticleID, p.Position, isRead, fmtTime(p.UpdatedAt),
+		p.ArticleID, p.Position, isRead, fmtProgressTime(p.UpdatedAt), p.ReadBoundary,
 	); err != nil {
 		return false, fmt.Errorf("store: UpsertProgress write: %w", err)
 	}
 	return true, nil
 }
 
-// ListProgress returns progress records whose updated_at is >= since. Pass zero
-// time for everything.
-//
-// As with ListArticleMeta the bound is inclusive (>=) rather than strict (>) so
-// a progress write in the same second the cursor was issued is not lost; the
-// client de-dups the boundary row via progress LWW (the re-sent record has an
-// equal updated_at and is rejected as not strictly newer).
+// ListProgress includes all updates from the cursor's second onward.
+// Pass zero time for all updates.
 func (s *SQLite) ListProgress(ctx context.Context, since time.Time) ([]model.Progress, error) {
 	var (
 		rows *sql.Rows
@@ -1364,11 +1371,11 @@ func (s *SQLite) ListProgress(ctx context.Context, since time.Time) ([]model.Pro
 	)
 	if since.IsZero() {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT article_id, position, is_read, updated_at FROM progress`)
+			`SELECT article_id, position, is_read, updated_at, read_boundary FROM progress`)
 	} else {
 		rows, err = s.db.QueryContext(ctx,
-			`SELECT article_id, position, is_read, updated_at FROM progress WHERE updated_at >= ?`,
-			fmtTime(since))
+			`SELECT article_id, position, is_read, updated_at, read_boundary FROM progress WHERE updated_at >= ?`,
+			fmtProgressTime(since.Truncate(time.Second)))
 	}
 	if err != nil {
 		return nil, fmt.Errorf("store: ListProgress: %w", err)
@@ -1380,7 +1387,7 @@ func (s *SQLite) ListProgress(ctx context.Context, since time.Time) ([]model.Pro
 		var pg model.Progress
 		var isRead int
 		var updatedAtStr string
-		if err := rows.Scan(&pg.ArticleID, &pg.Position, &isRead, &updatedAtStr); err != nil {
+		if err := rows.Scan(&pg.ArticleID, &pg.Position, &isRead, &updatedAtStr, &pg.ReadBoundary); err != nil {
 			return nil, fmt.Errorf("store: ListProgress scan: %w", err)
 		}
 		pg.IsRead = isRead == 1

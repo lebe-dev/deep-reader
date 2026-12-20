@@ -14,7 +14,6 @@ import androidx.compose.runtime.withFrameNanos
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.LifecycleEventObserver
 import androidx.lifecycle.compose.LocalLifecycleOwner
-import kotlinx.coroutines.flow.distinctUntilChanged
 import kotlinx.coroutines.flow.drop
 
 /**
@@ -36,10 +35,12 @@ internal fun ReaderProgressEffects(
     articleId: String,
     state: ReaderUiState,
     listState: LazyListState,
-    viewModel: ReaderViewModel
+    viewModel: ReaderViewModel,
+    readBackground: ReaderReadBackground
 ): Boolean {
     var armed by remember(articleId) { mutableStateOf(false) }
     val items by rememberUpdatedState(state.items)
+    val currentBackground by rememberUpdatedState(readBackground)
     val lifecycleOwner = LocalLifecycleOwner.current
 
     LaunchedEffect(articleId, state.load, state.items.isEmpty()) {
@@ -54,15 +55,29 @@ internal fun ReaderProgressEffects(
 
     LaunchedEffect(articleId, armed) {
         if (!armed) return@LaunchedEffect
+        var previousIndex = listState.firstVisibleItemIndex
+        var previousOffset = listState.firstVisibleItemScrollOffset
         snapshotFlow {
             val visible = listState.layoutInfo.visibleItemsInfo.map {
                 ReaderVisibleItem(index = it.index, offset = it.offset, size = it.size)
             }
-            readerProgressPositionFromItems(items, visible, atEnd = !listState.canScrollForward)
+            val position = readerProgressPositionFromItems(items, visible, atEnd = !listState.canScrollForward)
+            val scrollIndex = listState.firstVisibleItemIndex
+            val scrollOffset = listState.firstVisibleItemScrollOffset
+            ReaderProgressSample(position, scrollIndex, scrollOffset, listState.isScrollInProgress)
+        }.drop(1).collect { sample ->
+            val down = sample.index > previousIndex ||
+                (sample.index == previousIndex && sample.offset > previousOffset)
+            val boundary = if (down && sample.scrolling) {
+                withFrameNanos { }
+                currentBackground.firstFullyVisibleLine()
+            } else {
+                null
+            }
+            viewModel.reportProgress(sample.position, boundary)
+            previousIndex = sample.index
+            previousOffset = sample.offset
         }
-            .distinctUntilChanged()
-            .drop(1)
-            .collect { tokenIndex -> viewModel.reportProgress(tokenIndex) }
     }
 
     DisposableEffect(articleId, lifecycleOwner) {
@@ -99,3 +114,5 @@ internal suspend fun LazyListState.scrollToReadingPosition(
     if (offset <= 0) return
     if (smooth) animateScrollToItem(targetIndex, offset) else scrollToItem(targetIndex, offset)
 }
+
+private data class ReaderProgressSample(val position: Int, val index: Int, val offset: Int, val scrolling: Boolean)
