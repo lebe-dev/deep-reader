@@ -303,6 +303,59 @@ class ReaderViewModelTest {
     }
 
     @Test
+    fun longPressHighlightsTheCoveringSentenceUntilTheMenuCloses() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+        val sentence = 0..wordTokens(ARTICLE_TEXT).lastIndex
+
+        viewModel.onTokenLongPress(1)
+        val menu = awaitMenu()
+        assertEquals(sentence, menu.sentenceRange)
+        val open = awaitOverlays { it.highlight is TokenHighlight.Sentence }
+        assertEquals(TokenHighlight.Sentence(sentence.first, sentence.last), open.highlight)
+        assertNull(open.popover)
+
+        viewModel.dismissMenu()
+        val dismissed = awaitOverlays { it.menu == null && it.highlight == null }
+        assertNull(dismissed.highlight)
+
+        viewModel.onTokenLongPress(1)
+        awaitOverlays { it.highlight == TokenHighlight.Sentence(sentence.first, sentence.last) }
+        viewModel.dismissTransientOverlays()
+        assertNull(awaitOverlays { it.menu == null && it.highlight == null }.highlight)
+    }
+
+    @Test
+    fun unannotatedTokenOpensTheMenuWithoutASentenceHighlight() = runTest(dispatcher) {
+        seedPayload(sentences = listOf(SentenceTranslation(0, 2, "Лиса прыгает")))
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.onTokenLongPress(5)
+        val menu = awaitMenu()
+        assertNull(menu.sentenceRange)
+        assertEquals("", menu.original)
+        assertTrue(menu.hasQuote)
+        assertNull(awaitOverlays { it.menu != null && it.highlight == null }.highlight)
+    }
+
+    @Test
+    fun activatingAWordReplacesTheSentenceHighlight() = runTest(dispatcher) {
+        seedPayload()
+        start()
+        awaitState { it.load is ReaderLoad.Ready }
+
+        viewModel.onTokenLongPress(1)
+        awaitOverlays { it.highlight is TokenHighlight.Sentence }
+
+        viewModel.onTokenTap(1)
+        val overlays = awaitOverlays { it.popover != null }
+        assertEquals(TokenHighlight.Word(1), overlays.highlight)
+        assertNull(overlays.menu)
+    }
+
+    @Test
     fun processingPollsWithNoStoreAndTracksTheLiveStage() = runTest(dispatcher) {
         harness.enqueue(processingJson(stage = "Translating sentences", coverage = 0.4), code = 409)
         harness.enqueue(processingJson(stage = "Filling gaps", coverage = 0.7), code = 409)
@@ -685,7 +738,7 @@ class ReaderViewModelTest {
         return viewModel
     }
 
-    private suspend fun seedPayload() {
+    private suspend fun seedPayload(sentences: List<SentenceTranslation>? = null) {
         database.articleMetaDao().upsert(
             articleMetaEntity(
                 ARTICLE_ID,
@@ -694,7 +747,9 @@ class ReaderViewModelTest {
                 enrichmentVersion = 1
             )
         )
-        database.articlePayloadDao().upsert(payloadEntity())
+        database.articlePayloadDao().upsert(
+            if (sentences == null) payloadEntity() else payloadEntity(sentences = sentences)
+        )
     }
 
     private suspend fun seedRawPayload(status: String) {
@@ -740,7 +795,7 @@ class ReaderViewModelTest {
         )
     }
 
-    private fun payloadEntity(): ArticlePayloadEntity {
+    private fun payloadEntity(sentences: List<SentenceTranslation> = defaultSentences()): ArticlePayloadEntity {
         val tokens = wordTokens(ARTICLE_TEXT)
         return ArticlePayloadEntity(
             id = ARTICLE_ID,
@@ -771,13 +826,7 @@ class ReaderViewModelTest {
                         translation = "перепрыгивает"
                     )
                 ),
-                sentences = listOf(
-                    SentenceTranslation(
-                        startIndex = 0,
-                        endIndex = tokens.lastIndex,
-                        translation = "Лиса прыгает через ленивую собаку."
-                    )
-                )
+                sentences = sentences
             ),
             enrichmentVersion = 1,
             enrichmentCoverage = 1.0,
@@ -786,6 +835,14 @@ class ReaderViewModelTest {
             syncedUpdatedAt = TIMESTAMP
         )
     }
+
+    private fun defaultSentences(): List<SentenceTranslation> = listOf(
+        SentenceTranslation(
+            startIndex = 0,
+            endIndex = wordTokens(ARTICLE_TEXT).lastIndex,
+            translation = "Лиса прыгает через ленивую собаку."
+        )
+    )
 
     private fun TestScope.awaitMenu(): ReaderSentenceMenu = checkNotNull(awaitOverlays { it.menu != null }.menu)
 

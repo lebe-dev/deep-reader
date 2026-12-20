@@ -59,7 +59,8 @@ data class TokenTextStyles(
     val code: SpanStyle,
     val strike: SpanStyle,
     val link: SpanStyle,
-    val highlight: SpanStyle
+    val highlight: SpanStyle,
+    val sentenceHighlight: SpanStyle
 ) {
     companion object {
         fun of(palette: ReaderPalette): TokenTextStyles = TokenTextStyles(
@@ -68,7 +69,8 @@ data class TokenTextStyles(
             code = SpanStyle(fontFamily = FontFamily.Monospace, background = palette.inlineCodeBackground),
             strike = SpanStyle(textDecoration = TextDecoration.LineThrough),
             link = SpanStyle(color = palette.accent, textDecoration = TextDecoration.Underline),
-            highlight = SpanStyle(color = palette.accent, background = palette.highlightBackground)
+            highlight = SpanStyle(color = palette.accent, background = palette.highlightBackground),
+            sentenceHighlight = SpanStyle(background = palette.highlightBackground)
         )
     }
 }

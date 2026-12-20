@@ -1,5 +1,6 @@
 package ru.tinyops.deepreader.ui.reader
 
+import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.text.SpanStyle
 import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontStyle
@@ -12,6 +13,7 @@ import kotlin.test.assertNull
 import kotlin.test.assertTrue
 import ru.tinyops.deepreader.core.reader.InlineMark
 import ru.tinyops.deepreader.core.reader.InlineSegment
+import ru.tinyops.deepreader.ui.theme.ThemeVariant
 
 class TokenTextTest {
     private val styles = TokenTextStyles.of(ReaderPalette.LIGHT)
@@ -168,10 +170,70 @@ class TokenTextTest {
     fun appliesTheHighlightOnTopOfThePrecomputedText() {
         val model = build(InlineSegment.Word("one", 0), InlineSegment.Gap(" "), InlineSegment.Word("two", 1))
 
-        val highlighted = withHighlight(model, TokenHighlight.Phrase(0, 1), styles.highlight)
+        val highlighted = withHighlight(model, TokenHighlight.Phrase(0, 1), styles)
 
         assertEquals(ReaderPalette.LIGHT.highlightBackground, spanAt(highlighted, 0)?.background)
         assertEquals(ReaderPalette.LIGHT.accent, spanAt(highlighted, 4)?.color)
+    }
+
+    @Test
+    fun highlightsTheSentenceRangeIncludingGapsAndTrailingPunctuation() {
+        val model = build(
+            InlineSegment.Word("One", 0),
+            InlineSegment.Gap(" "),
+            InlineSegment.Word("two", 1),
+            InlineSegment.Gap(", "),
+            InlineSegment.Word("three", 2),
+            InlineSegment.Gap("!")
+        )
+
+        assertEquals(listOf(0 until 8), highlightRanges(model.tokens, TokenHighlight.Sentence(0, 1), model.text))
+        assertEquals(listOf(4 until 15), highlightRanges(model.tokens, TokenHighlight.Sentence(1, 2), model.text))
+        assertEquals(listOf(9 until 15), highlightRanges(model.tokens, TokenHighlight.Sentence(2, 2), model.text))
+        assertEquals(listOf(0 until 3), highlightRanges(model.tokens, TokenHighlight.Sentence(0, 0), model.text))
+        assertTrue(highlightRanges(model.tokens, TokenHighlight.Sentence(9, 9), model.text).isEmpty())
+    }
+
+    @Test
+    fun highlightsSentenceFragmentsPerBlock() {
+        val first = build(InlineSegment.Word("One", 0), InlineSegment.Gap(" "), InlineSegment.Word("two", 1))
+        val second = build(InlineSegment.Word("three", 2), InlineSegment.Gap("."))
+
+        val firstText = withHighlight(first, TokenHighlight.Sentence(0, 2), styles)
+        val secondText = withHighlight(second, TokenHighlight.Sentence(0, 2), styles)
+
+        assertEquals(0 to first.text.length, firstText.spanStyles.single().let { it.start to it.end })
+        assertEquals(0 to second.text.length, secondText.spanStyles.single().let { it.start to it.end })
+        assertEquals(ReaderPalette.LIGHT.highlightBackground, spanAt(secondText, 0)?.background)
+    }
+
+    @Test
+    fun sentenceHighlightOnlyTintsTheBackground() {
+        val model = build(
+            InlineSegment.Word("one", 0),
+            InlineSegment.Gap(" "),
+            InlineSegment.Word("two", 1),
+            InlineSegment.Gap(".")
+        )
+
+        val highlighted = withHighlight(model, TokenHighlight.Sentence(0, 2), styles)
+        val span = spanAt(highlighted, 0)
+
+        assertEquals(ReaderPalette.LIGHT.highlightBackground, span?.background)
+        assertEquals(Color.Unspecified, span?.color)
+    }
+
+    @Test
+    fun sentenceHighlightUsesEachThemeSelectionBackground() {
+        for (variant in ThemeVariant.entries) {
+            val palette = readerPalette(variant.colorScheme, variant.deepReaderColors)
+            val themeStyles = TokenTextStyles.of(palette)
+
+            assertEquals(palette.highlightBackground, themeStyles.sentenceHighlight.background)
+            assertEquals(Color.Unspecified, themeStyles.sentenceHighlight.color)
+            assertTrue(variant.colorScheme.background != palette.highlightBackground)
+            assertTrue(variant.deepReaderColors.readBackground != palette.highlightBackground)
+        }
     }
 
     @Test
