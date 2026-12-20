@@ -39,11 +39,14 @@
 		findCoveringSentence,
 		popoverSelection,
 		resolveClickContent,
+		resolveSentenceHighlightRange,
 		sliceText,
 		stepInteractiveIndex,
 		WORD_POPOVER_ID,
 		type PopoverContent,
-		type SentenceMenuContent
+		type SentenceHighlightRange,
+		type SentenceMenuContent,
+		type SentenceRange
 	} from './reader-utils';
 	import {
 		buildMarkdownBlocks,
@@ -98,6 +101,8 @@
 		 */
 		vocabIndex?: VocabIndex;
 		activePopover?: PopoverContent | null;
+		/** Covering sentence range for the open sentence menu, if any. */
+		sentenceRange?: SentenceRange | null;
 		/** Called when word/phrase popover content changes. */
 		onWordClick: (
 			content: PopoverContent | null,
@@ -143,6 +148,7 @@
 		initialPosition = 0,
 		vocabIndex = emptyVocabIndex(),
 		activePopover = null,
+		sentenceRange = null,
 		onProgress,
 		readBoundary,
 		isRead = false,
@@ -274,6 +280,37 @@
 	const selection = $derived(popoverSelection(activePopover, clickedIndex));
 	const describedIndex = $derived(selection?.describedIndex ?? null);
 	const highlightRange = $derived(selection);
+
+	const SENTENCE_HIGHLIGHT_NAME = 'reader-sentence';
+	const SENTENCE_PUNCTUATION_RE = /[.!?"')\]”’]/;
+
+	type HighlightRegistry = {
+		set(name: string, highlight: unknown): void;
+		delete(name: string): void;
+	};
+	type HighlightConstructor = new (...ranges: Range[]) => unknown;
+
+	const highlightRegistry =
+		typeof CSS !== 'undefined'
+			? (CSS as unknown as { highlights?: HighlightRegistry }).highlights
+			: undefined;
+	const HighlightApi = (globalThis as { Highlight?: HighlightConstructor }).Highlight;
+	const supportsSentenceHighlight = highlightRegistry !== undefined && HighlightApi !== undefined;
+
+	const sentenceHighlight = $derived(
+		selection ? null : resolveSentenceHighlightRange(sentenceRange, tokens, originalText)
+	);
+
+	const sentenceFallbackIndices = $derived.by(() => {
+		const range = sentenceHighlight;
+		if (!range || supportsSentenceHighlight) return new Set<number>();
+		const indices = new Set<number>();
+		for (let i = range.start; i <= range.end; i++) {
+			const token = tokens[i];
+			if (token) indices.add(token.index);
+		}
+		return indices;
+	});
 
 	// Zoomed image shown in the full-screen lightbox (null = closed).
 	let lightboxImage: { url: string; alt: string } | null = $state(null);
@@ -551,6 +588,81 @@
 	/** token index → span element (populated by the `track` action). */
 	const tokenEls = new Map<number, HTMLElement>();
 
+	function firstTextNodeIn(node: Node): Text | null {
+		if (node.nodeType === Node.TEXT_NODE) return node as Text;
+		const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+		return walker.nextNode() as Text | null;
+	}
+
+	function lastTextNodeIn(node: Node): Text | null {
+		if (node.nodeType === Node.TEXT_NODE) return node as Text;
+		const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+		let last: Text | null = null;
+		let current: Node | null;
+		while ((current = walker.nextNode())) last = current as Text;
+		return last;
+	}
+
+	function nextTextNodeAfter(node: Text, root: Node): Text | null {
+		const walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+		walker.currentNode = node;
+		return walker.nextNode() as Text | null;
+	}
+
+	function extendRangeWithPunctuation(range: Range, lastText: Text, count: number, root: Node) {
+		let remaining = count;
+		let next = nextTextNodeAfter(lastText, root);
+		while (remaining > 0 && next) {
+			const data = next.data;
+			let i = 0;
+			while (i < data.length && remaining > 0 && SENTENCE_PUNCTUATION_RE.test(data[i])) {
+				i++;
+				remaining--;
+			}
+			if (i === 0) break;
+			range.setEnd(next, i);
+			if (i < data.length) break;
+			next = nextTextNodeAfter(next, root);
+		}
+	}
+
+	function buildSentenceDomRange(range: SentenceHighlightRange, root: HTMLElement): Range | null {
+		let firstEl: HTMLElement | undefined;
+		let lastEl: HTMLElement | undefined;
+		let lastIndex = -1;
+		for (let i = range.start; i <= range.end; i++) {
+			const el = tokenEls.get(i);
+			if (!el || !root.contains(el)) continue;
+			if (!firstEl) firstEl = el;
+			lastEl = el;
+			lastIndex = i;
+		}
+		if (!firstEl || !lastEl) return null;
+		const startText = firstTextNodeIn(firstEl);
+		const endText = lastTextNodeIn(lastEl);
+		if (!startText || !endText) return null;
+		const domRange = document.createRange();
+		domRange.setStart(startText, 0);
+		domRange.setEnd(endText, endText.length);
+		if (lastIndex === range.end && range.trailingPunctuation > 0) {
+			extendRangeWithPunctuation(domRange, endText, range.trailingPunctuation, root);
+		}
+		return domRange;
+	}
+
+	$effect(() => {
+		const range = sentenceHighlight;
+		if (!range || !highlightRegistry || !HighlightApi) return;
+		const root = column;
+		if (!root) return;
+		const domRange = buildSentenceDomRange(range, root);
+		if (!domRange) return;
+		highlightRegistry.set(SENTENCE_HIGHLIGHT_NAME, new HighlightApi(domRange));
+		return () => {
+			highlightRegistry.delete(SENTENCE_HIGHLIGHT_NAME);
+		};
+	});
+
 	// Intentionally captures the initial prop value for scroll restoration (one-time).
 	// svelte-ignore state_referenced_locally
 	let furthestSeen = $state(initialPosition);
@@ -662,6 +774,7 @@
 				alreadySaved: matchWord(vocabIndex, token) !== undefined,
 				original,
 				translation: sentence?.translation ?? '',
+				sentenceRange: sentence ? { start: sentence.start_index, end: sentence.end_index } : null,
 				quote,
 				viaKeyboard
 			},
@@ -876,6 +989,7 @@
 		use:track={index}
 		data-index={index}
 		data-read-source={byteToStr[tokens[index]?.start]}
+		data-sentence-highlight={sentenceFallbackIndices.has(index) ? 'true' : undefined}
 		class="{tokenClass(index)}{extra}"
 		role={clickable ? 'button' : undefined}
 		tabindex={clickable ? -1 : undefined}>{text}</span
@@ -1120,6 +1234,11 @@
 		-webkit-touch-callout: none;
 		-webkit-user-select: none;
 		user-select: none;
+	}
+
+	/* Per-token fallback when the CSS Custom Highlight API is unavailable. */
+	:global(.token[data-sentence-highlight='true']) {
+		background-color: var(--reader-sentence-highlight);
 	}
 
 	/* The word whose panel is open. --reader-accent rather than --primary: the

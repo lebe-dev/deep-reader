@@ -5,6 +5,7 @@ import {
 	buildPhraseMap,
 	buildRenderSegments,
 	normalizeEnrichment,
+	resolveSentenceHighlightRange,
 	sliceText,
 	findCoveringSentence,
 	findCoveringSentenceForRange,
@@ -212,6 +213,79 @@ describe('findCoveringSentenceForRange', () => {
 
 	it('returns undefined when no sentence spans the range', () => {
 		expect(findCoveringSentenceForRange(5, 20, sentences)).toBeUndefined();
+	});
+});
+
+describe('resolveSentenceHighlightRange', () => {
+	it('returns the token range with adjacent trailing sentence punctuation', () => {
+		const text = 'Hello world. Next one';
+		const tokens = wordTokens(text);
+		expect(resolveSentenceHighlightRange({ start: 0, end: 1 }, tokens, text)).toEqual({
+			start: 0,
+			end: 1,
+			trailingPunctuation: 1
+		});
+	});
+
+	it('includes closing quotes and repeated punctuation directly after the last token', () => {
+		const text = 'She asked, "Where now?!" Then left.';
+		const tokens = wordTokens(text);
+		const lastQuoteToken = tokens.findIndex((t) => t.text === 'now');
+		expect(resolveSentenceHighlightRange({ start: 2, end: lastQuoteToken }, tokens, text)).toEqual({
+			start: 2,
+			end: lastQuoteToken,
+			trailingPunctuation: 3
+		});
+	});
+
+	it('does not include punctuation separated from the last token by whitespace', () => {
+		const text = 'First part , next sentence';
+		const tokens = wordTokens(text);
+		expect(resolveSentenceHighlightRange({ start: 0, end: 1 }, tokens, text)).toEqual({
+			start: 0,
+			end: 1,
+			trailingPunctuation: 0
+		});
+	});
+
+	it('handles byte offsets with multibyte characters', () => {
+		const text = 'café naïve. Next';
+		const tokens = wordTokens(text);
+		expect(resolveSentenceHighlightRange({ start: 0, end: 1 }, tokens, text)).toEqual({
+			start: 0,
+			end: 1,
+			trailingPunctuation: 1
+		});
+	});
+
+	it('finds trailing punctuation after hidden Markdown emphasis markers', () => {
+		const text = 'This is **bold**. Next';
+		const tokens = wordTokens(text);
+		const boldIndex = tokens.findIndex((t) => t.text === 'bold');
+		expect(resolveSentenceHighlightRange({ start: 0, end: boldIndex }, tokens, text)).toEqual({
+			start: 0,
+			end: boldIndex,
+			trailingPunctuation: 1
+		});
+	});
+
+	it('returns zero trailing punctuation at end of text and clamps an oversized end', () => {
+		const text = 'One two three';
+		const tokens = wordTokens(text);
+		expect(resolveSentenceHighlightRange({ start: 1, end: 99 }, tokens, text)).toEqual({
+			start: 1,
+			end: 2,
+			trailingPunctuation: 0
+		});
+	});
+
+	it('returns null for a missing or empty range', () => {
+		const text = 'One two';
+		const tokens = wordTokens(text);
+		expect(resolveSentenceHighlightRange(null, tokens, text)).toBeNull();
+		expect(resolveSentenceHighlightRange(undefined, tokens, text)).toBeNull();
+		expect(resolveSentenceHighlightRange({ start: 0, end: 1 }, [], text)).toBeNull();
+		expect(resolveSentenceHighlightRange({ start: 5, end: 6 }, tokens, text)).toBeNull();
 	});
 });
 
