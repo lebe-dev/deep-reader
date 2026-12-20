@@ -94,6 +94,12 @@
         <item quantity="other">%1$d pending</item>
     </plurals>
     <string name="library_sync_now">Sync now</string>
+    <string name="library_search_open">Search library</string>
+    <string name="library_search_close">Close search</string>
+    <string name="library_search_titles">Search titles</string>
+    <string name="library_search_submit">Search</string>
+    <string name="library_search_clear">Clear search</string>
+    <string name="library_search_empty">No matching titles.</string>
     <string name="library_add">Add</string>
     <string name="library_filter_all">All</string>
     <string name="library_filter_articles">Articles</string>

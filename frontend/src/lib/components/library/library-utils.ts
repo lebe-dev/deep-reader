@@ -120,9 +120,19 @@ export function isVideo(article: ArticleMeta): boolean {
 }
 
 /** Apply the library filter. `'all'` returns the input array unchanged. */
-export function filterLibrary(articles: ArticleMeta[], filter: LibraryFilter): ArticleMeta[] {
-	if (filter === 'all') return articles;
-	if (filter === 'discussions') return articles.filter(isDiscussion);
-	if (filter === 'videos') return articles.filter(isVideo);
-	return articles.filter((a) => !isDiscussion(a) && !isVideo(a));
+export function filterLibrary(
+	articles: ArticleMeta[],
+	filter: LibraryFilter,
+	titleQuery = ''
+): ArticleMeta[] {
+	let byType = articles;
+	if (filter === 'discussions') byType = articles.filter(isDiscussion);
+	if (filter === 'videos') byType = articles.filter(isVideo);
+	if (filter === 'articles') byType = articles.filter((a) => !isDiscussion(a) && !isVideo(a));
+
+	const query = titleQuery.trim().toLowerCase();
+	if (!query) return byType;
+	return byType.filter(
+		(article) => article.status === 'enriched' && article.title.toLowerCase().includes(query)
+	);
 }

@@ -224,4 +224,24 @@ describe('filterLibrary', () => {
 		// block from rebuilding when nothing was filtered out.
 		expect(filterLibrary(items, 'all')).toBe(items);
 	});
+
+	it('matches only enriched titles in the selected type and preserves their order', () => {
+		const matches = [
+			meta({ id: 'video-1', title: 'Learning Japanese', source_type: 'audio' }),
+			meta({ id: 'discussion', title: 'Japanese books', source_type: 'comments' }),
+			meta({ id: 'video-2', title: 'JAPANESE lessons', source_type: 'audio' }),
+			meta({ id: 'processing', title: 'Japanese', source_type: 'audio', status: 'enriching' }),
+			meta({ id: 'failed', title: 'Japanese', source_type: 'audio', status: 'enrich_failed' }),
+			meta({ id: 'summary-only', title: 'Languages', source_type: 'audio', summary: 'Japanese' })
+		];
+
+		expect(filterLibrary(matches, 'videos', '  japanese ').map(({ id }) => id)).toEqual([
+			'video-1',
+			'video-2'
+		]);
+		expect(filterLibrary(matches, 'discussions', 'JAPANESE').map(({ id }) => id)).toEqual([
+			'discussion'
+		]);
+		expect(filterLibrary(matches, 'all', '  ')).toBe(matches);
+	});
 });

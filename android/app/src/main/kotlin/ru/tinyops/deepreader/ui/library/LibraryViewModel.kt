@@ -12,6 +12,7 @@ import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asSharedFlow
+import kotlinx.coroutines.flow.asStateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.launch
@@ -91,6 +92,7 @@ data class LibraryUiState(
     /** Size of the unfiltered library, which separates the empty and filtered-empty states. */
     val totalCount: Int = 0,
     val filter: LibraryFilter = LibraryFilter.ALL,
+    val searchingTitles: Boolean = false,
     /** The filter group only appears once the library holds a comment thread or a video transcript. */
     val hasDiscussions: Boolean = false,
     /** The library holds at least one video transcript. */
@@ -175,6 +177,9 @@ class LibraryViewModel @Inject constructor(
     private val telemetry: SentryReporter
 ) : ViewModel() {
     private val filter = MutableStateFlow(LibraryFilter.ALL)
+    private val searchQuery = MutableStateFlow("")
+    val titleQuery: StateFlow<String> = searchQuery.asStateFlow()
+    val recentSearches: Flow<List<String>> = devicePrefsStore.recentLibrarySearches
     private val dismissal = MutableStateFlow<BannerDismissal?>(null)
     private val refreshing = MutableStateFlow(false)
     private val _events = MutableSharedFlow<LibraryEvent>(extraBufferCapacity = 16)
@@ -182,8 +187,8 @@ class LibraryViewModel @Inject constructor(
     /** One-shot UI events for the screen, never replayed. */
     val events: Flow<LibraryEvent> = _events.asSharedFlow()
 
-    private val chrome = combine(filter, dismissal, refreshing) { selected, dismissed, busy ->
-        LibraryChrome(selected, dismissed, busy)
+    private val chrome = combine(filter, dismissal, refreshing, searchQuery) { selected, dismissed, busy, query ->
+        LibraryChrome(selected, dismissed, busy, query)
     }
 
     private val library = combine(
@@ -244,6 +249,17 @@ class LibraryViewModel @Inject constructor(
 
     fun selectFilter(selected: LibraryFilter) {
         filter.value = selected
+    }
+
+    fun setTitleQuery(query: String) {
+        searchQuery.value = query
+    }
+
+    fun submitTitleSearch(value: String) {
+        val query = value.trim()
+        if (query.isEmpty()) return
+        setTitleQuery(query)
+        viewModelScope.launch { devicePrefsStore.recordLibrarySearch(query) }
     }
 
     fun refresh() {
@@ -450,7 +466,8 @@ class LibraryViewModel @Inject constructor(
 internal data class LibraryChrome(
     val filter: LibraryFilter,
     val dismissal: BannerDismissal?,
-    val refreshing: Boolean
+    val refreshing: Boolean,
+    val titleQuery: String
 )
 
 internal data class LibraryData(
@@ -501,7 +518,8 @@ internal fun buildLibraryState(
     val hasVideo = snapshot.articles.any(::isVideo)
     val hasProcessingArticles = snapshot.articles.any { it.status in ProcessingStatuses }
     val effectiveFilter = effectiveLibraryFilter(snapshot.chrome.filter, hasDiscussions, hasVideo)
-    val items = filterLibrary(sorted, effectiveFilter).map { article ->
+    val searchingTitles = snapshot.chrome.titleQuery.isNotBlank()
+    val items = filterLibrary(sorted, effectiveFilter, snapshot.chrome.titleQuery).map { article ->
         val progressPercent = positionById[article.id]?.let { position ->
             readingProgressPercent(position = position, tokenCount = article.tokenCount)
         } ?: 0
@@ -514,13 +532,15 @@ internal fun buildLibraryState(
             canReadRaw = isCachedOffline && article.status in RawReadableStatuses
         )
     }
-    val pendingItems = if (effectiveFilter == LibraryFilter.ALL || effectiveFilter == LibraryFilter.ARTICLES) {
+    val pendingItems = if (
+        !searchingTitles && (effectiveFilter == LibraryFilter.ALL || effectiveFilter == LibraryFilter.ARTICLES)
+    ) {
         projectPendingAdds(snapshot.outbox)
     } else {
         emptyList()
     }
     val visibleTranscriptionJobs = if (
-        effectiveFilter == LibraryFilter.ALL || effectiveFilter == LibraryFilter.VIDEOS
+        !searchingTitles && (effectiveFilter == LibraryFilter.ALL || effectiveFilter == LibraryFilter.VIDEOS)
     ) {
         transcriptionJobs
     } else {
@@ -533,6 +553,7 @@ internal fun buildLibraryState(
         pendingItems = pendingItems,
         totalCount = snapshot.articles.size,
         filter = effectiveFilter,
+        searchingTitles = searchingTitles,
         hasDiscussions = hasDiscussions,
         hasVideo = hasVideo,
         hasProcessingArticles = hasProcessingArticles,

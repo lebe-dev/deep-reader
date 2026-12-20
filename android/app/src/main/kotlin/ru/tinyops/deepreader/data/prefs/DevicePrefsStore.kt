@@ -17,9 +17,15 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.MutableStateFlow
 import kotlinx.coroutines.flow.catch
+import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.flow.map
+import kotlinx.coroutines.sync.Mutex
+import kotlinx.coroutines.sync.withLock
+import kotlinx.serialization.SerializationException
+import ru.tinyops.deepreader.core.serialization.DeepReaderJson
 import ru.tinyops.deepreader.data.log.LogLevel
 
 /** Reading palette selected on this device. */
@@ -81,11 +87,46 @@ data class DevicePrefs(
 @Suppress("TooManyFunctions")
 @Singleton
 class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Preferences>) {
-    val prefs: Flow<DevicePrefs> = dataStore.data
+    private val readablePrefs = dataStore.data
         .catch { error ->
             if (error is IOException) emit(emptyPreferences()) else throw error
         }
-        .map { it.toDevicePrefs() }
+
+    val prefs: Flow<DevicePrefs> = readablePrefs.map { it.toDevicePrefs() }
+
+    private val searchHistoryLock = Mutex()
+    private val unsavedSearches = MutableStateFlow<List<String>?>(null)
+
+    val recentLibrarySearches: Flow<List<String>> = combine(readablePrefs, unsavedSearches) { prefs, unsaved ->
+        unsaved ?: decodeSearchHistory(prefs[Keys.LIBRARY_SEARCH_HISTORY])
+    }
+
+    suspend fun recordLibrarySearch(value: String) {
+        val query = value.trim()
+        if (query.isEmpty()) return
+        searchHistoryLock.withLock {
+            var previous = unsavedSearches.value
+            try {
+                dataStore.edit { prefs ->
+                    val history = previous ?: decodeSearchHistory(prefs[Keys.LIBRARY_SEARCH_HISTORY])
+                    previous = history
+                    prefs[Keys.LIBRARY_SEARCH_HISTORY] = DeepReaderJson.encodeToString(
+                        (listOf(query) + history).take(SEARCH_HISTORY_LIMIT)
+                    )
+                }
+                unsavedSearches.value = null
+            } catch (_: IOException) {
+                unsavedSearches.value = (listOf(query) + previous.orEmpty()).take(SEARCH_HISTORY_LIMIT)
+            }
+        }
+    }
+
+    private fun decodeSearchHistory(stored: String?): List<String> = try {
+        stored?.let { DeepReaderJson.decodeFromString<List<String>>(it) }
+            .orEmpty().filter { it.isNotBlank() }.take(SEARCH_HISTORY_LIMIT)
+    } catch (_: SerializationException) {
+        emptyList()
+    }
 
     /** Reads the current preferences once, for callers that cannot collect a flow. */
     suspend fun current(): DevicePrefs = prefs.first()
@@ -210,6 +251,7 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
     )
 
     private object Keys {
+        val LIBRARY_SEARCH_HISTORY = stringPreferencesKey("library_search_history")
         val READER_THEME = stringPreferencesKey("reader_theme")
         val READER_FONT = stringPreferencesKey("reader_font")
         val READER_WIDTH = stringPreferencesKey("reader_width")
@@ -230,6 +272,10 @@ class DevicePrefsStore @Inject constructor(private val dataStore: DataStore<Pref
         val LOCAL_CHUNK_TOKENS_DEFAULT = intPreferencesKey("local_chunk_tokens_default")
         val LOCAL_MAX_RETRIES = intPreferencesKey("local_max_retries")
         val LOCAL_REQUEST_TIMEOUT_SECONDS = intPreferencesKey("local_request_timeout_seconds")
+    }
+
+    private companion object {
+        const val SEARCH_HISTORY_LIMIT = 3
     }
 }
 

@@ -76,10 +76,15 @@ private val VIDEO_HOSTS = setOf("youtu.be", "youtube.com", "www.youtube.com", "m
 /** Whether the domain is a YouTube video host. */
 private fun isVideoDomain(domain: String): Boolean = domain.trim().lowercase() in VIDEO_HOSTS
 
-/** Applies the library filter. [LibraryFilter.ALL] returns the input list unchanged. */
-fun filterLibrary(articles: List<ArticleMeta>, filter: LibraryFilter): List<ArticleMeta> = when (filter) {
-    LibraryFilter.ALL -> articles
-    LibraryFilter.DISCUSSIONS -> articles.filter(::isDiscussion)
-    LibraryFilter.VIDEOS -> articles.filter(::isVideo)
-    LibraryFilter.ARTICLES -> articles.filter { !isDiscussion(it) && !isVideo(it) }
+/** Applies the content type and, for a nonblank query, matches enriched titles. */
+fun filterLibrary(articles: List<ArticleMeta>, filter: LibraryFilter, titleQuery: String = ""): List<ArticleMeta> {
+    val byType = when (filter) {
+        LibraryFilter.ALL -> articles
+        LibraryFilter.DISCUSSIONS -> articles.filter(::isDiscussion)
+        LibraryFilter.VIDEOS -> articles.filter(::isVideo)
+        LibraryFilter.ARTICLES -> articles.filter { !isDiscussion(it) && !isVideo(it) }
+    }
+    val query = titleQuery.trim().lowercase()
+    if (query.isEmpty()) return byType
+    return byType.filter { it.status == ArticleStatus.ENRICHED && it.title.lowercase().contains(query) }
 }

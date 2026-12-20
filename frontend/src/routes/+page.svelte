@@ -1,5 +1,5 @@
 <script lang="ts">
-	import { onMount } from 'svelte';
+	import { onMount, tick } from 'svelte';
 	import { liveQuery } from 'dexie';
 	import { db } from '$lib/db';
 	import type { ArticleMeta } from '$lib/types';
@@ -18,9 +18,12 @@
 		type LibraryFilter
 	} from '$lib/components/library/library-utils';
 	import { Button } from '$lib/components/ui/button';
+	import { Input } from '$lib/components/ui/input';
 	import { Skeleton } from '$lib/components/ui/skeleton';
 	import { toast } from 'svelte-sonner';
 	import RefreshCwIcon from '@lucide/svelte/icons/refresh-cw';
+	import SearchIcon from '@lucide/svelte/icons/search';
+	import XIcon from '@lucide/svelte/icons/x';
 	import BookOpenIcon from '@lucide/svelte/icons/book-open';
 	import WifiOffIcon from '@lucide/svelte/icons/wifi-off';
 	import LayoutGridIcon from '@lucide/svelte/icons/layout-grid';
@@ -44,6 +47,17 @@
 	let summaryOpen = $state(false);
 
 	onMount(() => {
+		try {
+			const stored: unknown = JSON.parse(localStorage.getItem(searchHistoryKey) ?? '[]');
+			if (Array.isArray(stored)) {
+				recentSearches = stored
+					.filter((entry): entry is string => typeof entry === 'string' && !!entry.trim())
+					.slice(0, 3);
+			}
+		} catch {
+			// Local storage can be unavailable.
+		}
+
 		const articlesSub = liveQuery(async () => {
 			const [all, progress] = await Promise.all([
 				db.articles_meta.orderBy('created_at').reverse().toArray(),
@@ -86,6 +100,11 @@
 	// ---------------------------------------------------------------------------
 
 	let filter = $state<LibraryFilter>('all');
+	let titleQuery = $state('');
+	let searchOpen = $state(false);
+	let searchInput = $state<HTMLInputElement | null>(null);
+	let recentSearches = $state<string[]>([]);
+	const searchHistoryKey = 'library-title-search-history';
 
 	// A filter tab only appears once the library actually holds that kind of
 	// content; until then it would be a button showing the same list.
@@ -105,7 +124,29 @@
 	// The active filter can outlive its tab (the last discussion or video
 	// record was deleted), so fall back to 'all' while the tab is gone.
 	const activeFilter = $derived(filters.some((option) => option.value === filter) ? filter : 'all');
-	const visibleArticles = $derived(filterLibrary(articles, activeFilter));
+	const visibleArticles = $derived(filterLibrary(articles, activeFilter, titleQuery));
+
+	async function toggleSearch() {
+		searchOpen = !searchOpen;
+		if (!searchOpen) {
+			titleQuery = '';
+			return;
+		}
+		await tick();
+		searchInput?.focus();
+	}
+
+	function submitSearch(value: string) {
+		const query = value.trim();
+		if (!query) return;
+		titleQuery = query;
+		recentSearches = [query, ...recentSearches].slice(0, 3);
+		try {
+			localStorage.setItem(searchHistoryKey, JSON.stringify(recentSearches));
+		} catch {
+			// Keep history for this session.
+		}
+	}
 
 	// ---------------------------------------------------------------------------
 	// Sync
@@ -161,9 +202,75 @@
 			>
 				<RefreshCwIcon class="size-4 {syncing ? 'animate-spin' : ''}" />
 			</Button>
+			<Button
+				variant="ghost"
+				size="icon-sm"
+				onclick={toggleSearch}
+				aria-label="Search library"
+				aria-expanded={searchOpen}
+				aria-controls={searchOpen ? 'library-search' : undefined}
+				title="Search library"
+			>
+				<SearchIcon class="size-4" />
+			</Button>
 			<AddArticleDialog />
 		</div>
 	</div>
+
+	{#if searchOpen}
+		<div id="library-search" class="space-y-2">
+			<form
+				role="search"
+				aria-label="Library"
+				class="flex items-center gap-2"
+				onsubmit={(event) => {
+					event.preventDefault();
+					submitSearch(titleQuery);
+				}}
+			>
+				<div class="relative min-w-0 flex-1">
+					<Input
+						bind:ref={searchInput}
+						bind:value={titleQuery}
+						aria-label="Search titles"
+						placeholder="Search titles"
+						autocomplete="off"
+						enterkeyhint="search"
+						class="pr-9"
+					/>
+					{#if titleQuery}
+						<Button
+							variant="ghost"
+							size="icon-sm"
+							class="absolute inset-y-0 my-auto right-1"
+							aria-label="Clear search"
+							onclick={() => {
+								titleQuery = '';
+								searchInput?.focus();
+							}}
+						>
+							<XIcon class="size-4" />
+						</Button>
+					{/if}
+				</div>
+				<Button type="submit" variant="secondary" disabled={!titleQuery.trim()}>Search</Button>
+			</form>
+			{#if recentSearches.length}
+				<div class="flex flex-wrap gap-1" role="group" aria-label="Recent searches">
+					{#each recentSearches as query, index (index)}
+						<Button
+							variant="outline"
+							size="sm"
+							class="max-w-full font-normal"
+							onclick={() => submitSearch(query)}
+						>
+							<span class="truncate">{query}</span>
+						</Button>
+					{/each}
+				</div>
+			{/if}
+		</div>
+	{/if}
 
 	{#snippet filterIcon(value: LibraryFilter)}
 		{#if value === 'articles'}
@@ -210,6 +317,8 @@
 				</div>
 			{/each}
 		</div>
+	{:else if titleQuery.trim() && visibleArticles.length === 0}
+		<p class="text-muted-foreground py-12 text-center text-sm" role="status">No matching titles.</p>
 	{:else if articles.length === 0}
 		<div class="flex flex-col items-center justify-center gap-4 py-20 text-center">
 			<div class="bg-muted rounded-full p-4">

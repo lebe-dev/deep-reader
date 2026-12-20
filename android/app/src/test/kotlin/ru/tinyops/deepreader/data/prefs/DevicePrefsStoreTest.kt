@@ -11,6 +11,7 @@ import kotlinx.coroutines.CoroutineScope
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.SupervisorJob
 import kotlinx.coroutines.cancel
+import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.test.runTest
 import org.junit.After
 import org.junit.Before
@@ -93,6 +94,21 @@ class DevicePrefsStoreTest {
             ),
             store.current()
         )
+    }
+
+    @Test
+    fun librarySearchHistoryKeepsTheLastThreeNonblankAttemptsAcrossRestart() = runTest {
+        assertEquals(emptyList(), store.recentLibrarySearches.first())
+        store.recordLibrarySearch("oldest")
+        store.recordLibrarySearch("repeated")
+        store.recordLibrarySearch("no matches")
+        store.recordLibrarySearch("  repeated  ")
+        store.recordLibrarySearch("   ")
+
+        scope.cancel()
+        store = DevicePrefsStore(newDataStore())
+
+        assertEquals(listOf("repeated", "no matches", "repeated"), store.recentLibrarySearches.first())
     }
 
     @Test

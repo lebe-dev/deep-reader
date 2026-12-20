@@ -35,6 +35,7 @@ import ru.tinyops.deepreader.data.audio.AudioChunkSpec
 import ru.tinyops.deepreader.data.audio.VideoProbeMetadata
 import ru.tinyops.deepreader.data.audio.YoutubeAudioExtractor
 import ru.tinyops.deepreader.data.audio.YtDlpUpdateResult
+import ru.tinyops.deepreader.data.db.ArticleMetaEntity
 import ru.tinyops.deepreader.data.db.MarkdownUsageEntity
 import ru.tinyops.deepreader.data.db.OutboxKind
 import ru.tinyops.deepreader.data.db.OutboxPayload
@@ -182,6 +183,41 @@ class LibraryViewModelTest {
         viewModel.selectFilter(LibraryFilter.ARTICLES)
         val articles = awaitState { it.filter == LibraryFilter.ARTICLES }
         assertEquals(listOf("article"), articles.items.map { it.article.id })
+    }
+
+    @Test
+    fun searchesRoomTitlesInEitherModeWithoutCallingTheServer() = runBlocking {
+        network.isOnline.value = false
+        insert("video", "2026-01-02T00:00:00Z", sourceType = SourceType.AUDIO) { it.copy(title = "Japanese grammar") }
+        insert("article", "2026-01-01T00:00:00Z", pinned = true) { it.copy(title = "Learning Japanese") }
+        insert("processing", "2026-01-03T00:00:00Z", status = ArticleStatus.ENRICHING) { it.copy(title = "Japanese") }
+        insert("failed", "2026-01-04T00:00:00Z", status = ArticleStatus.ENRICH_FAILED) { it.copy(title = "Japanese") }
+        insert("other", "2026-01-05T00:00:00Z") { it.copy(title = "Other languages", summary = "Japanese") }
+        viewModel.addUrlNow("https://example.com/japanese")
+        harness.database.transcriptionJobDao().upsert(
+            transcriptionJob("job-1", TranscriptionJobStatus.QUEUED).copy(title = "Japanese video")
+        )
+        awaitState { it.pendingItems.size == 1 && it.transcriptionJobs.size == 1 && it.items.size == 5 }
+
+        viewModel.setTitleQuery("  JAPANESE ")
+        val results = awaitState { it.searchingTitles }
+        assertEquals(listOf("article", "video"), results.items.map { it.article.id })
+        assertFalse(results.items.any { it.isCachedOffline })
+        assertTrue(results.pendingItems.isEmpty())
+        assertTrue(results.transcriptionJobs.isEmpty())
+
+        viewModel.selectFilter(LibraryFilter.VIDEOS)
+        val videos = awaitState { it.searchingTitles && it.filter == LibraryFilter.VIDEOS }
+        assertEquals(listOf("video"), videos.items.map { it.article.id })
+        harness.authStore.setMode(AppMode.LOCAL)
+        val standalone = awaitState { it.searchingTitles && it.mode == AppMode.LOCAL }
+        assertEquals(listOf("video"), standalone.items.map { it.article.id })
+
+        viewModel.setTitleQuery("  ")
+        val cleared = awaitState { !it.searchingTitles }
+        assertEquals(listOf("video"), cleared.items.map { it.article.id })
+        assertEquals(1, cleared.transcriptionJobs.size)
+        assertEquals(0, harness.server.requestCount)
     }
 
     @Test
@@ -582,15 +618,15 @@ class LibraryViewModelTest {
         status: String = ArticleStatus.ENRICHED,
         pinned: Boolean = false,
         sourceType: String = SourceType.ARTICLE,
-        tokenCount: Int = 10
+        tokenCount: Int = 10,
+        customize: (ArticleMetaEntity) -> ArticleMetaEntity = { it }
     ) {
-        harness.database.articleMetaDao().upsert(
-            articleMetaEntity(id = id, status = status, pinned = pinned).copy(
-                createdAt = createdAt,
-                sourceType = sourceType,
-                tokenCount = tokenCount
-            )
+        val meta = articleMetaEntity(id = id, status = status, pinned = pinned).copy(
+            createdAt = createdAt,
+            sourceType = sourceType,
+            tokenCount = tokenCount
         )
+        harness.database.articleMetaDao().upsert(customize(meta))
     }
 
     private suspend fun setProgress(articleId: String, position: Int, isRead: Boolean) {

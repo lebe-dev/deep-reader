@@ -38,6 +38,7 @@ import ru.tinyops.deepreader.R
 import ru.tinyops.deepreader.core.words.WordsFilter
 import ru.tinyops.deepreader.core.words.WordsSort
 import ru.tinyops.deepreader.ui.components.ExpressiveButtonGroup
+import ru.tinyops.deepreader.ui.components.SearchGlyph
 import ru.tinyops.deepreader.ui.navigation.CheckGlyph
 
 /** Search, kind filter, sort, and the matching count for the words list. */

@@ -69,6 +69,7 @@ import androidx.lifecycle.compose.collectAsStateWithLifecycle
 import androidx.lifecycle.repeatOnLifecycle
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.Flow
+import kotlinx.coroutines.flow.drop
 import kotlinx.coroutines.flow.first
 import kotlinx.coroutines.isActive
 import kotlinx.coroutines.withTimeoutOrNull
@@ -77,6 +78,7 @@ import ru.tinyops.deepreader.core.library.LibraryFilter
 import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.sync.SyncStatus
 import ru.tinyops.deepreader.ui.components.MarkdownBudgetBanner
+import ru.tinyops.deepreader.ui.components.SearchGlyph
 import ru.tinyops.deepreader.ui.theme.LocalReducedMotion
 import ru.tinyops.deepreader.ui.theme.motionPolicy
 
@@ -100,6 +102,11 @@ fun LibraryScreen(
     val state by viewModel.state.collectAsStateWithLifecycle()
     val listState = rememberLazyListState()
     var addSheetOpen by rememberSaveable { mutableStateOf(false) }
+    LaunchedEffect(viewModel, listState) {
+        viewModel.titleQuery.drop(1).collect {
+            listState.requestScrollToItem(0)
+        }
+    }
     val requestNotificationPermission = rememberNotificationPermissionRequest()
     ProcessingSyncEffect(state = state, onPoll = viewModel::syncProcessing)
     LibraryScrollToTopEffect(
@@ -111,9 +118,9 @@ fun LibraryScreen(
     val transcriptionActions = rememberTranscriptionJobActions(viewModel = viewModel)
 
     Column(modifier = modifier.fillMaxSize()) {
-        LibraryHeader(
+        LibrarySearchHeader(
             state = state,
-            onRefresh = viewModel::refresh,
+            viewModel = viewModel,
             onOpenModelSettings = onOpenModelSettings,
             onAdd = { addSheetOpen = true }
         )
@@ -253,16 +260,18 @@ private fun LibraryList(
         verticalArrangement = Arrangement.spacedBy(8.dp)
     ) {
         val noQueuedCards = state.pendingItems.isEmpty() && state.transcriptionJobs.isEmpty()
+        val waitingForSync = !state.searchingTitles && state.totalCount == 0 &&
+            noQueuedCards && state.syncStatus == SyncStatus.Syncing
         when {
-            state.initialLoading ||
-                (state.totalCount == 0 && noQueuedCards && state.syncStatus == SyncStatus.Syncing) -> {
+            state.initialLoading || waitingForSync -> {
                 items(SKELETON_COUNT) { SkeletonCard() }
             }
-            state.items.isEmpty() && noQueuedCards && state.totalCount > 0 -> item {
-                FilteredEmptyState()
-            }
             state.items.isEmpty() && noQueuedCards -> item {
-                EmptyLibrary(onAdd = onAdd)
+                when {
+                    state.searchingTitles -> FilteredEmptyState(message = stringResource(R.string.library_search_empty))
+                    state.totalCount > 0 -> FilteredEmptyState()
+                    else -> EmptyLibrary(onAdd = onAdd)
+                }
             }
             else -> {
                 items(state.transcriptionJobs, key = { "job-${it.id}" }) { job ->
@@ -284,9 +293,43 @@ private fun LibraryList(
 }
 
 @Composable
+private fun LibrarySearchHeader(
+    state: LibraryUiState,
+    viewModel: LibraryViewModel,
+    onOpenModelSettings: () -> Unit,
+    onAdd: () -> Unit
+) {
+    var searchOpen by rememberSaveable { mutableStateOf(false) }
+    val titleQuery by viewModel.titleQuery.collectAsStateWithLifecycle()
+    val recentSearches by viewModel.recentSearches.collectAsStateWithLifecycle(initialValue = emptyList())
+    LibraryHeader(
+        state = state,
+        searchOpen = searchOpen,
+        onRefresh = viewModel::refresh,
+        onToggleSearch = {
+            searchOpen = !searchOpen
+            if (!searchOpen) viewModel.setTitleQuery("")
+        },
+        onOpenModelSettings = onOpenModelSettings,
+        onAdd = onAdd
+    )
+    if (searchOpen) {
+        LibrarySearchBar(
+            query = titleQuery,
+            recentSearches = recentSearches,
+            onQueryChange = viewModel::setTitleQuery,
+            onSubmit = viewModel::submitTitleSearch,
+            modifier = Modifier.padding(horizontal = 16.dp, vertical = 4.dp)
+        )
+    }
+}
+
+@Composable
 private fun LibraryHeader(
     state: LibraryUiState,
+    searchOpen: Boolean,
     onRefresh: () -> Unit,
+    onToggleSearch: () -> Unit,
     onOpenModelSettings: () -> Unit,
     onAdd: () -> Unit
 ) {
@@ -314,6 +357,15 @@ private fun LibraryHeader(
             modifier = Modifier.semantics { contentDescription = syncDescription }
         ) {
             RefreshGlyph(modifier = Modifier.size(20.dp), color = MaterialTheme.colorScheme.onSurfaceVariant)
+        }
+        val searchDescription = stringResource(
+            if (searchOpen) R.string.library_search_close else R.string.library_search_open
+        )
+        IconButton(
+            onClick = onToggleSearch,
+            modifier = Modifier.semantics { contentDescription = searchDescription }
+        ) {
+            SearchGlyph(modifier = Modifier.size(20.dp), tint = MaterialTheme.colorScheme.onSurfaceVariant)
         }
         Button(onClick = onAdd) {
             PlusGlyph(modifier = Modifier.size(18.dp), color = MaterialTheme.colorScheme.onPrimary)
@@ -463,9 +515,9 @@ private fun EmptyLibrary(onAdd: () -> Unit) {
 }
 
 @Composable
-private fun FilteredEmptyState() {
+private fun FilteredEmptyState(message: String = stringResource(R.string.library_empty_filtered)) {
     Text(
-        text = stringResource(R.string.library_empty_filtered),
+        text = message,
         style = MaterialTheme.typography.bodyMedium,
         color = MaterialTheme.colorScheme.onSurfaceVariant,
         textAlign = TextAlign.Center,
