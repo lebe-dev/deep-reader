@@ -2,9 +2,11 @@ package ru.tinyops.deepreader
 
 import android.content.Intent
 import android.os.Bundle
+import android.view.Surface
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
+import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.material3.MaterialTheme
 import androidx.compose.material3.Surface
@@ -18,6 +20,8 @@ import javax.inject.Inject
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
+import ru.tinyops.deepreader.ui.motioncues.MotionCuesController
+import ru.tinyops.deepreader.ui.motioncues.VehicleMotionCuesOverlay
 import ru.tinyops.deepreader.ui.navigation.DeepLink
 import ru.tinyops.deepreader.ui.navigation.DeepReaderNavHost
 import ru.tinyops.deepreader.ui.navigation.toDeepLink
@@ -29,6 +33,9 @@ import ru.tinyops.deepreader.ui.theme.ThemeVariant
 class MainActivity : ComponentActivity() {
     @Inject
     lateinit var devicePrefsStore: DevicePrefsStore
+
+    @Inject
+    lateinit var motionCuesController: MotionCuesController
 
     private var deepLink by mutableStateOf<DeepLink?>(null)
 
@@ -45,13 +52,29 @@ class MainActivity : ComponentActivity() {
                     modifier = Modifier.fillMaxSize(),
                     color = MaterialTheme.colorScheme.background
                 ) {
-                    DeepReaderNavHost(
-                        deepLink = deepLink,
-                        onDeepLinkConsumed = { deepLink = null }
-                    )
+                    Box(modifier = Modifier.fillMaxSize()) {
+                        DeepReaderNavHost(
+                            deepLink = deepLink,
+                            onDeepLinkConsumed = { deepLink = null }
+                        )
+                        VehicleMotionCuesOverlay(
+                            controller = motionCuesController,
+                            theme = variant
+                        )
+                    }
                 }
             }
         }
+    }
+
+    override fun onStart() {
+        super.onStart()
+        motionCuesController.onStart { display?.rotation ?: Surface.ROTATION_0 }
+    }
+
+    override fun onStop() {
+        motionCuesController.onStop()
+        super.onStop()
     }
 
     override fun onNewIntent(intent: Intent) {
