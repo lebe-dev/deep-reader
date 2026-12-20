@@ -1,6 +1,7 @@
 # Markdown files (keep docs and root README)
 *.md
 !docs/**/*.md
+!openspec/**/*.md
 !README.md
 !DEV.md
 
