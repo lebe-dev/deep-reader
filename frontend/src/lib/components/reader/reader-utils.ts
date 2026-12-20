@@ -279,6 +279,48 @@ export function findCoveringSentenceForRange(
 
 const MAX_FALLBACK_QUOTE_TOKENS = 50;
 
+/** Token range of the covering sentence. */
+export interface SentenceRange {
+	start: number;
+	end: number;
+}
+
+/** Sentence highlight range including adjacent trailing punctuation. */
+export interface SentenceHighlightRange {
+	start: number;
+	end: number;
+	/** Number of punctuation characters after the last token to include. */
+	trailingPunctuation: number;
+}
+
+const TRAILING_PUNCTUATION_RE = /^[*_~`]*([.!?"')\]”’]+)/;
+
+/**
+ * Resolve a sentence token range to the range to highlight, extending the end
+ * with adjacent sentence punctuation that lives in the text gap after the last
+ * token. Returns null when the range has no tokens.
+ */
+export function resolveSentenceHighlightRange(
+	range: SentenceRange | null | undefined,
+	tokens: Token[],
+	originalText: string
+): SentenceHighlightRange | null {
+	if (!range || tokens.length === 0) return null;
+	const start = Math.max(0, range.start);
+	const end = Math.min(tokens.length - 1, range.end);
+	if (start > end) return null;
+	const last = tokens[end];
+	if (!last) return null;
+	const offsets = buildByteToStrMap(originalText);
+	const tail = originalText.slice(offsets[last.end]);
+	const match = tail.match(TRAILING_PUNCTUATION_RE);
+	return {
+		start,
+		end,
+		trailingPunctuation: match?.[1].length ?? 0
+	};
+}
+
 /**
  * Extracts a sentence quote covering `tokenIndex`. Prefers an exact sentence
  * span from `sentences`, falling back to surrounding tokens bounded by line
@@ -420,6 +462,8 @@ export interface SentenceMenuContent {
 	original: string;
 	/** Empty string when the enrichment has no translation for this sentence. */
 	translation: string;
+	/** Covering sentence token range, or null when no sentence covers the token. */
+	sentenceRange: SentenceRange | null;
 	/** Sentence passage for Q&A quoting, populated even on unannotated sentences. */
 	quote?: string;
 	/**

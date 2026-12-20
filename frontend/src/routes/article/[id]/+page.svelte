@@ -1074,6 +1074,7 @@
 				initialPosition={progress?.position ?? 0}
 				vocabIndex={readerVocabIndex}
 				activePopover={wordContent}
+				sentenceRange={sentenceMenu?.sentenceRange ?? null}
 				onProgress={handleProgress}
 				readBoundary={progress?.read_boundary ?? legacyReadBoundary}
 				isRead={progress?.is_read ?? false}

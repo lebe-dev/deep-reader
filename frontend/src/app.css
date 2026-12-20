@@ -39,6 +39,7 @@
 	   --primary is tuned as a button FILL behind white text and reaches only
 	   3.4:1 as ink, well under the 4.5:1 body text needs. */
 	--reader-accent: var(--primary);
+	--reader-sentence-highlight: color-mix(in oklab, var(--reader-accent) 18%, transparent);
 	--secondary: oklch(0.97 0 0);
 	--secondary-foreground: oklch(0.205 0 0);
 	--muted: oklch(0.97 0 0);
@@ -77,6 +78,7 @@
 	--primary-foreground: oklch(1 0 0);
 	/* 6.9:1 on the dark background, against --primary's 3.4:1 — see :root. */
 	--reader-accent: oklch(0.68 0.12 242.749);
+	--reader-sentence-highlight: color-mix(in oklab, var(--reader-accent) 26%, transparent);
 	--secondary: oklch(0.269 0 0);
 	--secondary-foreground: oklch(0.985 0 0);
 	--muted: oklch(0.269 0 0);
@@ -114,6 +116,7 @@
 	--popover-foreground: oklch(0.345 0.035 52);
 	--primary: oklch(50% 0.134 242.749);
 	--primary-foreground: oklch(0.98 0.01 83);
+	--reader-sentence-highlight: color-mix(in oklab, var(--reader-accent) 20%, transparent);
 	--secondary: oklch(0.89 0.03 83);
 	--secondary-foreground: oklch(0.345 0.035 52);
 	--muted: oklch(0.9 0.028 83);
@@ -148,6 +151,7 @@
 	--primary: #3f5ff0;
 	--primary-foreground: #fff7e3;
 	--reader-accent: #4fe6ea;
+	--reader-sentence-highlight: color-mix(in oklab, var(--reader-accent) 24%, transparent);
 	--secondary: #24339f;
 	--secondary-foreground: #fbf3df;
 	--muted: #1f2e9a;
@@ -166,6 +170,12 @@
 	--sidebar-accent-foreground: #fbf3df;
 	--sidebar-border: rgba(150, 170, 255, 0.18);
 	--sidebar-ring: #4fe6ea;
+}
+
+/* Sentence action menu highlight: background tint only, so body text keeps
+   its color and the highlight composes over the read background shading. */
+::highlight(reader-sentence) {
+	background-color: var(--reader-sentence-highlight);
 }
 
 @theme inline {
