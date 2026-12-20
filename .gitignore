@@ -43,3 +43,5 @@ android/captures/
 .DS_Store
 *.swp
 *.swo
+opencode.json
+.agents/plugins/hindsight/
