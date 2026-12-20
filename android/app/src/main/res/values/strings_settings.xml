@@ -97,6 +97,11 @@
     <string name="settings_width_wide">Wide</string>
     <string name="settings_underlines">Show word underlines</string>
     <string name="settings_underlines_hint">Underline difficult words and phrases. Turn off to read clean text.</string>
+    <string name="settings_motion_cues">Vehicle motion cues</string>
+    <string name="settings_motion_cues_hint">Shows subtle edge dots moving with vehicle motion while reading.</string>
+    <string name="settings_motion_cues_automatic">Automatic</string>
+    <string name="settings_motion_cues_on">On</string>
+    <string name="settings_motion_cues_off">Off</string>
     <string name="settings_preview">Preview</string>
     <string name="settings_preview_sample">The quick brown fox jumps over the lazy dog. Reading should feel comfortable, neither cramped nor sprawling, so your eyes glide from line to line without effort.</string>
 
