@@ -55,6 +55,7 @@ import ru.tinyops.deepreader.data.prefs.AppMode
 import ru.tinyops.deepreader.data.prefs.DevicePrefs
 import ru.tinyops.deepreader.data.prefs.DevicePrefsStore
 import ru.tinyops.deepreader.data.prefs.EncryptedAuthStore
+import ru.tinyops.deepreader.data.prefs.MotionCuesMode
 import ru.tinyops.deepreader.data.prefs.ReaderTheme
 import ru.tinyops.deepreader.data.repo.ArticleRepository
 import ru.tinyops.deepreader.data.repo.SettingsRepository
@@ -120,6 +121,7 @@ data class ReaderUiState(
     val article: ReaderArticle = ReaderArticle(),
     val appearance: ReaderAppearance = ReaderAppearance(),
     val theme: ReaderTheme = ReaderTheme.LIGHT,
+    val motionCuesMode: MotionCuesMode = MotionCuesMode.AUTOMATIC,
     val items: List<ReaderListItem> = emptyList(),
     val textModels: Map<String, TokenTextModel> = emptyMap(),
     val marks: ReaderMarks = ReaderMarks.EMPTY,
@@ -284,6 +286,11 @@ class ReaderViewModel @Inject constructor(
     /** Updates the active reader theme. */
     fun setTheme(theme: ReaderTheme) {
         viewModelScope.launch { devicePrefsStore.setReaderTheme(theme) }
+    }
+
+    /** Updates the vehicle motion cues overlay mode. */
+    fun setMotionCuesMode(mode: MotionCuesMode) {
+        viewModelScope.launch { devicePrefsStore.setMotionCuesMode(mode) }
     }
 
     /** Retries a failed or offline load. */
@@ -703,6 +710,7 @@ class ReaderViewModel @Inject constructor(
                 article = article,
                 appearance = loaded,
                 theme = draft.appearance.prefs.readerTheme,
+                motionCuesMode = draft.appearance.prefs.motionCuesMode,
                 online = draft.runtime.online,
                 mode = draft.runtime.account.mode,
                 hasActiveLocalProvider = draft.runtime.account.hasActiveLocalProvider
@@ -732,6 +740,7 @@ class ReaderViewModel @Inject constructor(
             article = article,
             appearance = loaded,
             theme = draft.appearance.prefs.readerTheme,
+            motionCuesMode = draft.appearance.prefs.motionCuesMode,
             items = flattened.items,
             textModels = flattened.models,
             marks = flattened.marks,
