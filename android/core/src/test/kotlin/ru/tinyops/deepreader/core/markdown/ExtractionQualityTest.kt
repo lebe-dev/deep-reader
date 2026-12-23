@@ -80,6 +80,40 @@ class ExtractionQualityTest {
     }
 
     @Test
+    fun shortTrailingFooterAfterSentenceDoesNotFlagTruncatedEnding() {
+        val markdown = """
+            People will never not worry about it. There will always be a reason it's all about to collapse.
+
+            Toast this post
+
+            ```json
+            {"@type":"Article"}
+            ```
+        """.trimIndent()
+        val text = markdownToText(markdown)
+
+        val quality = evaluateExtractionQuality(markdown, text)
+
+        assertFalse(quality.isSuspect)
+        assertFalse(quality.trailingTruncated)
+    }
+
+    @Test
+    fun longTrailingLineAfterSentenceFlagsTruncatedEnding() {
+        val markdown = """
+            This article starts with a complete first paragraph and ends cleanly.
+
+            This second paragraph begins explaining another idea in detail and cuts off mid
+        """.trimIndent()
+        val text = markdownToText(markdown)
+
+        val quality = evaluateExtractionQuality(markdown, text)
+
+        assertTrue(quality.isSuspect)
+        assertEquals("truncated_ending", quality.reason)
+    }
+
+    @Test
     fun shortFragmentDoesNotFlagTruncatedEnding() {
         val markdown = "Short heading without period"
         val quality = evaluateExtractionQuality(markdown, markdown)
@@ -108,12 +142,14 @@ class ExtractionQualityTest {
             trailingTruncated = false,
             reason = ""
         )
+        val healthySlightlyShorter = healthyLonger.copy(wordCount = 36)
         val healthyShorter = healthyLonger.copy(wordCount = 30)
         val suspectMuchLonger = suspectShort.copy(wordCount = 60, reason = "truncated_ending")
         val suspectSlightlyLonger = suspectShort.copy(wordCount = 50, reason = "truncated_ending")
         val emptyFallback = healthyLonger.copy(wordCount = 0)
 
         assertTrue(shouldChooseFallback(suspectShort, healthyLonger))
+        assertTrue(shouldChooseFallback(suspectShort, healthySlightlyShorter))
         assertFalse(shouldChooseFallback(suspectShort, healthyShorter))
         assertTrue(shouldChooseFallback(suspectShort, suspectMuchLonger))
         assertFalse(shouldChooseFallback(suspectShort, suspectSlightlyLonger))

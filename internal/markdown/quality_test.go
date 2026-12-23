@@ -56,6 +56,37 @@ func TestEvaluateQualityTruncatedFragment(t *testing.T) {
 	}
 }
 
+func TestEvaluateQualityShortTrailingFooterNotTruncated(t *testing.T) {
+	t.Parallel()
+
+	raw := `People will never not worry about it. There will always be a reason it's all about to collapse.
+
+Toast this post
+
+` + "```json\n" + `{"@type":"Article"}` + "\n```"
+	clean := markdownToText(raw)
+	q := evaluateQuality(raw, clean)
+	if q.suspect() {
+		t.Fatalf("expected short trailing footer after complete sentence to pass, got suspect %+v", q)
+	}
+	if q.trailingTruncated {
+		t.Errorf("expected trailingTruncated=false")
+	}
+}
+
+func TestEvaluateQualityLongTrailingLineStillTruncated(t *testing.T) {
+	t.Parallel()
+
+	raw := `This article starts with a complete first paragraph and ends cleanly.
+
+This second paragraph begins explaining another idea in detail and cuts off mid`
+	clean := markdownToText(raw)
+	q := evaluateQuality(raw, clean)
+	if !q.suspect() || q.reason != "truncated_ending" {
+		t.Fatalf("expected truncated_ending for long trailing line, got %+v", q)
+	}
+}
+
 func TestEvaluateQualityShortChangelogKeepsPrimaryWhenFallbackWorse(t *testing.T) {
 	t.Parallel()
 
@@ -92,6 +123,18 @@ func TestShouldChooseFallback(t *testing.T) {
 			primary:  qualityReport{wordCount: 80, reason: "truncated_ending"},
 			fallback: qualityReport{wordCount: 80},
 			want:     true,
+		},
+		{
+			name:     "healthy fallback slightly shorter replaces suspect primary",
+			primary:  qualityReport{wordCount: 302, reason: "truncated_ending"},
+			fallback: qualityReport{wordCount: 298},
+			want:     true,
+		},
+		{
+			name:     "healthy fallback much shorter does not replace suspect primary",
+			primary:  qualityReport{wordCount: 302, reason: "truncated_ending"},
+			fallback: qualityReport{wordCount: 250},
+			want:     false,
 		},
 		{
 			name:     "much larger fallback replaces primary",

@@ -9,6 +9,8 @@ const val GLUED_LINK_THRESHOLD = 4
 const val MAX_WORDS_FOR_GLUED_LINKS = 1000
 const val MIN_SENTENCES_FOR_GLUED = 4
 const val MIN_WORDS_FOR_TRUNCATION_CHECK = 20
+const val MAX_TRAILING_FOOTER_WORDS = 6
+const val FALLBACK_HEALTHY_MIN_WORD_RATIO = 0.9
 const val FALLBACK_MIN_WORD_RATIO = 1.5
 
 private val QUALITY_IMAGE_REGEX = Regex("""!\[[^\]]*\]\([^)]*\)""")
@@ -63,7 +65,9 @@ fun evaluateExtractionQuality(markdown: String, plainText: String): ExtractionQu
 /** Whether a fallback extraction should replace a suspect primary extraction. */
 fun shouldChooseFallback(primary: ExtractionQuality, fallback: ExtractionQuality): Boolean {
     if (fallback.wordCount <= 0) return false
-    if (!fallback.isSuspect && primary.isSuspect && fallback.wordCount > primary.wordCount) {
+    if (!fallback.isSuspect && primary.isSuspect &&
+        fallback.wordCount.toDouble() >= FALLBACK_HEALTHY_MIN_WORD_RATIO * primary.wordCount
+    ) {
         return true
     }
     return fallback.wordCount.toDouble() >= FALLBACK_MIN_WORD_RATIO * primary.wordCount
@@ -162,9 +166,19 @@ private fun inspectLinks(markdown: String): LinkStats {
 }
 
 private fun isTrailingTruncated(text: String): Boolean {
-    for (index in text.lastIndex downTo 0) {
-        if (text[index].isWhitespace()) continue
-        return text[index] !in SENTENCE_ENDING_CHARS
-    }
-    return false
+    val lines = text.split('\n')
+    val lastIdx = lines.indexOfLast { it.isNotBlank() }
+    if (lastIdx < 0) return false
+
+    val lastLine = lines[lastIdx].trim()
+    if (endsWithSentenceChar(lastLine)) return false
+
+    // Ignore a short trailing line (e.g. a footer label) when the preceding
+    // non-empty line ends cleanly as a sentence.
+    val prevLine = lines.subList(0, lastIdx).lastOrNull { it.isNotBlank() }?.trim()
+    val isFooterAfterSentence = countWords(lastLine) <= MAX_TRAILING_FOOTER_WORDS &&
+        prevLine != null && endsWithSentenceChar(prevLine)
+    return !isFooterAfterSentence
 }
+
+private fun endsWithSentenceChar(line: String): Boolean = line.isNotEmpty() && line.last() in SENTENCE_ENDING_CHARS

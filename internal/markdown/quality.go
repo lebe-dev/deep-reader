@@ -13,6 +13,8 @@ const (
 	maxWordsForGluedLinks   = 1000
 	minSentencesForGlued    = 4
 	minWordsForTruncation   = 20
+	maxTrailingFooterWords  = 6
+	fallbackHealthyMinRatio = 0.9
 	fallbackWordRatio       = 1.5
 )
 
@@ -74,7 +76,8 @@ func shouldChooseFallback(primary, fallback qualityReport) bool {
 	if fallback.wordCount == 0 {
 		return false
 	}
-	if !fallback.suspect() && primary.suspect() && fallback.wordCount >= primary.wordCount {
+	if !fallback.suspect() && primary.suspect() &&
+		float64(fallback.wordCount) >= fallbackHealthyMinRatio*float64(primary.wordCount) {
 		return true
 	}
 	return float64(fallback.wordCount) >= fallbackWordRatio*float64(primary.wordCount)
@@ -164,14 +167,46 @@ func countNonSpaceRunes(text string) int {
 }
 
 func isTrailingTruncated(text string) bool {
-	rs := []rune(text)
-	for i := len(rs) - 1; i >= 0; i-- {
-		if unicode.IsSpace(rs[i]) {
-			continue
+	lines := strings.Split(text, "\n")
+	lastIdx := -1
+	for i := len(lines) - 1; i >= 0; i-- {
+		if strings.TrimSpace(lines[i]) != "" {
+			lastIdx = i
+			break
 		}
-		return !isSentenceEndingRune(rs[i])
 	}
-	return false
+	if lastIdx < 0 {
+		return false
+	}
+
+	lastLine := strings.TrimSpace(lines[lastIdx])
+	if endsWithSentenceRune(lastLine) {
+		return false
+	}
+
+	// Ignore a short trailing line (e.g. a footer label) when the preceding
+	// non-empty line ends cleanly as a sentence.
+	if countWords(lastLine) <= maxTrailingFooterWords {
+		for i := lastIdx - 1; i >= 0; i-- {
+			prev := strings.TrimSpace(lines[i])
+			if prev != "" {
+				if endsWithSentenceRune(prev) {
+					return false
+				}
+				break
+			}
+		}
+	}
+
+	return true
+}
+
+func endsWithSentenceRune(line string) bool {
+	rs := []rune(line)
+	if len(rs) == 0 {
+		return false
+	}
+	return isSentenceEndingRune(rs[len(rs)-1])
 }
 
 func isSentenceEndingRune(r rune) bool {
