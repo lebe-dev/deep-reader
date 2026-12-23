@@ -6,7 +6,6 @@ import (
 	"errors"
 	"fmt"
 	"path/filepath"
-	"strings"
 	"testing"
 	"time"
 
@@ -2304,32 +2303,17 @@ func TestSaveEnrichmentProgress_NotFound(t *testing.T) {
 	}
 }
 
-// TestForeignKeyErrorTextContract pins the fragile substring that
-// isSQLiteForeignKey relies on to gate the ErrNotFound (404) mapping. The
-// matcher classifies a constraint error as a FOREIGN KEY violation purely by
-// string-matching "FOREIGN KEY" in the driver's error text, so a modernc.org/
-// sqlite upgrade that reworded the message would silently break the mapping
-// (SaveEnrichment/SaveEnrichmentProgress would surface a raw 500 instead of a
-// benign 404 race). This drives a REAL foreign-key violation through the live
-// driver (inserting progress for a non-existent article) and asserts the text
-// still contains the substring. If this fails after a dependency bump, update
-// isSQLiteForeignKey to match the new wording.
-func TestForeignKeyErrorTextContract(t *testing.T) {
+func TestUpsertProgressMissingArticle(t *testing.T) {
 	s := openStore(t)
 	ctx := context.Background()
 
-	// No article with this id exists, so the progress INSERT violates the
-	// progress.article_id -> articles.id foreign key.
-	_, err := s.UpsertProgress(ctx, model.Progress{
+	applied, err := s.UpsertProgress(ctx, model.Progress{
 		ArticleID: "ghost-article-id",
 		Position:  1,
 		UpdatedAt: time.Now().UTC().Truncate(time.Second),
 	})
-	if err == nil {
-		t.Fatal("expected a foreign-key constraint error inserting progress for a missing article, got nil")
-	}
-	if !strings.Contains(err.Error(), "FOREIGN KEY") {
-		t.Errorf("driver FK error text changed — isSQLiteForeignKey would stop mapping 404s.\n got: %v", err)
+	if applied || !errors.Is(err, ports.ErrNotFound) {
+		t.Fatalf("UpsertProgress = %t, %v, want false, ErrNotFound", applied, err)
 	}
 }
 

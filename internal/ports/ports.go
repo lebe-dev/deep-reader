@@ -320,6 +320,7 @@ type Store interface {
 	// UpsertProgress applies reading progress with LWW semantics on UpdatedAt.
 	// It returns applied=true when the incoming record won (was stored) and
 	// applied=false when an existing record had a newer-or-equal UpdatedAt.
+	// It returns ErrNotFound when the article does not exist.
 	UpsertProgress(ctx context.Context, p model.Progress) (applied bool, err error)
 
 	// ListProgress returns progress records updated at or after `since`. Pass

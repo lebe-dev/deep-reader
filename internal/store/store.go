@@ -1306,7 +1306,8 @@ func fmtProgressTime(t time.Time) string {
 
 // UpsertProgress stores progress with Last-Write-Wins semantics on UpdatedAt.
 // Returns applied=true when the incoming record won (was stored), false when
-// an existing record had a newer-or-equal UpdatedAt.
+// an existing record had a newer-or-equal UpdatedAt, and [ports.ErrNotFound]
+// when the article does not exist.
 func (s *SQLite) UpsertProgress(ctx context.Context, p model.Progress) (bool, error) {
 	s.wmu.Lock()
 	defer s.wmu.Unlock()
@@ -1357,6 +1358,9 @@ func (s *SQLite) UpsertProgress(ctx context.Context, p model.Progress) (bool, er
 	if _, err := s.write.ExecContext(ctx, q,
 		p.ArticleID, p.Position, isRead, fmtProgressTime(p.UpdatedAt), p.ReadBoundary,
 	); err != nil {
+		if isSQLiteForeignKey(err) {
+			return false, ports.ErrNotFound
+		}
 		return false, fmt.Errorf("store: UpsertProgress write: %w", err)
 	}
 	return true, nil

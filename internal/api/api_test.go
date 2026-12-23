@@ -1946,6 +1946,38 @@ func TestProgressLWW(t *testing.T) {
 	})
 }
 
+func TestPutProgressAfterArticleDeletion(t *testing.T) {
+	s, st := newTestServerWithStore(t)
+	ctx := context.Background()
+	now := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
+	const sourceURL = "https://example.com/article"
+	article := &model.Article{
+		ID:        store.NewID(),
+		SourceURL: sourceURL,
+		URLHash:   ingest.URLHash(sourceURL),
+		Status:    model.StatusQueued,
+		CreatedAt: now,
+		UpdatedAt: now,
+	}
+	if err := st.CreateArticle(ctx, article); err != nil {
+		t.Fatalf("CreateArticle: %v", err)
+	}
+	path := "/api/articles/" + article.ID + "/progress"
+	body := progressRequest{Position: 1, UpdatedAt: now}
+	resp := doReq(t, s, http.MethodPut, path, body, testToken)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status before deletion = %d, want 200", resp.StatusCode)
+	}
+	if err := st.DeleteArticle(ctx, article.ID); err != nil {
+		t.Fatalf("DeleteArticle: %v", err)
+	}
+	body.UpdatedAt = now.Add(time.Second)
+	resp = doReq(t, s, http.MethodPut, path, body, testToken)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("status after deletion = %d, want 404", resp.StatusCode)
+	}
+}
+
 func TestThreadCollapseLWW(t *testing.T) {
 	now := time.Date(2026, 5, 31, 12, 0, 0, 0, time.UTC)
 
