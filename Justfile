@@ -123,11 +123,23 @@ release: test lint release-image
 # Same as release, but tagged {{ devVersion }}.
 release-dev: test lint (release-image devVersion)
 
+# Build and push the production image.
+release-web-app: (release-image version)
+
+# Build and push the dev image.
+release-web-app-dev: (release-image devVersion)
+
 deploy tag=version:
     ssh kaiman "cd /opt/deep-reader && sed -i 's|{{ imageName }}:[^\"]*|{{ imageName }}:{{ tag }}|' docker-compose.yml && docker compose pull && docker compose down && docker compose up -d"
 
 # Same as deploy, but rolls out {{ devVersion }}.
 deploy-dev: (deploy devVersion)
+
+# Deploy the production image.
+deploy-web-app: (deploy version)
+
+# Deploy the dev image.
+deploy-web-app-dev: (deploy devVersion)
 
 ssh:
     ssh kaiman
