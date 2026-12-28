@@ -7,6 +7,7 @@
      when the link expires, copies it, and revokes it.
 -->
 <script lang="ts">
+	import { tick } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import { Button } from '$lib/components/ui/button';
 	import { Input } from '$lib/components/ui/input';
@@ -42,6 +43,7 @@
 	let description = $state('');
 	let loading = $state(false);
 	let busy = $state(false);
+	let titleInput = $state<HTMLInputElement | null>(null);
 
 	const expiry = $derived(formatExpiry(publication?.expires_at));
 
@@ -70,7 +72,12 @@
 				toast.error("Couldn't check whether this article is published.");
 			})
 			.finally(() => {
-				if (!cancelled) loading = false;
+				if (!cancelled) {
+					loading = false;
+					if (!publication) {
+						void tick().then(() => titleInput?.focus());
+					}
+				}
 			});
 
 		return () => {
@@ -179,7 +186,7 @@
 			<div class="space-y-3 py-2">
 				<div class="grid gap-1.5">
 					<Label for="publish-title">Title</Label>
-					<Input id="publish-title" bind:value={title} maxlength={300} />
+					<Input id="publish-title" bind:ref={titleInput} bind:value={title} maxlength={300} />
 				</div>
 				<div class="grid gap-1.5">
 					<Label for="publish-description">Description</Label>
