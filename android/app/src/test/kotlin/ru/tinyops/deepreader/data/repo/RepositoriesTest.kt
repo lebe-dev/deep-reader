@@ -566,7 +566,17 @@ class RepositoriesTest {
     @Test
     fun localAddTextStripsFrontmatterWithLeadingWhitespaceAndUsesMetadata() = runBlocking {
         harness.authStore.setMode(AppMode.LOCAL)
-        val raw = "\n---\ntitle: \"Clipped\"\nauthor:\n  - \"[[Kyle Chayka]]\"\nsource: \"https://example.com/p?utm_source=x\"\n---\n\nBody text."
+        val raw = """
+
+            ---
+            title: "Clipped"
+            author:
+              - "[[Kyle Chayka]]"
+            source: "https://example.com/p?utm_source=x"
+            ---
+
+            Body text.
+        """.trimIndent()
 
         articles.addText(text = raw, title = "")
 

@@ -34,7 +34,14 @@ class FrontmatterTest {
 
     @Test
     fun parsesInlineListAndSingleQuotes() {
-        val input = "---\ntitle: 'It''s here'\nauthor: [\"[[Alice Smith|Alice]]\", 'Bob']\nurl: https://example.com\n---\nHello."
+        val input = """
+            ---
+            title: 'It''s here'
+            author: ["[[Alice Smith|Alice]]", 'Bob']
+            url: https://example.com
+            ---
+            Hello.
+        """.trimIndent()
         val result = parseFrontmatter(input)
 
         assertTrue(result.found)

@@ -25,11 +25,11 @@ data class FrontmatterResult(
 fun parseFrontmatter(text: String): FrontmatterResult {
     val normalized = text.replace("\r\n", "\n")
     val lines = normalized.split('\n')
-    if (lines.size < 3 || !isFrontmatterFence(lines[0])) {
+    if (lines.size < 3 || lines[0].trimEnd(' ', '\t') != "---") {
         return FrontmatterResult(found = false, body = text)
     }
 
-    val closeIndex = (1 until lines.size).firstOrNull { isFrontmatterFence(lines[it]) }
+    val closeIndex = (1 until lines.size).firstOrNull { lines[it].trimEnd(' ', '\t') == "---" }
         ?: return FrontmatterResult(found = false, body = text)
 
     val blockLines = lines.subList(1, closeIndex)
@@ -38,7 +38,11 @@ fun parseFrontmatter(text: String): FrontmatterResult {
     }
 
     val body = lines.subList(closeIndex + 1, lines.size).joinToString("\n").trim()
-    val fields = parseYamlFields(blockLines)
+    val fields = mutableMapOf<String, MutableList<String>>()
+    var currentKey = ""
+    for (line in blockLines) {
+        currentKey = parseYamlFieldLine(line, currentKey, fields)
+    }
 
     val title = fields["title"].orEmpty().firstOrNull { it.isNotBlank() }?.trim().orEmpty()
     val author = fields["author"].orEmpty()
@@ -61,60 +65,73 @@ fun parseFrontmatter(text: String): FrontmatterResult {
     )
 }
 
-private fun isFrontmatterFence(line: String): Boolean = line.trimEnd(' ', '\t') == "---"
-
 private fun looksLikeYamlFrontmatter(lines: List<String>): Boolean {
     var hasKey = false
     for (line in lines) {
-        val trimmed = line.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith('#')) continue
-        if (trimmed.startsWith("- ") || trimmed == "-") {
-            if (!hasKey) return false
-            continue
+        when (classifyFrontmatterLine(line, hasKey)) {
+            FrontmatterLineKind.INVALID -> return false
+            FrontmatterLineKind.KEY_VALUE -> hasKey = true
+            FrontmatterLineKind.OTHER_VALID -> Unit
         }
-        val keyValue = splitYamlKeyValue(line)
-        if (keyValue != null && keyValue.first.isNotEmpty()) {
-            hasKey = true
-            continue
-        }
-        if (hasKey && (line.startsWith(' ') || line.startsWith('\t'))) {
-            continue
-        }
-        return false
     }
     return hasKey
 }
 
-private fun parseYamlFields(lines: List<String>): Map<String, MutableList<String>> {
-    val fields = mutableMapOf<String, MutableList<String>>()
-    var currentKey = ""
+private enum class FrontmatterLineKind {
+    INVALID,
+    KEY_VALUE,
+    OTHER_VALID
+}
 
-    for (line in lines) {
-        val trimmed = line.trim()
-        if (trimmed.isEmpty() || trimmed.startsWith('#')) continue
-        if (trimmed.startsWith("- ") && currentKey.isNotEmpty()) {
-            val item = unquoteYaml(trimmed.removePrefix("- ").trim())
-            if (item.isNotEmpty()) fields.getOrPut(currentKey) { mutableListOf() } += item
-            continue
-        }
-        val keyValue = splitYamlKeyValue(line) ?: continue
-        currentKey = keyValue.first.lowercase()
-        val value = keyValue.second
-        if (value.isEmpty()) continue
-        if (value.startsWith('[') && value.endsWith(']')) {
-            val inner = value.substring(1, value.length - 1).trim()
-            if (inner.isNotEmpty()) {
-                for (part in inner.split(',')) {
-                    val item = unquoteYaml(part.trim())
-                    if (item.isNotEmpty()) fields.getOrPut(currentKey) { mutableListOf() } += item
-                }
-            }
-            continue
-        }
-        val item = unquoteYaml(value)
-        if (item.isNotEmpty()) fields.getOrPut(currentKey) { mutableListOf() } += item
+private fun classifyFrontmatterLine(line: String, hasKey: Boolean): FrontmatterLineKind {
+    val trimmed = line.trim()
+    val isListItem = trimmed.startsWith("- ") || trimmed == "-"
+    val isIndented = line.startsWith(' ') || line.startsWith('\t')
+    val keyValue = splitYamlKeyValue(line)
+
+    return when {
+        trimmed.isEmpty() || trimmed.startsWith('#') -> FrontmatterLineKind.OTHER_VALID
+        isListItem -> if (hasKey) FrontmatterLineKind.OTHER_VALID else FrontmatterLineKind.INVALID
+        keyValue != null && keyValue.first.isNotEmpty() -> FrontmatterLineKind.KEY_VALUE
+        hasKey && isIndented -> FrontmatterLineKind.OTHER_VALID
+        else -> FrontmatterLineKind.INVALID
     }
-    return fields
+}
+
+private fun parseYamlFieldLine(
+    line: String,
+    currentKey: String,
+    fields: MutableMap<String, MutableList<String>>
+): String {
+    val trimmed = line.trim()
+    if (trimmed.isEmpty() || trimmed.startsWith('#')) return currentKey
+    if (trimmed.startsWith("- ") && currentKey.isNotEmpty()) {
+        addYamlItem(fields, currentKey, trimmed.removePrefix("- ").trim())
+        return currentKey
+    }
+    val keyValue = splitYamlKeyValue(line) ?: return currentKey
+    val key = keyValue.first.lowercase()
+    val value = keyValue.second
+    if (value.isNotEmpty()) {
+        val items = if (value.startsWith('[') && value.endsWith(']')) {
+            value.substring(1, value.length - 1).trim()
+                .takeIf { it.isNotEmpty() }
+                ?.split(',')
+                ?.map { it.trim() }
+                .orEmpty()
+        } else {
+            listOf(value)
+        }
+        items.forEach { addYamlItem(fields, key, it) }
+    }
+    return key
+}
+
+private fun addYamlItem(fields: MutableMap<String, MutableList<String>>, key: String, rawValue: String) {
+    val item = unquoteYaml(rawValue)
+    if (item.isNotEmpty()) {
+        fields.getOrPut(key) { mutableListOf() } += item
+    }
 }
 
 private fun splitYamlKeyValue(line: String): Pair<String, String>? {
@@ -130,28 +147,29 @@ private fun splitYamlKeyValue(line: String): Pair<String, String>? {
 
 private fun unquoteYaml(raw: String): String {
     val value = raw.trim()
-    if (value.length >= 2 && value.first() == '"' && value.last() == '"') {
-        val inner = value.substring(1, value.length - 1)
-        val out = StringBuilder(inner.length)
-        var index = 0
-        while (index < inner.length) {
-            if (inner[index] == '\\' && index + 1 < inner.length) {
-                val next = inner[index + 1]
-                if (next == '"' || next == '\\') {
-                    out.append(next)
-                    index += 2
-                    continue
-                }
-            }
+    return when {
+        value.length >= 2 && value.first() == '"' && value.last() == '"' ->
+            unescapeDoubleQuoted(value.substring(1, value.length - 1))
+        value.length >= 2 && value.first() == '\'' && value.last() == '\'' ->
+            value.substring(1, value.length - 1).replace("''", "'").trim()
+        else -> value
+    }
+}
+
+private fun unescapeDoubleQuoted(inner: String): String {
+    val out = StringBuilder(inner.length)
+    var index = 0
+    while (index < inner.length) {
+        val next = if (inner[index] == '\\' && index + 1 < inner.length) inner[index + 1] else null
+        if (next == '"' || next == '\\') {
+            out.append(next)
+            index += 2
+        } else {
             out.append(inner[index])
             index++
         }
-        return out.toString().trim()
     }
-    if (value.length >= 2 && value.first() == '\'' && value.last() == '\'') {
-        return value.substring(1, value.length - 1).replace("''", "'").trim()
-    }
-    return value
+    return out.toString().trim()
 }
 
 private fun stripWikilink(raw: String): String {

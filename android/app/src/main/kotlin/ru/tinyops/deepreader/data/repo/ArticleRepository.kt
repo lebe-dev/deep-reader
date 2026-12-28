@@ -341,41 +341,39 @@ class ArticleRepository @Inject constructor(
         sourceType: String,
         localPipeline: String
     ) {
-        val audio = sourceType == SourceType.AUDIO
-        val frontmatter = if (!audio) parseFrontmatter(text.trim()) else null
-        if (frontmatter != null && frontmatter.found && frontmatter.body.isEmpty()) return
-        val body = when {
-            audio -> text.trim()
-            frontmatter != null && frontmatter.found -> frontmatter.body
-            else -> text
-        }
-        val cappedAuthor = capAuthor(author.ifBlank { frontmatter?.author.orEmpty() })
-        val normalizedUrl = normalizeOptionalUrl(url.ifBlank { frontmatter?.sourceUrl.orEmpty() })
-        val urlHash = if (!audio && normalizedUrl != null) {
-            UrlNormalizer.urlHash(normalizedUrl)
-        } else {
-            UrlNormalizer.urlHash(TEXT_HASH_PREFIX + body)
-        }
-        val tokens = tokenize(body)
-        val resolvedTitle = title.ifBlank { frontmatter?.title.orEmpty() }.ifBlank { UrlNormalizer.deriveTitle(body) }
+        val prepared = prepareLocalText(
+            text = text,
+            title = title,
+            url = url,
+            author = author,
+            sourceType = sourceType
+        ) ?: return
+        val tokens = tokenize(prepared.body)
         val articleId = UlidGenerator.next()
-        val contentFormat = if (audio || frontmatter?.found == true) ContentFormat.MARKDOWN else detectFormat(body)
         val inserted = database.withTransaction {
-            if (database.articleMetaDao().getByUrlHash(urlHash) != null) return@withTransaction false
+            if (database.articleMetaDao().getByUrlHash(prepared.urlHash) != null) return@withTransaction false
             database.articleMetaDao().upsert(
                 fetchedLocalArticle(
                     id = articleId,
-                    url = normalizedUrl.orEmpty(),
-                    urlHash = urlHash,
-                    title = resolvedTitle,
+                    url = prepared.url,
+                    urlHash = prepared.urlHash,
+                    title = prepared.title,
                     tokenCount = tokens.size,
-                    author = cappedAuthor,
+                    author = prepared.author,
                     sourceType = sourceType,
                     localPipeline = localPipeline
                 )
             )
             database.articlePayloadDao().upsert(
-                fetchedLocalPayload(articleId, resolvedTitle, body, tokens, cappedAuthor, sourceType, contentFormat)
+                fetchedLocalPayload(
+                    articleId,
+                    prepared.title,
+                    prepared.body,
+                    tokens,
+                    prepared.author,
+                    sourceType,
+                    prepared.contentFormat
+                )
             )
             true
         }
@@ -770,27 +768,70 @@ class ArticleRepository @Inject constructor(
         progressStage = progressStage
     )
 
-    private fun normalizeOptionalUrl(url: String): String? {
-        if (url.isBlank()) return null
-        return runCatching { UrlNormalizer.normalizeUrl(url.trim()) }.getOrNull()
-    }
-
     private suspend fun tokenize(text: String): List<Token> = withContext(Dispatchers.IO) {
         EnglishLemmatizer.annotate(Tokenizer.tokenize(text))
-    }
-
-    private fun capAuthor(author: String): String {
-        val trimmed = author.trim()
-        if (trimmed.codePointCount(0, trimmed.length) <= MAX_AUTHOR_CODE_POINTS) return trimmed
-        val endOffset = trimmed.offsetByCodePoints(0, MAX_AUTHOR_CODE_POINTS)
-        return trimmed.substring(0, endOffset).trim()
     }
 
     private companion object {
         const val TEXT_HASH_PREFIX = "text:"
         const val HTTP_NOT_FOUND = 404
-        const val MAX_AUTHOR_CODE_POINTS = 200
     }
+}
+
+private const val LOCAL_TEXT_HASH_PREFIX = "text:"
+private const val MAX_AUTHOR_CODE_POINTS = 200
+
+private data class PreparedLocalText(
+    val body: String,
+    val title: String,
+    val url: String,
+    val urlHash: String,
+    val author: String,
+    val contentFormat: String
+)
+
+private fun prepareLocalText(
+    text: String,
+    title: String,
+    url: String,
+    author: String,
+    sourceType: String
+): PreparedLocalText? {
+    val audio = sourceType == SourceType.AUDIO
+    val frontmatter = if (!audio) parseFrontmatter(text.trim()) else null
+    if (frontmatter != null && frontmatter.found && frontmatter.body.isEmpty()) return null
+    val hasFrontmatter = frontmatter != null && frontmatter.found
+    val body = when {
+        audio -> text.trim()
+        hasFrontmatter -> frontmatter.body
+        else -> text
+    }
+    val normalizedUrl = normalizeOptionalUrl(url.ifBlank { frontmatter?.sourceUrl.orEmpty() })
+    val urlHash = if (!audio && normalizedUrl != null) {
+        UrlNormalizer.urlHash(normalizedUrl)
+    } else {
+        UrlNormalizer.urlHash(LOCAL_TEXT_HASH_PREFIX + body)
+    }
+    return PreparedLocalText(
+        body = body,
+        title = title.ifBlank { frontmatter?.title.orEmpty() }.ifBlank { UrlNormalizer.deriveTitle(body) },
+        url = normalizedUrl.orEmpty(),
+        urlHash = urlHash,
+        author = capAuthor(author.ifBlank { frontmatter?.author.orEmpty() }),
+        contentFormat = if (audio || hasFrontmatter) ContentFormat.MARKDOWN else detectFormat(body)
+    )
+}
+
+private fun normalizeOptionalUrl(url: String): String? {
+    if (url.isBlank()) return null
+    return runCatching { UrlNormalizer.normalizeUrl(url.trim()) }.getOrNull()
+}
+
+private fun capAuthor(author: String): String {
+    val trimmed = author.trim()
+    if (trimmed.codePointCount(0, trimmed.length) <= MAX_AUTHOR_CODE_POINTS) return trimmed
+    val endOffset = trimmed.offsetByCodePoints(0, MAX_AUTHOR_CODE_POINTS)
+    return trimmed.substring(0, endOffset).trim()
 }
 
 /** Pre-tokenized or server-bound audio transcript ready to commit inside a Room transaction. */

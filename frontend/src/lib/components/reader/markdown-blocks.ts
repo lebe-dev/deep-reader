@@ -352,7 +352,15 @@ function appendRange(
 	const scan = scanRangeEmphasis(text, range, within);
 	let cursor = range.start;
 	for (const sp of within) {
-		appendEmphasized(out, stokens, text, { start: cursor, end: sp.start }, range.start, scan, position);
+		appendEmphasized(
+			out,
+			stokens,
+			text,
+			{ start: cursor, end: sp.start },
+			range.start,
+			scan,
+			position
+		);
 		const linkMarks = scan.marks[sp.start - range.start] ?? [];
 		out.push(
 			sp.kind === 'image'
@@ -361,7 +369,15 @@ function appendRange(
 		);
 		cursor = sp.end;
 	}
-	appendEmphasized(out, stokens, text, { start: cursor, end: range.end }, range.start, scan, position);
+	appendEmphasized(
+		out,
+		stokens,
+		text,
+		{ start: cursor, end: range.end },
+		range.start,
+		scan,
+		position
+	);
 }
 
 /** Append word + gap segments for a clean range (no image/link syntax),
