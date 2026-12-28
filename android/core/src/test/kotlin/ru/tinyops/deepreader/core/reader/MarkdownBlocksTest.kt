@@ -197,6 +197,22 @@ class MarkdownBlocksTest {
     }
 
     @Test
+    fun keepsEmphasisOpenAcrossLinksAndStripsClosingMarker() {
+        val blocks = build(
+            "*Newsletter of **Kyle Chayka**. Read [The New Yorker](https://example.com/ny) " +
+                "and [Instagram](https://example.com/ig).*"
+        )
+
+        val paragraph = assertIs<ParagraphBlock>(blocks[0])
+        assertFalse(inlineText(paragraph.inline).contains('*'))
+        val links = paragraph.inline.filterIsInstance<InlineSegment.Link>()
+        assertEquals(2, links.size)
+        links.forEach { assertEquals(listOf(InlineMark.EM), it.marks) }
+        val kyle = words(paragraph.inline).first { it.text == "Kyle" }
+        assertEquals(listOf(InlineMark.STRONG, InlineMark.EM), kyle.marks)
+    }
+
+    @Test
     fun mergesSoftWrappedLinesIntoOneParagraph() {
         val blocks = build("line one\nline two\n\nnext para")
 

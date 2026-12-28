@@ -185,6 +185,21 @@ describe('buildMarkdownBlocks', () => {
 		expect(link).toMatchObject({ kind: 'link', url: 'https://example.com/docs' });
 	});
 
+	it('keeps emphasis open across links and strips the closing marker', () => {
+		const blocks = build(
+			'*Newsletter of **Kyle Chayka**. Read [The New Yorker](https://example.com/ny) and [Instagram](https://example.com/ig).*'
+		);
+		const p = blocks[0] as Extract<Block, { kind: 'paragraph' }>;
+		expect(inlineText(p.inline)).not.toContain('*');
+		const links = p.inline.filter((s) => s.kind === 'link');
+		expect(links).toHaveLength(2);
+		for (const link of links) {
+			expect(link.marks).toEqual(['em']);
+		}
+		const kyle = words(p.inline).find((w) => w.text === 'Kyle');
+		expect(kyle?.marks).toEqual(['strong', 'em']);
+	});
+
 	it('merges soft-wrapped lines into one paragraph', () => {
 		const blocks = build('line one\nline two\n\nnext para');
 		expect(blocks).toHaveLength(2);

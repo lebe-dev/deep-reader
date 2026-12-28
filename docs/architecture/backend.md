@@ -17,7 +17,7 @@ The backend is a Go service (`cmd/server/main.go`) organized around explicit int
 | `internal/ingest` | URL normalization, deduplication by URL hash, enrichment-version requeue, article and pasted-text queueing, worker wakeup |
 | `internal/comments` | Extractor router (`comments.NewRouter`) and Hacker News thread fetcher/renderer |
 | `internal/youtube` | YouTube URL router, yt-dlp metadata and audio download, ffmpeg chunking, provider transcription, chapter outline, Markdown formatting |
-| `internal/markdown` | `markdown.new` extraction client with daily budget tracking and fallback chain |
+| `internal/markdown` | `markdown.new` extraction client with daily budget tracking and fallback chain, Markdown-to-text cleanup, and YAML frontmatter parsing |
 | `internal/extract` | HTTP fetcher with SSRF/private-IP guard and `go-readability` HTML extraction |
 | `internal/tokenize` | Deterministic sentence/word tokenizer preserving exact byte offsets and contractions |
 | `internal/lemma` | Pure-Go English lemmatizer (`golem` v4 + embedded dictionary) and background backfill |
@@ -63,12 +63,12 @@ Optional capabilities degrade per route rather than failing startup: passkey rou
 
 ### Article text ingestion and the audio source type
 
-`POST /api/articles` also accepts pasted content: when `text` is set, the request skips the fetch stage and is stored already `fetched`, with tokenized text, so only enrichment runs.
+`POST /api/articles` also accepts pasted content: when `text` is set, the request skips the fetch stage and is stored already `fetched`, with tokenized text, so only enrichment runs. For pasted prose (`source_type` not `"audio"`), a leading YAML frontmatter block (`---` ... `---`) is stripped before hashing, tokenization, and storage, so its metadata never appears in the article body. A paste left with an empty body after stripping is rejected as empty text.
 
-- `title` is optional; without it the heading is derived from the first line.
-- `author` is an optional display credit, trimmed and capped at 200 runes.
-- `source_type` is optional: empty or `"article"` for pasted prose, `"audio"` for a speech transcript. A transcript is always stored as Markdown, so its chapter headings and timestamp links render; any other value is rejected with `400`.
-- `url` remains optional metadata, a link back to the original page. Deduplication uses a hash of the text, so the same paste returns the existing article.
+- `title` is optional; without it the title comes from the frontmatter `title`, otherwise the heading is derived from the first line.
+- `author` is an optional display credit, trimmed and capped at 200 runes; when blank it falls back to the frontmatter `author` (a scalar or list, with Obsidian wikilinks reduced to their display text).
+- `source_type` is optional: empty or `"article"` for pasted prose, `"audio"` for a speech transcript. A transcript skips frontmatter parsing and is always stored as Markdown, so its chapter headings and timestamp links render; any other value is rejected with `400`. Pasted prose with frontmatter is also stored as Markdown (`content_format=markdown`) regardless of the inline format heuristic, and frontmatter fences are recognized with LF or CRLF line endings.
+- `url` remains optional metadata, a link back to the original page; when blank, a valid http(s) frontmatter `source` or `url` is normalized and used instead. Explicit request `title`, `author`, and `url` values win over frontmatter. Deduplication uses a hash of the text after frontmatter removal, so the same paste returns the existing article.
 
 `internal/model` defines the content kinds as `SourceTypeArticle`, `SourceTypeComments`, and `SourceTypeAudio`, and an empty `source_type` is read as `SourceTypeArticle`. The Android client produces video transcripts on the device and submits them as `audio` through this endpoint, or through `POST /api/articles/import` when moving a library onto a server. The clients label these records as video transcripts in their libraries.
 

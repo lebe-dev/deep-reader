@@ -470,6 +470,63 @@ func TestAddText_DedupAndEmpty(t *testing.T) {
 	}
 }
 
+func TestAddText_FrontmatterStrippedAndMetaUsed(t *testing.T) {
+	st := newFakeStore()
+	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, nil)
+
+	const raw = "---\n" +
+		"title: \"Taste in Tech\"\n" +
+		"source: \"https://Example.com/post?utm_source=x#top\"\n" +
+		"author:\n" +
+		"  - \"[[Kyle Chayka]]\"\n" +
+		"tags:\n" +
+		"  - \"clippings\"\n" +
+		"---\n\n" +
+		"As a writer, it is a joy to read."
+
+	art, err := ing.AddText(context.Background(), "", "", raw, ports.AddTextOptions{})
+	if err != nil {
+		t.Fatalf("AddText: %v", err)
+	}
+	if art.Title != "Taste in Tech" {
+		t.Errorf("title: got %q, want %q", art.Title, "Taste in Tech")
+	}
+	if art.Author != "Kyle Chayka" {
+		t.Errorf("author: got %q, want %q", art.Author, "Kyle Chayka")
+	}
+	if art.SourceURL != "https://example.com/post" {
+		t.Errorf("source_url: got %q, want %q", art.SourceURL, "https://example.com/post")
+	}
+	if art.SourceDomain != "example.com" {
+		t.Errorf("source_domain: got %q, want %q", art.SourceDomain, "example.com")
+	}
+	if art.OriginalText != "As a writer, it is a joy to read." {
+		t.Errorf("original_text: got %q", art.OriginalText)
+	}
+	if art.ContentFormat != model.ContentFormatMarkdown {
+		t.Errorf("content_format: got %q, want %q", art.ContentFormat, model.ContentFormatMarkdown)
+	}
+
+	// Explicit fields win over frontmatter metadata, and dedup matches stripped body.
+	dup, err := ing.AddText(context.Background(), "Override", "https://other.example/a", raw, ports.AddTextOptions{Author: "Other"})
+	if err != nil {
+		t.Fatalf("AddText (dedup): %v", err)
+	}
+	if dup.ID != art.ID {
+		t.Errorf("dedup miss: got %q, want %q", dup.ID, art.ID)
+	}
+}
+
+func TestAddText_FrontmatterOnlyRejected(t *testing.T) {
+	st := newFakeStore()
+	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, nil)
+
+	const raw = "---\ntitle: Empty\n---\n"
+	if _, err := ing.AddText(context.Background(), "", "", raw, ports.AddTextOptions{}); err == nil {
+		t.Fatalf("expected error for frontmatter-only text")
+	}
+}
+
 func TestAddText_AudioTranscript(t *testing.T) {
 	st := newFakeStore()
 	ing := ingest.New(defaultCfg(), st, &fakeWorker{}, nil)

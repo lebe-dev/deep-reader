@@ -11,6 +11,7 @@ import ru.tinyops.deepreader.core.ingest.UlidGenerator
 import ru.tinyops.deepreader.core.ingest.UrlNormalizer
 import ru.tinyops.deepreader.core.lemma.EnglishLemmatizer
 import ru.tinyops.deepreader.core.markdown.detectFormat
+import ru.tinyops.deepreader.core.markdown.parseFrontmatter
 import ru.tinyops.deepreader.core.model.ArticleMeta
 import ru.tinyops.deepreader.core.model.ArticlePayload
 import ru.tinyops.deepreader.core.model.ArticleStatus
@@ -341,17 +342,24 @@ class ArticleRepository @Inject constructor(
         localPipeline: String
     ) {
         val audio = sourceType == SourceType.AUDIO
-        val body = if (audio) text.trim() else text
-        val cappedAuthor = capAuthor(author)
-        val normalizedUrl = normalizeOptionalUrl(url)
+        val frontmatter = if (!audio) parseFrontmatter(text.trim()) else null
+        if (frontmatter != null && frontmatter.found && frontmatter.body.isEmpty()) return
+        val body = when {
+            audio -> text.trim()
+            frontmatter != null && frontmatter.found -> frontmatter.body
+            else -> text
+        }
+        val cappedAuthor = capAuthor(author.ifBlank { frontmatter?.author.orEmpty() })
+        val normalizedUrl = normalizeOptionalUrl(url.ifBlank { frontmatter?.sourceUrl.orEmpty() })
         val urlHash = if (!audio && normalizedUrl != null) {
             UrlNormalizer.urlHash(normalizedUrl)
         } else {
             UrlNormalizer.urlHash(TEXT_HASH_PREFIX + body)
         }
         val tokens = tokenize(body)
-        val resolvedTitle = title.ifBlank { UrlNormalizer.deriveTitle(body) }
+        val resolvedTitle = title.ifBlank { frontmatter?.title.orEmpty() }.ifBlank { UrlNormalizer.deriveTitle(body) }
         val articleId = UlidGenerator.next()
+        val contentFormat = if (audio || frontmatter?.found == true) ContentFormat.MARKDOWN else detectFormat(body)
         val inserted = database.withTransaction {
             if (database.articleMetaDao().getByUrlHash(urlHash) != null) return@withTransaction false
             database.articleMetaDao().upsert(
@@ -367,7 +375,7 @@ class ArticleRepository @Inject constructor(
                 )
             )
             database.articlePayloadDao().upsert(
-                fetchedLocalPayload(articleId, resolvedTitle, body, tokens, cappedAuthor, sourceType)
+                fetchedLocalPayload(articleId, resolvedTitle, body, tokens, cappedAuthor, sourceType, contentFormat)
             )
             true
         }
@@ -723,7 +731,8 @@ class ArticleRepository @Inject constructor(
         text: String,
         tokens: List<Token>,
         author: String = "",
-        sourceType: String = SourceType.ARTICLE
+        sourceType: String = SourceType.ARTICLE,
+        contentFormat: String = if (sourceType == SourceType.AUDIO) ContentFormat.MARKDOWN else detectFormat(text)
     ): ArticlePayloadEntity = ArticlePayloadEntity(
         id = id,
         status = ArticleStatus.FETCHED,
@@ -731,7 +740,7 @@ class ArticleRepository @Inject constructor(
         author = author,
         lang = "",
         originalText = text,
-        contentFormat = if (sourceType == SourceType.AUDIO) ContentFormat.MARKDOWN else detectFormat(text),
+        contentFormat = contentFormat,
         sourceType = sourceType,
         summary = "",
         tokens = tokens,
