@@ -16,7 +16,7 @@ private const val PLACEHOLDER_TITLE = "Converted Content"
 /** ASCII punctuation CommonMark allows a backslash to escape. */
 private const val MARKDOWN_PUNCTUATION = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~"
 
-private val FRONTMATTER_REGEX = Regex("""\A---\n.*?\n---\n?""", RegexOption.DOT_MATCHES_ALL)
+private val FRONTMATTER_REGEX = Regex("""\A---\r?\n.*?\r?\n---\r?\n?""", RegexOption.DOT_MATCHES_ALL)
 private val HEADING_REGEX = Regex("""^\s{0,3}#{1,6}\s+""")
 private val BLOCKQUOTE_REGEX = Regex("""^\s*>\s?""")
 private val LIST_MARKER_REGEX = Regex("""^\s*([-*+]|\d+[.)])\s+""")

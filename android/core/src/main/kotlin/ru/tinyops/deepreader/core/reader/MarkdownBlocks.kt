@@ -484,43 +484,74 @@ private class InlineBuilder(
     }
 
     private fun appendRange(out: MutableList<InlineSegment>, range: TextRange) {
-        val within = spans
+        val candidates = spans
             .filter { it.start >= range.start && it.end <= range.end }
             .sortedBy { it.start }
+        val within = mutableListOf<MarkdownSpan>()
+        for (span in candidates) {
+            if (within.isNotEmpty() && span.start < within.last().end) continue
+            within += span
+        }
 
+        val slice = text.substring(range.start, range.end)
+        val scan = scanRangeEmphasis(slice, range.start, within)
         var cursor = range.start
         for (span in within) {
-            if (span.start < cursor) continue
-            appendEmphasized(out, TextRange(cursor, span.start))
+            appendEmphasized(out, slice, TextRange(cursor, span.start), range.start, scan)
+            val linkMarks = scan.marks.getOrElse(span.start - range.start) { emptyList() }
             out += when (span.kind) {
                 MarkdownSpanKind.IMAGE -> InlineSegment.Image(span.text, span.url)
-                MarkdownSpanKind.LINK -> InlineSegment.Link(span.text, span.url, sourceStart = span.start + 1)
+                MarkdownSpanKind.LINK -> InlineSegment.Link(
+                    text = span.text,
+                    url = span.url,
+                    marks = linkMarks,
+                    sourceStart = span.start + 1
+                )
             }
             cursor = span.end
         }
-        appendEmphasized(out, TextRange(cursor, range.end))
+        appendEmphasized(out, slice, TextRange(cursor, range.end), range.start, scan)
     }
 
-    private fun appendEmphasized(out: MutableList<InlineSegment>, range: TextRange) {
+    private fun scanRangeEmphasis(slice: String, scanStart: Int, within: List<MarkdownSpan>): EmphasisScan {
+        if (within.isEmpty()) {
+            return EmphasisScanner(slice).scan()
+        }
+        val masked = StringBuilder(slice.length)
+        var cursor = scanStart
+        for (span in within) {
+            masked.append(slice, cursor - scanStart, span.start - scanStart)
+            repeat(span.end - span.start) { masked.append('a') }
+            cursor = span.end
+        }
+        masked.append(slice, cursor - scanStart, slice.length)
+        return EmphasisScanner(masked.toString()).scan()
+    }
+
+    private fun appendEmphasized(
+        out: MutableList<InlineSegment>,
+        slice: String,
+        range: TextRange,
+        scanStart: Int,
+        scan: EmphasisScan
+    ) {
         if (range.end <= range.start) return
 
-        val slice = text.substring(range.start, range.end)
-        val scan = EmphasisScanner(slice).scan()
         val inRange = tokens.filter { it.start >= range.start && it.start < range.end }
 
-        fun marksAt(position: Int): List<InlineMark> = scan.marks.getOrElse(position) { emptyList() }
+        fun marksAt(position: Int): List<InlineMark> = scan.marks.getOrElse(position - scanStart) { emptyList() }
 
         var cursor = range.start
         for (token in inRange) {
             if (token.start > cursor) {
-                val gap = scan.visible(slice, cursor - range.start, token.start - range.start)
+                val gap = scan.visible(slice, cursor - scanStart, token.start - scanStart)
                 if (gap.isNotEmpty()) out += InlineSegment.Gap(gap)
             }
-            out += InlineSegment.Word(token.text, token.index, marksAt(token.start - range.start))
+            out += InlineSegment.Word(token.text, token.index, marksAt(token.start))
             cursor = token.end
         }
         if (cursor < range.end) {
-            val gap = scan.visible(slice, cursor - range.start, range.end - range.start)
+            val gap = scan.visible(slice, cursor - scanStart, range.end - scanStart)
             if (gap.isNotEmpty()) out += InlineSegment.Gap(gap)
         }
     }

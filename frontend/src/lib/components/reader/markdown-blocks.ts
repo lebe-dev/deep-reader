@@ -316,6 +316,21 @@ function buildInline(
 	return out;
 }
 
+/** Scan emphasis across a full range, masking link/image spans with opaque
+ *  placeholder characters so emphasis opened before a link stays active across
+ *  it and closes cleanly after it. */
+function scanRangeEmphasis(text: string, range: Range, within: MarkdownSpan[]): EmphasisScan {
+	if (within.length === 0) return scanEmphasis(text.slice(range.start, range.end));
+	let masked = '';
+	let pos = range.start;
+	for (const sp of within) {
+		masked += text.slice(pos, sp.start) + 'a'.repeat(sp.end - sp.start);
+		pos = sp.end;
+	}
+	masked += text.slice(pos, range.end);
+	return scanEmphasis(masked);
+}
+
 /** Append the inline segments for a single content range, splitting around any
  *  markdown image/link spans and applying emphasis marks to the rest. */
 function appendRange(
@@ -326,20 +341,27 @@ function appendRange(
 	spans: MarkdownSpan[],
 	position: { token: number; span: number }
 ): void {
-	let cursor = range.start;
+	const within: MarkdownSpan[] = [];
 	while (position.span < spans.length && spans[position.span].start < range.start) position.span++;
 	while (position.span < spans.length && spans[position.span].end <= range.end) {
 		const sp = spans[position.span++];
-		if (sp.start < cursor) continue; // overlap guard
-		appendEmphasized(out, stokens, text, { start: cursor, end: sp.start }, position);
+		if (within.length > 0 && sp.start < within[within.length - 1].end) continue; // overlap guard
+		within.push(sp);
+	}
+
+	const scan = scanRangeEmphasis(text, range, within);
+	let cursor = range.start;
+	for (const sp of within) {
+		appendEmphasized(out, stokens, text, { start: cursor, end: sp.start }, range.start, scan, position);
+		const linkMarks = scan.marks[sp.start - range.start] ?? [];
 		out.push(
 			sp.kind === 'image'
 				? { kind: 'image', alt: sp.text, url: sp.url }
-				: { kind: 'link', text: sp.text, url: sp.url, marks: [], sourceStart: sp.start + 1 }
+				: { kind: 'link', text: sp.text, url: sp.url, marks: linkMarks, sourceStart: sp.start + 1 }
 		);
 		cursor = sp.end;
 	}
-	appendEmphasized(out, stokens, text, { start: cursor, end: range.end }, position);
+	appendEmphasized(out, stokens, text, { start: cursor, end: range.end }, range.start, scan, position);
 }
 
 /** Append word + gap segments for a clean range (no image/link syntax),
@@ -349,21 +371,22 @@ function appendEmphasized(
 	stokens: SToken[],
 	text: string,
 	range: Range,
+	scanStart: number,
+	scan: EmphasisScan,
 	position: { token: number; span: number }
 ): void {
 	if (range.end <= range.start) return;
 
-	const slice = text.slice(range.start, range.end);
-	const { marks, hide } = scanEmphasis(slice);
+	const { marks, hide } = scan;
 
-	// Reveal the visible text of [a, b) with hidden markers removed, relative to
-	// the slice. marksAt picks the marks active at a slice position.
+	// Reveal the visible text of [a, b) with hidden markers removed, using
+	// absolute source indices.
 	const visible = (a: number, b: number): string => {
 		let s = '';
-		for (let i = a; i < b; i++) if (!hide[i]) s += slice[i];
+		for (let i = a; i < b; i++) if (!hide[i - scanStart]) s += text[i];
 		return s;
 	};
-	const marksAt = (i: number): InlineMark[] => marks[i] ?? [];
+	const marksAt = (i: number): InlineMark[] => marks[i - scanStart] ?? [];
 
 	let cursor = range.start; // absolute string index
 	while (position.token < stokens.length && stokens[position.token].end <= cursor) position.token++;
@@ -374,14 +397,14 @@ function appendEmphasized(
 		if (t.end <= cursor || t.start < cursor) continue;
 
 		if (t.start > cursor) {
-			const g = visible(cursor - range.start, t.start - range.start);
+			const g = visible(cursor, t.start);
 			if (g) out.push({ kind: 'gap', text: g, marks: [] });
 		}
-		out.push({ kind: 'word', text: t.text, index: t.index, marks: marksAt(t.start - range.start) });
+		out.push({ kind: 'word', text: t.text, index: t.index, marks: marksAt(t.start) });
 		cursor = t.end;
 	}
 	if (cursor < range.end) {
-		const g = visible(cursor - range.start, range.end - range.start);
+		const g = visible(cursor, range.end);
 		if (g) out.push({ kind: 'gap', text: g, marks: [] });
 	}
 }

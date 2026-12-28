@@ -564,6 +564,31 @@ class RepositoriesTest {
     }
 
     @Test
+    fun localAddTextStripsFrontmatterWithLeadingWhitespaceAndUsesMetadata() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+        val raw = "\n---\ntitle: \"Clipped\"\nauthor:\n  - \"[[Kyle Chayka]]\"\nsource: \"https://example.com/p?utm_source=x\"\n---\n\nBody text."
+
+        articles.addText(text = raw, title = "")
+
+        val meta = database.articleMetaDao().getAll().single()
+        val payload = requireNotNull(database.articlePayloadDao().getById(meta.id))
+        assertEquals("Clipped", meta.title)
+        assertEquals("Kyle Chayka", meta.author)
+        assertEquals("https://example.com/p", meta.sourceUrl)
+        assertEquals("Body text.", payload.originalText)
+        assertEquals(ContentFormat.MARKDOWN, payload.contentFormat)
+    }
+
+    @Test
+    fun localAddTextIgnoresFrontmatterOnlyInput() = runBlocking {
+        harness.authStore.setMode(AppMode.LOCAL)
+
+        articles.addText(text = "---\ntitle: Empty\n---\n", title = "")
+
+        assertEquals(0, database.articleMetaDao().count())
+    }
+
+    @Test
     fun handoffAudioTranscriptQueuesAnAudioAddText() = runBlocking {
         articles.handoffAudioTranscript(
             text = "## Intro\nTranscript",

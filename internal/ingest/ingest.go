@@ -172,9 +172,29 @@ func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string,
 	if err != nil {
 		return nil, err
 	}
+
+	var frontmatter markdown.Frontmatter
+	if sourceType != model.SourceTypeAudio {
+		frontmatter = markdown.ParseFrontmatter(text)
+		if frontmatter.Found {
+			text = strings.TrimSpace(frontmatter.Body)
+			if text == "" {
+				return nil, fmt.Errorf("ingest: empty text")
+			}
+		}
+	}
+
 	title = strings.TrimSpace(title)
 	if title == "" {
+		title = frontmatter.Title
+	}
+	if title == "" {
 		title = deriveTitle(text)
+	}
+
+	author := opts.Author
+	if strings.TrimSpace(author) == "" {
+		author = frontmatter.Author
 	}
 
 	// The source URL is optional metadata; normalize it only when provided so an
@@ -187,6 +207,13 @@ func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string,
 		}
 		sourceURL = normalized
 		sourceDomain = hostOf(normalized)
+	} else if frontmatter.SourceURL != "" {
+		if normalized, err := NormalizeURL(frontmatter.SourceURL); err == nil {
+			sourceURL = normalized
+			sourceDomain = hostOf(normalized)
+		} else {
+			sourceURL = ""
+		}
 	} else {
 		sourceURL = ""
 	}
@@ -211,7 +238,7 @@ func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string,
 	// Markdown signals it happens to contain: a short one may hold a single
 	// timestamp link, which the prose heuristic would classify as plain.
 	contentFormat := markdown.DetectFormat(text)
-	if sourceType == model.SourceTypeAudio {
+	if sourceType == model.SourceTypeAudio || frontmatter.Found {
 		contentFormat = model.ContentFormatMarkdown
 	}
 
@@ -222,7 +249,7 @@ func (ing *Ingestor) AddText(ctx context.Context, title, sourceURL, text string,
 		SourceURL:         sourceURL,
 		SourceDomain:      sourceDomain,
 		Title:             title,
-		Author:            capAuthor(opts.Author),
+		Author:            capAuthor(author),
 		Status:            model.StatusFetched,
 		OriginalText:      text,
 		ContentFormat:     contentFormat,

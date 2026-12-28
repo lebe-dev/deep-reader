@@ -60,7 +60,7 @@ func markdownToText(md string) string {
 }
 
 var (
-	frontmatterRe = regexp.MustCompile(`(?s)\A---\n.*?\n---\n?`)
+	frontmatterRe = regexp.MustCompile(`(?s)\A---\r?\n.*?\r?\n---\r?\n?`)
 	headingRe     = regexp.MustCompile(`^\s{0,3}#{1,6}\s+`)
 	blockquoteRe  = regexp.MustCompile(`^\s*>\s?`)
 	listMarkerRe  = regexp.MustCompile(`^\s*([-*+]|\d+[.)])\s+`)
