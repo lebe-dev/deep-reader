@@ -297,9 +297,9 @@
 					onclick={() => (filter = option.value)}
 				>
 					{@render filterIcon(option.value)}
-					{#if activeFilter === option.value}
+					<span class={activeFilter === option.value ? '' : 'hidden sm:inline'}>
 						{option.label}
-					{/if}
+					</span>
 				</Button>
 			{/each}
 		</div>

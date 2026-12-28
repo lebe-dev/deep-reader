@@ -99,6 +99,7 @@
 	import { articleAgentJson, articleMarkdown } from '$lib/article-export';
 	import CopyIcon from '@lucide/svelte/icons/copy';
 	import BracesIcon from '@lucide/svelte/icons/braces';
+	import Link2Icon from '@lucide/svelte/icons/link-2';
 
 	// ---------------------------------------------------------------------------
 	// Route param
@@ -572,6 +573,16 @@
 	// Copy formats
 	// ---------------------------------------------------------------------------
 
+	async function handleCopySourceUrl() {
+		if (!safeSourceUrl) return;
+		try {
+			await navigator.clipboard.writeText(safeSourceUrl);
+			toast('Original link copied to clipboard.');
+		} catch {
+			toast.error('Could not copy the link.');
+		}
+	}
+
 	async function handleCopyMarkdown() {
 		if (!payload) return;
 		try {
@@ -1022,6 +1033,12 @@
 						{/if}
 						<DropdownMenu.Separator />
 						<DropdownMenu.Label>Copy</DropdownMenu.Label>
+						{#if safeSourceUrl}
+							<DropdownMenu.Item onSelect={handleCopySourceUrl}>
+								<Link2Icon class="size-4" />
+								Copy original link
+							</DropdownMenu.Item>
+						{/if}
 						<DropdownMenu.Item onSelect={handleCopyMarkdown}>
 							<CopyIcon class="size-4" />
 							Copy as Markdown

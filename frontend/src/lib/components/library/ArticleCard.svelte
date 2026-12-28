@@ -10,6 +10,7 @@
 	import FileTextIcon from '@lucide/svelte/icons/file-text';
 	import TrashIcon from '@lucide/svelte/icons/trash-2';
 	import ExternalLinkIcon from '@lucide/svelte/icons/external-link';
+	import Link2Icon from '@lucide/svelte/icons/link-2';
 	import GlobeIcon from '@lucide/svelte/icons/globe';
 	import MessagesSquareIcon from '@lucide/svelte/icons/messages-square';
 	import VideoIcon from '@lucide/svelte/icons/video';
@@ -154,6 +155,16 @@
 		}
 	}
 
+	async function handleCopySourceUrl() {
+		if (!safeSourceUrl) return;
+		try {
+			await navigator.clipboard.writeText(safeSourceUrl);
+			toast('Original link copied to clipboard.');
+		} catch {
+			toast.error('Could not copy the link.');
+		}
+	}
+
 	// Show the reading-progress bar only for partially-read, not-yet-finished
 	// articles (an unread article the user has started). Read articles show none.
 	const showProgress = $derived(!isRead && progressPercent > 0 && progressPercent < 100);
@@ -245,6 +256,12 @@
 						<DropdownMenu.Item onclick={() => onSummary(article)} class="gap-2">
 							<AlignLeftIcon class="size-4" />
 							Summary
+						</DropdownMenu.Item>
+					{/if}
+					{#if safeSourceUrl}
+						<DropdownMenu.Item onclick={handleCopySourceUrl} class="gap-2">
+							<Link2Icon class="size-4" />
+							Copy original link
 						</DropdownMenu.Item>
 					{/if}
 					<DropdownMenu.Separator />

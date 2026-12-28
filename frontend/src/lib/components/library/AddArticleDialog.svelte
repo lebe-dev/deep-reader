@@ -1,4 +1,5 @@
 <script lang="ts">
+	import { tick } from 'svelte';
 	import * as Dialog from '$lib/components/ui/dialog';
 	import * as Tabs from '$lib/components/ui/tabs';
 	import { Button } from '$lib/components/ui/button';
@@ -36,6 +37,8 @@
 	let title = $state('');
 	// Optional link back to the original article, stored as metadata (text mode).
 	let sourceUrl = $state('');
+	let urlInput = $state<HTMLInputElement | null>(null);
+	let titleInput = $state<HTMLInputElement | null>(null);
 	let submitting = $state(false);
 	let validationError = $state('');
 
@@ -68,9 +71,15 @@
 		}
 	}
 
-	function handleModeChange(value: string) {
+	async function handleModeChange(value: string) {
 		mode = value as 'url' | 'text';
 		validationError = '';
+		await tick();
+		if (mode === 'url') {
+			urlInput?.focus();
+		} else {
+			titleInput?.focus();
+		}
 	}
 
 	async function handleSubmit(e: SubmitEvent) {
@@ -171,6 +180,7 @@
 					<div class="space-y-4">
 						<div class="space-y-1.5">
 							<Input
+								bind:ref={urlInput}
 								type="url"
 								placeholder="https://example.com/article"
 								bind:value={url}
@@ -229,6 +239,7 @@
 				<Tabs.Content value="text" class="flex-1 overflow-y-auto px-1 py-1">
 					<div class="space-y-3">
 						<Input
+							bind:ref={titleInput}
 							type="text"
 							placeholder="Title (optional)"
 							bind:value={title}
